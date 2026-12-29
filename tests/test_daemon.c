@@ -263,25 +263,26 @@ static void test_stop(void) {
 #define UNLOCK_ACTION LOCKEM_DIR "/unlock_action"
 
 static void fake_android(void) {
-    const char *names[] = {"cmd", "pm", "app_process", "dumpsys"};
+    const char *names[] = {"cmd", "pm", "lockemd", "dumpsys"};
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         char path[512];
         snprintf(path, sizeof(path), LOCKEM_DIR "/%s", names[i]);
-        put(path, "#!/bin/sh\n"
-                  "line=\"${0##*/} $*\"\n"
-                  "echo \"$line\" >> " EVENTS "\n"
-                  "case \"$line\" in\n"
-                  "  'pm path io.github.'*) test -z \"$NO_KSU\" ;;\n"
-                  "  'dumpsys power') echo mWakefulness=${AWAKE:-Awake} ;;\n"
-                  "  'app_process '*visible) test -n \"$VISIBLE\" && echo \"$VISIBLE\" ;;\n"
-                  "  'app_process '*) test -z \"$NO_CANCEL\" ;;\n"
-                  "  'cmd notification post '*)\n"
-                  "     case \"$line\" in *'-c activity '*) if [ -n \"$NO_INTENT\" ]; then echo "
-                  "'usage: cmd notification post'; exit 0; fi;; esac\n"
-                  "     if [ -n \"$STALL\" ]; then sleep 10; fi\n"
-                  "     echo 'posting:'; echo delivered >> " EVENTS " ;;\n"
-                  "  'cmd notification list') test -z \"$LIST_FAIL\" || exit 1; echo \"$LIST\" ;;\n"
-                  "esac\n");
+        put(path,
+            "#!/bin/sh\n"
+            "line=\"${0##*/} $*\"\n"
+            "echo \"$line\" >> " EVENTS "\n"
+            "case \"$line\" in\n"
+            "  'pm path io.github.'*) test -z \"$NO_KSU\" ;;\n"
+            "  'dumpsys power') echo mWakefulness=${AWAKE:-Awake} ;;\n"
+            "  'lockemd --notifications '*visible) test -n \"$VISIBLE\" && echo \"$VISIBLE\" ;;\n"
+            "  'lockemd --notifications '*) test -z \"$NO_CANCEL\" ;;\n"
+            "  'cmd notification post '*)\n"
+            "     case \"$line\" in *'-c activity '*) if [ -n \"$NO_INTENT\" ]; then echo "
+            "'usage: cmd notification post'; exit 0; fi;; esac\n"
+            "     if [ -n \"$STALL\" ]; then sleep 10; fi\n"
+            "     echo 'posting:'; echo delivered >> " EVENTS " ;;\n"
+            "  'cmd notification list') test -z \"$LIST_FAIL\" || exit 1; echo \"$LIST\" ;;\n"
+            "esac\n");
         chmod(path, 0755);
     }
     char path[4096];
@@ -327,7 +328,7 @@ static void test_pause_and_notifications(void) {
     CHECK(!is_locked() && access(LOCK_ACTION, F_OK) != 0);
     remove(PAUSED_FILE);
     notifications_cancel(NOTIFY_BOOT);
-    CHECK(contains(EVENTS, "ShellNotifications boot"));
+    CHECK(contains(EVENTS, "lockemd --notifications boot"));
     put(PAUSED_FILE, "reason=manual\n");
     CHECK(!boot_paused());
     matcher_t ml, mu;
@@ -353,7 +354,7 @@ static void test_pause_and_notifications(void) {
     remove(PAUSED_FILE);
     request_lock(&cfg);
     CHECK(is_locked() && !access(LOCK_ACTION, F_OK));
-    CHECK(contains(EVENTS, "ShellNotifications all"));
+    CHECK(contains(EVENTS, "lockemd --notifications all"));
     remove(EVENTS);
     CHECK(!notification_start(NOTIFY_BOOT) && !notification_start(NOTIFY_COMBO));
     CHECK(access(EVENTS, F_OK) != 0);
@@ -394,7 +395,7 @@ static void test_delivery_and_detection(void) {
     remove(EVENTS);
     tick_reminders(&cfg, now, 300000);
     CHECK(access(EVENTS, F_OK) != 0);
-    setenv("LIST", "0|com.android.shell|2020|lockem.combo_reminder|2000", 1);
+    setenv("LIST", "0|com.android.shell|8842|lockem.combo_reminder|2000", 1);
     tick_reminders(&cfg, now, 363000);
     CHECK(wait_for_line(EVENTS, "cmd notification list"));
     usleep(30000);
@@ -403,7 +404,7 @@ static void test_delivery_and_detection(void) {
     remove(EVENTS);
     setenv("LIST_FAIL", "1", 1);
     tick_reminders(&cfg, now, 664000);
-    CHECK(wait_for_line(EVENTS, "ShellNotifications visible"));
+    CHECK(wait_for_line(EVENTS, "lockemd --notifications visible"));
     usleep(30000);
     tick_reminders(&cfg, now, 665000);
     CHECK(history.notif_active && history.retry_count == 0);
@@ -425,7 +426,7 @@ static void test_delivery_and_detection(void) {
     remove(PAUSED_FILE);
     setenv("NO_CANCEL", "1", 1);
     tick_reminders(&cfg, history.retry_at, retry + 70000);
-    CHECK(wait_for_line(EVENTS, "ShellNotifications all"));
+    CHECK(wait_for_line(EVENTS, "lockemd --notifications all"));
     usleep(30000);
     tick_reminders(&cfg, history.retry_at, retry + 71000);
     CHECK(!contains(EVENTS, "cmd notification post"));
@@ -438,7 +439,7 @@ static void test_delivery_and_detection(void) {
     long start = now_ms();
     request_lock(&cfg);
     CHECK(now_ms() - start < 1500);
-    CHECK(is_locked() && contains(EVENTS, "ShellNotifications all") &&
+    CHECK(is_locked() && contains(EVENTS, "lockemd --notifications all") &&
           !contains(EVENTS, "delivered"));
     unsetenv("STALL");
     act_unlock_emergency(&cfg);
@@ -453,7 +454,7 @@ static void test_delivery_and_detection(void) {
     history.reminder_due = history.notif_active = 1;
     reload_config(&cfg);
     CHECK(!cfg.opt_combo_reminders && !history.reminder_due && !history.notif_active);
-    CHECK(contains(EVENTS, "ShellNotifications combo"));
+    CHECK(contains(EVENTS, "lockemd --notifications combo"));
 
     put(CFG_FILE, "lock_saved_at=500\nunlock_saved_at=800\n");
     config_load(&cfg);
@@ -501,7 +502,7 @@ static void test_verify(void) {
     CHECK(contains(REC_RESULT, "status=matched\ncomplete=1"));
     CHECK(history.interval_days >= 21 && history.interval_days <= 30 && !history.reminder_due &&
           !history.notif_active);
-    CHECK(history.last_unlock_ok > 1 && contains(EVENTS, "ShellNotifications combo"));
+    CHECK(history.last_unlock_ok > 1 && contains(EVENTS, "lockemd --notifications combo"));
     CHECK(!contains(EVENTS, "vibrator"));
     FILE *f = fopen(CFG_FILE, "a");
     if (!f) abort();
@@ -563,7 +564,7 @@ static void test_main_hup(void) {
     }
     long start = now_ms();
     clock_t cpu = clock();
-    CHECK(daemon_main() == 0);
+    CHECK(daemon_main(1, NULL) == 0);
     CHECK(now_ms() - start >= 2400 && now_ms() - start < 5000);
     CHECK(clock() - cpu < CLOCKS_PER_SEC / 10);
     CHECK(fcntl(device, F_GETFD) < 0 && errno == EBADF);

@@ -9,7 +9,8 @@ data="$tmp/data"
 export TEST_DATA="$data"
 mkdir -p "$tmp/bin" "$data"
 for script in system/bin/lockem uninstall.sh action.sh service.sh; do
-  sed "s|/data/adb/lockem|$data|g" "$script" > "$tmp/${script##*/}"
+  sed -e "s|/data/adb/lockem|$data|g" -e "s|/data/adb/modules/lockem/bin/lockemd|$tmp/bin/notify|g" \
+    "$script" > "$tmp/${script##*/}"
 done
 cat > "$tmp/bin/fake" <<'SH'
 #!/bin/sh
@@ -34,7 +35,7 @@ case "$name $*" in
 esac
 SH
 chmod +x "$tmp/bin/fake"
-for name in wc app_process timeout pm settings pgrep pkill busybox am getprop ls sleep; do
+for name in wc notify timeout pm settings pgrep pkill busybox am getprop ls sleep; do
   ln -s fake "$tmp/bin/$name"
 done
 
@@ -51,7 +52,8 @@ test -e "$data/locked"
 sh "$tmp/lockem" unlock > "$tmp/report"
 test ! -e "$data/locked"
 test ! -e "$data/unlocking"
-grep -q '^app_process /system/bin com.lockem.ShellNotifications all$' "$CALLS"
+grep -Fxq "timeout 10 $tmp/bin/notify --notifications all" "$CALLS"
+grep -q '^notify --notifications all$' "$CALLS"
 test ! -e "$data/state"
 grep -q 'unlock complete' "$tmp/report"
 FAIL_USER=1 sh "$tmp/lockem" unlock > "$tmp/report"
@@ -122,7 +124,8 @@ rm "$CALLS.running"
 : > "$CALLS"
 touch "$data/locked"
 FAIL_USER=1 sh "$tmp/uninstall.sh"
-grep -q '^app_process /system/bin com.lockem.ShellNotifications all$' "$CALLS"
+grep -Fxq "timeout 10 $tmp/bin/notify --notifications all" "$CALLS"
+grep -q '^notify --notifications all$' "$CALLS"
 test ! -e "$data/locked"
 grep -q '^pm enable app.first$' "$CALLS"
 grep -q '^pm enable app.last$' "$CALLS"

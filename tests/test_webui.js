@@ -133,7 +133,10 @@ async function main() {
   paused = "legacy";
   await run("refreshDaemon()");
   assert.equal(get("#boot-notice").hidden, false);
+  run("daemonUp = false");
   await toggle(true);
+  assert.match(commands.at(-1), /^timeout 10 .*\/lockemd' --notifications 'boot'$/);
+  await run("refreshDaemon()");
 
   const row = (name) => run('pkgRow(state.pkgs.find(p => p.name === "' + name + '"))').children[0];
   const check = (cb, checked = true) => { cb.checked = checked; cb.events.change(); };

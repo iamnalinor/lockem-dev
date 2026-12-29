@@ -6,6 +6,7 @@ typedef enum { NOTIFY_IDLE, NOTIFY_POSTED, NOTIFY_GONE, NOTIFY_FAILED } notify_r
 
 int is_locked(void);
 int boot_paused(void);
+int exec_notification_helper(const char *action);
 int notifications_cancel(notify_task which);
 int notification_start(notify_task task);
 notify_result notification_poll(void);

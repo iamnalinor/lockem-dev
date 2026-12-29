@@ -21,8 +21,7 @@ do_unlock() {
   if [ -f "$LDIR/locked" ]; then
     mv -f "$LDIR/locked" "$LDIR/unlocking" || failed=1
   fi
-  CLASSPATH=/data/adb/modules/lockem/bin/labeldump.dex timeout 3 app_process /system/bin \
-    com.lockem.ShellNotifications all </dev/null >/dev/null 2>&1 || true
+  timeout 10 "$DAEMON" --notifications all </dev/null >/dev/null 2>&1 || true
   if [ ! -f "$PKG" ] || [ ! -r "$PKG" ]; then
     echo "lockem: cannot read packages.list"
     failed=1

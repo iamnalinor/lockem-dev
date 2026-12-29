@@ -30,10 +30,10 @@ build_and_run "$HERE/run_reminders" "-DLOCKEM_DIR=\"$ACT_DIR\"" "$HERE/test_remi
   "$SRC/reminders.c" "$SRC/util.c"
 
 # actions.c against fake pm/am/settings/cmd/su in a throwaway LOCKEM_DIR
-build_and_run "$HERE/run_actions" "-DLOCKEM_DIR=\"$ACT_DIR\"" "$HERE/test_actions.c" \
+build_and_run "$HERE/run_actions" "-DLOCKEM_DIR=\"$ACT_DIR\"" '-DLOCKEM_BIN="lockemd"' "$HERE/test_actions.c" \
   "$SRC/actions.c" "$SRC/notifications.c" "$SRC/reminders.c" "$SRC/config.c" "$SRC/util.c" "$SRC/pkgname.c"
 
-build_and_run "$HERE/run_daemon" "-DLOCKEM_DIR=\"$ACT_DIR\"" "$HERE/test_daemon.c" \
+build_and_run "$HERE/run_daemon" "-DLOCKEM_DIR=\"$ACT_DIR\"" '-DLOCKEM_BIN="lockemd"' "$HERE/test_daemon.c" \
   "$SRC/input.c" "$SRC/config.c" "$SRC/pattern.c" "$SRC/actions.c" "$SRC/notifications.c" "$SRC/reminders.c" "$SRC/autolock.c" \
   "$SRC/pkgname.c" "$SRC/util.c" -Wl,--wrap=ioctl,--wrap=rename
 

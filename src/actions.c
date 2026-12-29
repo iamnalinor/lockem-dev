@@ -14,6 +14,7 @@
 #include <time.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <poll.h>
 
 /* Haptic feedback for lock/unlock: a double buzz (two pulses) fired at the start
@@ -21,6 +22,10 @@
    80 ms pulses were imperceptible on Pixel-class LRA actuators. */
 #define VIBRATE_MS 100    /* length of one pulse */
 #define VIBRATE_GAP_MS 60 /* gap between pulses: short, so they read as one double buzz */
+
+int drop_to_shell(void) {
+    return setgroups(0, NULL) || setgid(2000) || setuid(2000);
+}
 
 /* Keep the event loop interruptible even during a hung binder call or custom command.
    Each child execs timeout as its process group leader. Drain the pipe even when the
@@ -39,7 +44,7 @@ static int run_child(const char *cmd, const char *label, char *out, size_t size,
         if (label) dup2(fd[1], STDERR_FILENO);
 #ifdef __ANDROID__
         /* Keep posting in our own killable process group (no su relay). */
-        if (shell_uid && (setgid(2000) || setuid(2000))) _exit(127);
+        if (shell_uid && drop_to_shell()) _exit(127);
 #else
         (void)shell_uid;
 #endif
@@ -290,7 +295,9 @@ static void buzz(void (*play)(void)) {
 
 static void verify_pulse(void) {
     if (run_command("exec timeout 2 cmd vibrator_manager synced -f oneshot 55 2>/dev/null", NULL,
-                    NULL, 0))
+                    NULL, 0) &&
+        run_command("exec timeout 2 cmd vibrator_manager synced oneshot 55 2>/dev/null", NULL, NULL,
+                    0))
         run_command("exec timeout 2 cmd vibrator vibrate 55 2>/dev/null", NULL, NULL, 0);
 }
 
@@ -454,6 +461,7 @@ static int unlock_one(const char *pkg) {
 }
 
 void act_lock(const config_t *c) {
+    if (c->opt_vibrate) buzz(vibrate_now);
     notifications_cancel(NOTIFY_ALL);
     int fd = open(LOCKED_FILE, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) {
@@ -462,7 +470,6 @@ void act_lock(const config_t *c) {
     }
     close(fd);
     log_msg("LOCK (%d pkgs)", c->npkgs);
-    if (c->opt_vibrate) buzz(vibrate_now);
     roles_t roles = {0};
     if (c->npkgs) load_roles(&roles);
     for (int i = 0; i < c->npkgs && !stop_requested(); i++) lock_one(&roles, c->pkgs[i]);

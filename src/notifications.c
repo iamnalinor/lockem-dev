@@ -5,15 +5,20 @@
 #include "notifications.h"
 #include "reminders.h"
 #include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-#define HELPER                                                                                     \
-    "CLASSPATH=/data/adb/modules/lockem/bin/labeldump.dex exec timeout 3 "                         \
-    "app_process /system/bin com.lockem.ShellNotifications "
+#ifndef LOCKEM_BIN
+#define LOCKEM_BIN "/data/adb/modules/lockem/bin/lockemd"
+#endif
+#define HELPER "exec timeout 10 " LOCKEM_BIN " --notifications "
+#define BOOT_PENDING LOCKEM_DIR "/boot_notice"
+#define COMBO_PENDING LOCKEM_DIR "/combo_notice"
 #define BOOT_TAG "lockem.boot_escape"
 #define COMBO_TAG "lockem.combo_reminder"
 #define KSU "io.github.a13e300.ksuwebui"
@@ -21,6 +26,20 @@
 
 static pid_t worker;
 static notify_task work;
+
+/* app_process starts its Binder pool before Java main. Start it as the Shell
+   uid that posted the notifications. Only this read-only descriptor crosses
+   the uid change, so /data/adb and the module stay private. */
+int exec_notification_helper(const char *action) {
+    int fd = open("/data/adb/modules/lockem/bin/labeldump.dex", O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) return 1;
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    if (setenv("CLASSPATH", path, 1) || drop_to_shell()) return 1;
+    execl("/system/bin/app_process", "app_process", "/system/bin", "com.lockem.ShellNotifications",
+          action, (char *)NULL);
+    return 1;
+}
 
 static int marked(const char *file) {
     return !access(file, F_OK) || errno != ENOENT;
@@ -54,11 +73,40 @@ static int cancel_tag(notify_task which) {
     const char *cmd = which == NOTIFY_ALL    ? HELPER "all 2>/dev/null"
                       : which == NOTIFY_BOOT ? HELPER "boot 2>/dev/null"
                                              : HELPER "combo 2>/dev/null";
-    return run_command(cmd, NULL, NULL, 0);
+    int rc = run_command(cmd, NULL, NULL, 0);
+    if (!rc) {
+        if (which != NOTIFY_BOOT) remove(COMBO_PENDING);
+        if (which != NOTIFY_COMBO) remove(BOOT_PENDING);
+    }
+    return rc;
+}
+
+/* Parse the user, package, numeric ID and exact tag of each notification key.
+   Never assume OEMs use the AOSP ID. Unknown output requires the Binder probe. */
+static int listed(notify_task which) {
+    char out[65536];
+    if (run_command("exec timeout 2 cmd notification list 2>/dev/null", NULL, out, sizeof(out)) ||
+        strlen(out) == sizeof(out) - 1)
+        return -1;
+    char *save = NULL;
+    for (char *p = strtok_r(out, "\r\n", &save); p; p = strtok_r(NULL, "\r\n", &save)) {
+        char *user = strsep(&p, "|"), *pkg = strsep(&p, "|"), *id = strsep(&p, "|");
+        char *tag = strsep(&p, "|");
+        if (!p || !*p || !*user || !*pkg || !*id) return -1;
+        if (strcmp(user, "0") || strcmp(pkg, "com.android.shell")) continue;
+        if (id[strspn(id, "0123456789")]) return -1;
+        if (!strcmp(tag, COMBO_TAG) || (which == NOTIFY_ALL && !strcmp(tag, BOOT_TAG))) return 1;
+    }
+    return 0;
 }
 
 int notifications_cancel(notify_task which) {
     if (which == NOTIFY_ALL || (which == NOTIFY_BOOT) == (work == NOTIFY_BOOT)) notification_stop();
+    /* A list can miss a just-enqueued or snoozed notification. Bypass ART only
+       if no post is outstanding AND the framework confirms a clean shade. */
+    if (which == NOTIFY_ALL && !marked(BOOT_PENDING) && !marked(COMBO_PENDING) &&
+        listed(NOTIFY_ALL) == 0)
+        return 0;
     int rc = cancel_tag(which);
     if (rc) log_msg("notifications: cancellation unavailable or failed");
     return rc;
@@ -67,19 +115,9 @@ int notifications_cancel(notify_task which) {
 /* cmd notification list returns one StatusBarNotification key per line.
    Ignore other apps, tags and users. Failed/truncated reads are not swipes. */
 static int combo_visible(void) {
-    char out[65536];
-    if (!run_command("exec timeout 3 cmd notification list 2>/dev/null", NULL, out, sizeof(out)) &&
-        strlen(out) < sizeof(out) - 1) {
-        char *save = NULL;
-        int valid = 1;
-        for (char *p = strtok_r(out, "\r\n", &save); p; p = strtok_r(NULL, "\r\n", &save)) {
-            if (!strncmp(p, "0|com.android.shell|2020|" COMBO_TAG "|",
-                         sizeof("0|com.android.shell|2020|" COMBO_TAG "|") - 1))
-                return 1;
-            if (!strchr(p, '|')) valid = 0;
-        }
-        if (valid) return 0;
-    }
+    int result = listed(NOTIFY_COMBO);
+    if (result >= 0) return result;
+    char out[16];
     if (run_command(HELPER "visible 2>/dev/null", NULL, out, sizeof(out))) return -1;
     return !strcmp(out, "yes\n") ? 1 : !strcmp(out, "no\n") ? 0 : -1;
 }
@@ -116,6 +154,11 @@ static notify_result post_notification(notify_task task) {
     int boot = task == NOTIFY_BOOT;
     for (;;) {
         if (!can_deliver(task)) return NOTIFY_IDLE;
+        /* Record the attempt before sending, even if killed before the post
+           returns. Only a verified cancellation removes the marker. */
+        int fd = open(boot ? BOOT_PENDING : COMBO_PENDING,
+                      O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0 || close(fd)) return NOTIFY_FAILED;
         char cmd[1024], out[2048];
         /* All arguments are constants. Post as Shell even on builds that now
            attribute root's cmd notification to a distinct package. */

@@ -807,7 +807,7 @@ async function setLocking(on) {
 }
 
 async function cancelNotice(which) {
-  await sh("CLASSPATH=" + shq(DEX) + " timeout 3 app_process /system/bin com.lockem.ShellNotifications " + which);
+  await sh("timeout 10 " + shq(DAEMON) + " --notifications " + shq(which));
 }
 
 function showCheckin(stateName, message) {
@@ -879,7 +879,7 @@ async function checkRequest(action) {
     if ((await sh("mkdir -p " + shq(CTL))).errno) return {};
     if (!await writeFile(REQUEST, "id=" + id + "\naction=" + action + "\nsession=" + checkin.session + "\n")) return {};
     let listening = false;
-    for (let i = 0; i < (listening ? 100 : 24); i++) {
+    for (let i = 0; i < (listening ? 132 : 48); i++) {
       await sleep(250);
       const result = await sh("cat " + shq(RESULT) + " 2>/dev/null");
       if (!result.stdout.split("\n").includes("id=" + id)) continue;

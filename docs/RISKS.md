@@ -91,12 +91,18 @@ switch position. The practice shortcut also leaves other edits unsaved.
   count as boot escape. Boot escape pauses reminders and has its own recovery
   notice until locking resumes. An awake screen can still show the keyguard.
 - Lockem stops any pending post and cancels its two Shell tags before locking.
+  The vibration starts immediately. Removal can delay hiding apps on a busy
+  device. The helper has a 10-second timeout. If removal fails, Lockem logs
+  the failure and continues locking.
   `locked` survives reboot. Unsuccessful package restoration retains suppression.
   Legacy installations with a saved list start suppressed until a successful unlock.
   Android or another notification listener may retain copies after cancellation.
 - The module posts through `cmd notification post`. AOSP provides no matching
-  cancel command. The bundled `app_process` helper calls Android’s
-  `cancelNotificationWithTag` as Shell for just these tags. No companion app,
+  cancel command. The native launcher opens the module’s read-only DEX,
+  clears supplementary groups and switches to Shell (UID and GID 2000) before
+  starting `app_process`. It passes the open file descriptor so the module
+  directory stays private. The helper looks up the current notification IDs
+  for just these two Shell tags and verifies removal. No companion app,
   notification listener or network connection is involved. If the helper fails
   its preflight, Lockem skips posting. ROM restrictions or a service failure can
   prevent delivery, intent launch or removal. Test the notification shade on

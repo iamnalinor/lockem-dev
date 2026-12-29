@@ -553,7 +553,9 @@ static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *m
     if (lock_now) request_lock(c);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--notifications")) return exec_notification_helper(argv[2]);
+    if (argc != 1) return 1;
     signal(SIGTERM, on_sig);
     signal(SIGINT, on_sig);
     signal(SIGHUP, on_sig);

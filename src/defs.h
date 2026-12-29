@@ -94,6 +94,7 @@ void log_no_rotate(void);
 
 /* actions.c */
 int run_command(const char *cmd, const char *label, char *out, size_t size);
+int drop_to_shell(void);
 int run_as_shell(const char *cmd, char *out, size_t size);
 void verify_buzz(void);
 void act_lock(const config_t *c);

@@ -17,8 +17,7 @@ done
 
 # AOSP has no cmd notification cancel. As in the daemon, cancel only our two
 # Shell tags. The notification service may not exist during early boot.
-CLASSPATH=/data/adb/modules/lockem/bin/labeldump.dex timeout 3 app_process /system/bin \
-  com.lockem.ShellNotifications all </dev/null >/dev/null 2>&1 || true
+timeout 10 /data/adb/modules/lockem/bin/lockemd --notifications all </dev/null >/dev/null 2>&1 || true
 failed=0
 if [ -e "$LDIR/packages.list" ]; then
   if [ ! -f "$LDIR/packages.list" ] || ! command -v pm >/dev/null 2>&1; then
