@@ -38,5 +38,6 @@ build_and_run "$HERE/run_daemon" "-DLOCKEM_DIR=\"$ACT_DIR\"" '-DLOCKEM_BIN="lock
   "$SRC/pkgname.c" "$SRC/util.c" -Wl,--wrap=ioctl,--wrap=rename
 
 bash "$HERE/test_scripts.sh"
+node --check "$HERE/../webroot/strip.js"
 node --check "$HERE/../webroot/app.js"
 node "$HERE/test_webui.js"

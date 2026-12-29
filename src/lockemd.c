@@ -106,7 +106,13 @@ static void emergency_recovery(const config_t *cfg) {
     }
 }
 
+static void clear_live_events(void) {
+    remove(LIVE_EVENTS_FILE);
+    remove(LIVE_EVENTS_FILE ".tmp");
+}
+
 static void request_lock(const config_t *cfg) {
+    clear_live_events();
     if (stop_requested()) return;
     if (!access(PAUSED_FILE, F_OK) || errno != ENOENT) {
         log_msg("paused: ignored lock request");
@@ -239,41 +245,62 @@ static void live_key(const config_t *c, matcher_t *ml, matcher_t *mu, const rawe
 
 /* ---- record mode ---- */
 
-/* Write the record response atomically (temp + rename) so the WebUI never reads a
-   half-written file. Echoes the request id (so the WebUI can match its own request)
-   and a status: "ok" (captured; kv_line carries the pattern) or "empty" (nothing
-   captured — config was NOT touched). id may be NULL for a CLI-initiated record. */
-static void write_rec_result(const char *id, const char *status, const char *kv_line) {
-    FILE *rf = fopen(REC_RESULT ".tmp", "w");
-    if (!rf) return;
-    if (id && id[0]) fprintf(rf, "id=%s\n", id);
-    fprintf(rf, "status=%s\n", status);
-    if (kv_line && kv_line[0]) fprintf(rf, "%s\n", kv_line);
-    if (fclose(rf) || rename(REC_RESULT ".tmp", REC_RESULT)) {
-        remove(REC_RESULT ".tmp");
-        log_msg("record: failed to publish result");
+/* A snapshot and its terminal response use the very same bounded event list.
+   Stream to a private file, never through the diagnostic log or a recipe buffer.
+   NULL status selects the live (one event per line) wire format. */
+static void publish_capture(const char *id, const char *status, const char *details,
+                            const rawev_t *evs, int n) {
+    const char *tmp = status ? REC_RESULT ".tmp" : LIVE_EVENTS_FILE ".tmp";
+    const char *path = status ? REC_RESULT : LIVE_EVENTS_FILE;
+    int fd = open(tmp, O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return;
+    FILE *f = fchmod(fd, 0600) ? NULL : fdopen(fd, "w");
+    if (!f) {
+        close(fd);
+        remove(tmp);
+        return;
+    }
+    if (id && *id) fprintf(f, "id=%s\n", id);
+    if (status) fprintf(f, "status=%s\n", status);
+    if (details) fprintf(f, "%s\n", details);
+    if (status && n) fputs("events=", f);
+    for (int i = 0; i < n && i < MAX_REC_EVENTS; i++) {
+        long dt = evs[i].t - evs[0].t;
+        if (i) fputc(status ? ',' : '\n', f);
+        fprintf(f, "%ld:%s:%d", dt < 0 ? 0 : dt, key_name(evs[i].key), evs[i].dir);
+    }
+    if (n) fputc('\n', f);
+    int failed = ferror(f);
+    if (fclose(f) || failed || rename(tmp, path)) {
+        remove(tmp);
+        if (status) log_msg("record: failed to publish result");
     }
 }
 
-/* Called when the ctl inotify fd is readable during a record grab: drain the pending
-   events and return 1 iff a cancel request (action=cancel, matching our id when both
-   are present) has been written by the WebUI's "Stop" button. */
-static int record_cancel_requested(int cfd, const char *id) {
+static void write_rec_result(const char *id, const char *status, const char *details) {
+    publish_capture(id, status, details, NULL, 0);
+}
+
+/* Stop recording settles completed presses. Backgrounding, locking or
+   cancelling a practice attempt must discard the in-flight capture instead. */
+enum capture_command { CAP_CONTINUE, CAP_CANCEL, CAP_FINISH };
+static enum capture_command capture_control(int cfd, const char *id) {
     char buf[4096];
     ssize_t len = read(cfd, buf, sizeof(buf));
-    if (len <= 0) return 0;
+    if (len <= 0) return CAP_CONTINUE;
     int saw_request = 0;
     for (char *p = buf; p < buf + len;) {
         struct inotify_event *e = (struct inotify_event *)p;
+        if (e->len > 0 && !strcmp(e->name, "lock_now")) return CAP_CANCEL;
         if (e->len > 0 && !strcmp(e->name, "request")) saw_request = 1;
         p += sizeof(struct inotify_event) + e->len;
     }
-    if (!saw_request) return 0;
+    if (!saw_request) return CAP_CONTINUE;
 
     char path[300];
     snprintf(path, sizeof(path), "%s/request", CTL_DIR);
     FILE *f = fopen(path, "r");
-    if (!f) return 0;
+    if (!f) return CAP_CONTINUE;
     char line[256], action[32] = "", rid[64] = "";
     while (fgets(line, sizeof(line), f)) {
         char *nl = strchr(line, '\n');
@@ -284,14 +311,16 @@ static int record_cancel_requested(int cfd, const char *id) {
             strncpy(rid, line + 3, sizeof(rid) - 1);
     }
     fclose(f);
-    if (strcmp(action, "cancel") != 0) return 0;
-    if (id && id[0] && rid[0] && strcmp(id, rid) != 0) return 0; /* different session */
-    return 1;
+    if (id && *id && !strcmp(id, rid) && !strcmp(action, "finish")) return CAP_FINISH;
+    if (strcmp(action, "cancel") != 0) return CAP_CONTINUE;
+    if (id && id[0] && rid[0] && strcmp(id, rid) != 0) return CAP_CONTINUE; /* different session */
+    return CAP_CANCEL;
 }
 
 /* Shared, bounded grab for recording and practice. Only recordings can return
    a recipe. Practice runs a private matcher without dispatching live actions. */
 static void do_capture(input_t *in, const char *action, const char *id, const char *session) {
+    clear_live_events();
     config_t tmp;
     config_load(&tmp);
     int verify = !strncmp(action, "verify_", 7);
@@ -306,7 +335,7 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
     }
     log_msg(verify ? "verify: start" : "record: start");
     int grabbed = input_grab(in, 1);
-    if (verify && (!grabbed || grabbed != in->nfds)) {
+    if ((verify || id) && (!grabbed || grabbed != in->nfds)) {
         input_grab(in, 0);
         write_rec_result(id, "cancelled", NULL);
         return;
@@ -323,11 +352,11 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
 
     rawev_t evs[MAX_REC_EVENTS];
     int n = 0;
-    int cancelled = verify && cfd < 0;
+    int cancelled = (verify || id) && cfd < 0;
     int matched = 0;
 
     /* Only prompt for physical presses after every EVIOCGRAB succeeded. */
-    if (verify && !cancelled) write_rec_result(id, "listening", NULL);
+    if (id && !cancelled) write_rec_result(id, "listening", NULL);
 
     int idle_ms = verify ? 4000 : tmp.hold_ms + 500;
     if (idle_ms < 1500) idle_ms = 1500;
@@ -352,9 +381,12 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
             cancelled = 1;
             break;
         }
-        if (cfd >= 0 && (pfd[np - 1].revents & POLLIN) && record_cancel_requested(cfd, id)) {
-            cancelled = 1;
-            break;
+        if (cfd >= 0 && (pfd[np - 1].revents & POLLIN)) {
+            enum capture_command control = capture_control(cfd, id);
+            if (control != CAP_CONTINUE) {
+                cancelled = verify || control == CAP_CANCEL;
+                break;
+            }
         }
         for (int i = in->nfds - 1; i >= 0 && n < MAX_REC_EVENTS; i--) {
             rawev_t ev;
@@ -362,6 +394,7 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
             if (result == INPUT_LOST) {
                 /* A missing release would turn a partial capture into a different combo. */
                 if (n) {
+                    clear_live_events();
                     n = held = 0;
                     memset(down, 0, sizeof(down));
                     deadline = hard_stop;
@@ -371,6 +404,7 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
                 down[ev.key] = ev.dir;
                 held += ev.dir ? 1 : -1;
                 evs[n++] = ev;
+                if (id && *id) publish_capture(id, NULL, NULL, evs, n);
                 if (verify && !matched) {
                     matched = matcher_feed(&matcher, ev.key, ev.dir, ev.t);
                     if (matched && n != matcher.nexp) reminders_assisted(&history, 0);
@@ -382,6 +416,7 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
         if (cancelled || (matched && !held)) break;
     }
 
+    clear_live_events();
     input_grab(in, 0);
     if (cfd >= 0) close(cfd);
 
@@ -399,7 +434,7 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
         if (!matched) {
             reminders_assisted(&history, 0);
             reminders_save(&history);
-            write_rec_result(id, "mismatch", NULL);
+            publish_capture(id, "mismatch", NULL, evs, n);
             return;
         }
         if (tmp.opt_vibrate) verify_buzz();
@@ -418,7 +453,7 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
         char details[64];
         snprintf(details, sizeof(details), "complete=%d\ninterval_days=%d", complete,
                  history.interval_days);
-        write_rec_result(id, reminders_save(&history) ? "error" : "matched", details);
+        publish_capture(id, reminders_save(&history) ? "error" : "matched", details, evs, n);
         return;
     }
 
@@ -457,7 +492,7 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
 
     char kv[CONFIG_LINE_SIZE];
     snprintf(kv, sizeof(kv), "%s=%s", key_name_cfg, s);
-    write_rec_result(id, "ok", kv);
+    publish_capture(id, "ok", kv, evs, id ? n : 0);
 
     log_msg("record: capture complete");
 }
@@ -580,6 +615,7 @@ int main(int argc, char **argv) {
     signal(SIGHUP, on_sig);
 
     umask(0077);
+    clear_live_events();
     srand((unsigned)time(NULL) ^ (unsigned)now_ms() ^ (unsigned)getpid());
     log_init();
     log_msg("lockemd starting");
@@ -685,6 +721,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    clear_live_events();
     notification_stop();
     log_msg("lockemd stopping");
     if (ifd >= 0) close(ifd);

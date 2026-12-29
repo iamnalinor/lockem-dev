@@ -69,8 +69,12 @@ effect. VPN apps remain selectable. Force-stop targets user 0. Only an explicit
 Unknown power readings never count as screen-off. A sleep timeout includes suspend
 and may fire on wake. The root-only directory (`0700`) holds the full log, including
 packages and custom command output. The daemon does not mirror it to logcat.
-Recording and practice do not log recipes. Earlier logs, the configuration and
-a recording result can still contain button sequences. Keep that directory private.
+Recording and practice do not log recipes or button traces. During a WebUI
+capture the daemon writes relative button times to `live_events` and deletes
+it when capture ends. The final `record_result` can contain your attempt even
+on a mismatch. Both files have mode `0600`. The WebUI removes its result after
+reading it. A result can remain if the WebUI closes early. Keep that directory
+private, including older logs and the configuration.
 
 WebUI recordings remain drafts until **Save & apply**. CLI recordings save immediately.
 If a renderer is missing, `action.sh` verifies the pinned KsuWebUI Standalone v1.0-59

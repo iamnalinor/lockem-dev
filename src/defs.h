@@ -13,6 +13,7 @@
 #define STATE_FILE LOCKEM_DIR "/state"
 #define LOG_FILE LOCKEM_DIR "/lockem.log"
 #define CTL_DIR LOCKEM_DIR "/ctl"
+#define LIVE_EVENTS_FILE LOCKEM_DIR "/live_events"
 #define REC_RESULT LOCKEM_DIR "/record_result"
 
 #define PAUSED_FILE LOCKEM_DIR "/paused"

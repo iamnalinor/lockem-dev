@@ -60,6 +60,14 @@ static int contains(const char *path, const char *needle) {
     return n && strstr(buf, needle);
 }
 
+static int wait_for_line(const char *file, const char *line) {
+    for (int i = 0; i < 300; i++) {
+        if (contains(file, line)) return 1;
+        usleep(10000);
+    }
+    return 0;
+}
+
 static int make_input(input_t *in) {
     int fd[2];
     if (pipe(fd)) abort();
@@ -125,18 +133,35 @@ static void test_draft_and_cli(void) {
     input_t in;
     int w = make_input(&in);
     put(CFG_FILE, "hold_ms=2000\nlock_pattern=click:KEY_POWER\n");
+    in.monotonic[0] = 1;
+    put(LIVE_EVENTS_FILE, "stale");
     pid_t pid = fork();
     if (pid < 0) abort();
     if (pid == 0) {
-        send_event(w, EV_KEY, KEY_VOLUMEDOWN, 1, 0);
+        struct stat st;
+        if (!wait_for_line(REC_RESULT, "id=web\nstatus=listening") ||
+            !access(LIVE_EVENTS_FILE, F_OK))
+            _exit(1);
+        send_event(w, EV_KEY, KEY_VOLUMEDOWN, 1, 1000);
+        if (!wait_for_line(LIVE_EVENTS_FILE, "id=web\n0:KEY_VOLUMEDOWN:1\n") ||
+            stat(LIVE_EVENTS_FILE, &st) || (st.st_mode & 0777) != 0600)
+            _exit(2);
         usleep(2200000);
-        send_event(w, EV_KEY, KEY_VOLUMEDOWN, 0, 0);
+        send_event(w, EV_KEY, KEY_VOLUMEDOWN, 0, 3222);
+        if (!wait_for_line(LIVE_EVENTS_FILE, "0:KEY_VOLUMEDOWN:1\n2222:KEY_VOLUMEDOWN:0\n"))
+            _exit(3);
+        put(CTL_DIR "/request", "id=web\naction=finish\n");
         _exit(0);
     }
     put(CTL_DIR "/request", "id=web\naction=record_lock\n");
     int dirty = 0;
     handle_request(&in, &dirty);
-    waitpid(pid, NULL, 0);
+    int status;
+    waitpid(pid, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(access(LIVE_EVENTS_FILE, F_OK) && access(LIVE_EVENTS_FILE ".tmp", F_OK));
+    CHECK(contains(REC_RESULT, "events=0:KEY_VOLUMEDOWN:1,2222:KEY_VOLUMEDOWN:0\n"));
+    CHECK(!contains(LOG_FILE, "KEY_VOLUMEDOWN") && !contains(LOG_FILE, "events="));
     CHECK(!dirty && contains(REC_RESULT, "id=web\nstatus=ok\nlock_pattern=hold:KEY_VOLUMEDOWN"));
     CHECK(contains(CFG_FILE, "lock_pattern=click:KEY_POWER"));
     CHECK(grabs == releases);
@@ -171,7 +196,9 @@ static void test_cancel_handshake(void) {
         _exit(0);
     }
     long start = now_ms();
+    send_event(w, EV_KEY, KEY_POWER, 1, 0);
     do_record(&in, "record_lock", "cancel_me");
+    CHECK(access(LIVE_EVENTS_FILE, F_OK) && !contains(REC_RESULT, "events="));
     CHECK(now_ms() - start < 2000);
     CHECK(contains(REC_RESULT, "id=cancel_me\nstatus=cancelled"));
     CHECK(grabs == releases);
@@ -218,7 +245,9 @@ static void test_noisy_timeout(void) {
         _exit(0);
     }
     long start = now_ms();
+    put(LIVE_EVENTS_FILE, "stale");
     do_record(&in, "record_lock", "noise");
+    CHECK(access(LIVE_EVENTS_FILE, F_OK));
     CHECK(now_ms() - start >= 14900 && now_ms() - start <= 15500);
     CHECK(contains(REC_RESULT, "status=empty") && grabs == releases);
     kill(pid, SIGKILL);
@@ -246,8 +275,11 @@ static void test_stop(void) {
         if (i == 2) {
             config_t c = {.lock_cmd = "sleep 30", .lock_cmd_as_root = 1};
             act_lock(&c);
-        } else
+        } else {
+            send_event(w, EV_KEY, KEY_POWER, 1, 0);
             do_record(&in, "record_lock", "stop");
+            CHECK(access(LIVE_EVENTS_FILE, F_OK) && access(LIVE_EVENTS_FILE ".tmp", F_OK));
+        }
         CHECK(g_stop && now_ms() - start < 5000);
         CHECK(grabs == releases);
         waitpid(pid, NULL, 0);
@@ -295,14 +327,6 @@ static void fake_android(void) {
     snprintf(zone, sizeof(zone), "TST%d", tm.tm_hour - 12);
     setenv("TZ", zone, 1);
     tzset();
-}
-
-static int wait_for_line(const char *file, const char *line) {
-    for (int i = 0; i < 300; i++) {
-        if (contains(file, line)) return 1;
-        usleep(10000);
-    }
-    return 0;
 }
 
 static int event_count(const char *needle) {
@@ -525,7 +549,8 @@ static void verify_request(input_t *in, const char *request) {
     put(CTL_DIR "/request", request);
     handle_request(in, &dirty);
     CHECK(!dirty && grabs == releases);
-    CHECK(!contains(REC_RESULT, "KEY_"));
+    CHECK(!contains(REC_RESULT, "_pattern="));
+    CHECK(access(LIVE_EVENTS_FILE, F_OK) && access(LIVE_EVENTS_FILE ".tmp", F_OK));
 }
 
 static void test_verify(void) {
@@ -548,11 +573,13 @@ static void test_verify(void) {
     send_event(w, EV_KEY, KEY_VOLUMEUP, 0, 1800);
     verify_request(&in, "id=first\nsession=clean\naction=verify_lock\n");
     CHECK(contains(REC_RESULT, "id=first\nstatus=matched\ncomplete=0"));
+    CHECK(contains(REC_RESULT, "events=0:KEY_VOLUMEUP:1,800:KEY_VOLUMEUP:0\n"));
     CHECK(history.last_lock_ok > MIN_VALID_EPOCH && history.last_unlock_ok == MIN_VALID_EPOCH);
     send_event(w, EV_KEY, KEY_POWER, 1, 2000);
     send_event(w, EV_KEY, KEY_POWER, 0, 2050);
     verify_request(&in, "id=second\nsession=clean\naction=verify_unlock\n");
     CHECK(contains(REC_RESULT, "status=matched\ncomplete=1"));
+    CHECK(contains(REC_RESULT, "events=0:KEY_POWER:1,50:KEY_POWER:0\n"));
     CHECK(history.interval_days >= 21 && history.interval_days <= 30 && !history.reminder_due &&
           !history.notif_active);
     CHECK(history.last_unlock_ok > 1 && contains(EVENTS, "lockemd --notifications combo"));
@@ -566,6 +593,7 @@ static void test_verify(void) {
     send_event(w, EV_KEY, KEY_VOLUMEUP, 0, 3799);
     verify_request(&in, "id=short\nsession=retry\naction=verify_lock\n");
     CHECK(contains(REC_RESULT, "status=mismatch") && history.mistake);
+    CHECK(contains(REC_RESULT, "events=0:KEY_VOLUMEUP:1,799:KEY_VOLUMEUP:0\n"));
     CHECK(history.interval_days >= 7 && history.interval_days <= 10);
     verify_request(&in, "id=show\nsession=retry\naction=hint\n");
     CHECK(contains(REMINDERS_FILE, "used_hint=1"));
@@ -606,7 +634,7 @@ static void test_verify(void) {
     verify_request(&in, "id=still-later\naction=defer\n");
     CHECK(history.retry_count == 2);
     CHECK(!is_locked() && access(LOCK_ACTION, F_OK) && access(UNLOCK_ACTION, F_OK));
-    CHECK(!contains(LOG_FILE, "KEY_"));
+    CHECK(!contains(LOG_FILE, "KEY_") && !contains(LOG_FILE, "events="));
     CHECK(contains(CFG_FILE, "lock_pattern=hold:KEY_VOLUMEUP"));
     input_close(&in);
     close(w);

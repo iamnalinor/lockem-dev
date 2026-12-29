@@ -164,12 +164,20 @@ source for recovery. Unlock unhides and enables every listed package, even those
 disabled before lock. Removing a hidden app leaves it outside recovery until you
 add it back. If a package read fails, refresh the list before saving.
 
+The strip shows button presses as you record or practice. **Options → Where your
+buttons are** changes the drawing immediately and remembers the choice in this
+WebUI. **Auto** uses the manufacturer or brand. It puts Power above volume for
+Google, splits the buttons for OnePlus, Oppo and Realme, and puts volume above
+Power otherwise. You can also change the layout under the practice strip.
+
 ### Combo check-in
 
 After saving both combos, open **Combos → Practice combos** anytime or open the
 WebUI when a reminder is due.
-Tap **Start listening**, wait for the button prompt, then enter the saved Lock
-combo. Repeat for Unlock. Practice uses the same hold threshold as normal use.
+Tap **Start**, wait for the yellow strip, then enter the saved Lock combo.
+A green strip confirms the match. Tap **Continue to unlock combo** and enter
+Unlock. A red strip shows your own attempt. Tap **Try again** to repeat it.
+Practice uses the same hold threshold as normal use.
 While listening, Lockem grabs the keys and skips app actions and custom commands.
 **Stop** releases the keys. **Forgot? Show combo** reveals just the current saved
 recipe. **Not now** dismisses the prompt for now. **Turn off reminders** saves
@@ -285,7 +293,7 @@ Testing on an emulator and on the phone is covered in **[docs/TESTING.md](docs/T
 module.prop customize.sh service.sh uninstall.sh sepolicy.rule default-config
 bin/lockemd-{arm64,x86_64}      # built daemon (not committed)
 system/bin/lockem              # CLI (POSIX sh)
-webroot/                       # WebUI (index.html, app.js, style.css)
+webroot/                       # WebUI (index.html, strip.js, app.js, style.css)
 src/                           # daemon sources (C) + jni/ build files
 tests/                         # host unit tests
 build.sh pack.sh               # build + package

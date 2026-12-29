@@ -31,7 +31,8 @@ and that the buzz child never rotates the daemon's log. This is also the CI `tes
 Pipe-backed input tests cover hangup, lost events, timestamp fallback, recording
 a 2.2-second hold, cancellation, noisy timeouts and live disable. Shell tests mock
 Android services to check AFU, rollback failures and APK verification. The Node suite
-uses a fake root bridge. Run `node --check webroot/app.js` and `node tests/test_webui.js`
+uses a fake root bridge. Run `node --check webroot/strip.js`,
+`node --check webroot/app.js` and `node tests/test_webui.js`
 to repeat just the WebUI checks. The host tests also cover the earlier timestamp
 baseline, random intervals, delivery gates, capped retries, notification commands,
 a lock racing a slow post, practice with real matcher timing, the switch and
@@ -157,14 +158,15 @@ Settings → Apps → See all on A17.
    apps recoverable via `pm enable` / reinstall.
 9. App list shows **real labels + icons** (resolved by `bin/labeldump.dex` via
    `app_process`); an app with no label falls back to its package name, a missing icon
-   simply shows none. The list is three blocks in order **Apps / Magisk-related / System
+   shows a letter. The list is three blocks in order **Apps / Magisk-related / System
    apps**; "Show system apps" reveals the last. (If `labeldump.dex` wasn't built — no SDK
-   build-tools at build time — the list degrades to package names with no icons.)
+   build-tools at build time — the list shows package names with initials.)
 10. **Custom command** (Advanced): set a lock and/or unlock command, try both `shell` and
     `root` (lock runs last, unlock runs first) — trigger lock/unlock and confirm it ran (right
     order) and that its output + exit code show in the log (`lockem log` / WebUI viewer).
-11. **Stop recording**: start a record, press the button again → the grab ends at once and
-    the previous combo is kept (`status=cancelled`).
+11. Tap **Stop recording** without entering anything and check the previous combo
+    stays in place. Repeat after releasing a button. The strip should settle
+    into a draft and the saved config should stay unchanged.
 12. Command output (all actions) is now logged — `lockem log` shows `pm hide … rc=0` etc.
 13. Unlock restores **every** listed package unconditionally (`pm unhide`/`enable`),
     regardless of its state when locked. **Unlock first before removing apps from the list.**
@@ -204,11 +206,14 @@ the intent. Also verify the actual tap on a physical device.
    then turn locking back on. Check the same controls after boot escape.
 2. Verify **Practice combos** is disabled if either saved combo is empty. Save
    both, make another edit and start practice. Check that the editor is hidden.
-   Tap **Start listening**, wait for the prompt, then enter each saved combo.
+   Tap **Start**, wait for the prompt, then enter each saved combo.
    Check Lock → Unlock → completion, one brief pulse per match when enabled,
    and no volume change, screenshot, app action or custom command. Repeat with
    **Stop**, a wrong hold duration, a timeout and **Forgot? Show combo**.
-   Confirm no recipe tokens in new log lines or verification results.
+   Check that each tab moves on press, including the left tabs in Split.
+   Verify a mistake shows only the attempted sequence in red. Check that
+   `live_events` disappears on exit and the log contains no button traces.
+   Verification results may include the attempt but never a saved recipe.
 3. Inspect `/data/adb/lockem/reminders` (mode `0600` in a `0700` directory).
    Check each live match, changed combo and practice match updates the appropriate
    Unix timestamp. Confirm `interval_days` is 21–30 after clean completion,
