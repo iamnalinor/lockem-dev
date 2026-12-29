@@ -83,8 +83,8 @@ for manual installation. Already installed renderers are outside this check.
 `opt_combo_reminders`. They use Android’s **Shell** notification channel and name
 Lockem. Someone looking at the screen, notification history or a linked watch may
 see them. Disable them in **Options → Combo check-in reminders → Save & apply**
-or use **Turn off reminders** during practice. The latter preserves other edits
-and keeps the current locking switch position. Saving from Options resumes locking.
+or use **Turn off reminders** during practice. Both keep the current locking
+switch position. The practice shortcut also leaves other edits unsaved.
 
 - Manual Off suppresses new locks but keeps Unlock and practice available.
   `paused` records `reason=manual` or `reason=boot_escape`. Legacy empty files
@@ -145,8 +145,8 @@ Try these top to bottom — the first one is the normal path.
    starts. The window defaults to 6 seconds and is clamped to 2–30 seconds. Recovery
    skips `unlock_cmd`, restores listed packages and saved Developer Options and sets
    `/data/adb/lockem/paused`. Combo, automatic and manual locks stay paused even
-   after reboot. Turn on **Locking enabled** or use **Save & apply** to resume. Check the log
-   for failed restores before resuming.
+   after reboot. Check the log for failed restores and save any edits while paused.
+   Only turning on **Locking enabled** resumes locking.
 3. **Pre-authorized adb** — `adb shell su -c 'lockem unlock'`, if you granted root
    to adb ahead of time and adb is on.
 4. **Any root shell** — `lockem unlock`. It's self-contained and works even if the

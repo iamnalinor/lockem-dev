@@ -14,6 +14,7 @@ const REMINDERS = DIR + "/reminders";
 const CFG = DIR + "/config";
 const PKG = DIR + "/packages.list";
 const CTL = DIR + "/ctl";
+const RELOAD = "mkdir -p " + shq(CTL) + " && : > " + shq(CTL + "/reload");
 const RESULT = DIR + "/record_result";
 const REQUEST = CTL + "/request";
 const LOGFILE = DIR + "/lockem.log";
@@ -109,7 +110,7 @@ let saving = false;
 
 function updateSaveBar() {
   $("#locking").disabled = !HAS_BRIDGE || toggling || saving || recording;
-  $("#practice").disabled = saving || recording || !configReady;
+  $("#practice").disabled = saving || recording || !canPractice();
   $("#unsaved").hidden = !dirty;
   $("#save").disabled = !dirty || saving || !configReady || !packagesReady || recording;
   $("#save").textContent = saving ? "Saving…" : "Save & apply";
@@ -146,6 +147,10 @@ function recipeToString(r) {
 // Include the time of a changed recipe in the same atomic config write.
 // On startup the daemon can catch up on saves made while it was stopped.
 const savedCombos = {};
+function canPractice() {
+  return !!(configReady && savedCombos.lock?.recipe && savedCombos.unlock?.recipe);
+}
+
 function rememberCombos(cfg) {
   for (const kind of ["lock", "unlock"]) {
     savedCombos[kind] = {
@@ -773,7 +778,7 @@ function renderMaster(reason) {
   $("#master-detail").textContent = reason ? "Off · Unlock combo still works."
     : "On · Lock and auto-lock available.";
   $("#boot-notice").hidden = reason !== "boot_escape";
-  $("#save-note").textContent = reason ? "Saving turns locking back on" : "Draft until you save";
+  $("#save-note").textContent = reason ? "Locking stays off after saving" : "Draft until you save";
   $("#dbg-lock").disabled = !!reason || !daemonUp;
   $("#locking").disabled = !HAS_BRIDGE || toggling || saving || recording;
 }
@@ -785,14 +790,13 @@ async function setLocking(on) {
   try {
     // Preflight the signal before removing a recovery marker. The daemon also
     // observes the marker itself so a fast reload cannot miss the resume.
-    const setup = "mkdir -p " + shq(CTL) + " && : > " + shq(CTL + "/reload");
     if (on) {
-      const r = await sh(setup + " && rm -f " + shq(PAUSED));
+      const r = await sh(RELOAD + " && rm -f " + shq(PAUSED));
       if (r.errno !== 0) return false;
       if (!daemonUp && pauseReason === "boot_escape") await cancelNotice("boot");
     } else {
       if (!await writeFile(PAUSED, "reason=manual\n")) return false;
-      if ((await sh(setup)).errno) toast("Locking is off. Couldn’t signal the daemon.");
+      if ((await sh(RELOAD)).errno) toast("Locking is off. Couldn’t signal the daemon.");
     }
     pauseReason = on ? "" : "manual";
     return true;
@@ -838,6 +842,7 @@ function hideHint() {
 function practice(due = false) {
   if (checkin || saving || recording || toggling) return;
   if (!HAS_BRIDGE || !configReady) return toast("Open Lockem in your root manager to practice.");
+  if (!canPractice()) return toast("Save both combos before practicing.");
   checkin = { kind: "lock", due, session: requestId() };
   hideHint();
   $("#settings").hidden = true;
@@ -871,6 +876,7 @@ async function checkRequest(action) {
   recording = true;
   showCheckin("waiting", "Connecting to the daemon…");
   try {
+    if ((await sh("mkdir -p " + shq(CTL))).errno) return {};
     if (!await writeFile(REQUEST, "id=" + id + "\naction=" + action + "\nsession=" + checkin.session + "\n")) return {};
     let listening = false;
     for (let i = 0; i < (listening ? 100 : 24); i++) {
@@ -966,7 +972,7 @@ async function disableReminders() {
       return;
     }
     $("#opt_combo_reminders").checked = remindersEnabled = false;
-    const r = await sh("mkdir -p " + shq(CTL) + " && : > " + shq(CTL + "/reload"));
+    const r = await sh(RELOAD);
     if (r.errno || !daemonUp) await cancelNotice("combo");
     closeCheckin();
     toast(r.errno ? "Saved, but the daemon needs a reload." : "Combo reminders are off.");
@@ -987,9 +993,12 @@ async function refreshDaemon() {
   el.className = "badge " + (daemonUp ? "ok" : "bad");
   const paused = await sh("cat " + shq(PAUSED) + " 2>/dev/null");
   if (!toggling) renderMaster(paused.errno ? "" : paused.stdout.trim() === "reason=manual" ? "manual" : "boot_escape");
-  if (HAS_BRIDGE && remindersEnabled && !dismissed && !checkin && pauseReason !== "boot_escape") {
+  if (HAS_BRIDGE && canPractice() && remindersEnabled && !dismissed && !checkin && pauseReason !== "boot_escape") {
     const r = await sh("cat " + shq(REMINDERS) + " 2>/dev/null");
-    if (!r.errno && /^reminder_due=1$/m.test(r.stdout)) practice(true);
+    const { reminder_due, retry_at } = parseConfig(r.stdout);
+    if (!r.errno && reminder_due === "1" && Number(retry_at || 0) <= Math.floor(Date.now() / 1000)) {
+      practice(true);
+    }
   }
 }
 
@@ -1029,7 +1038,7 @@ async function save() {
     rememberCombos(parseConfig(config));
     remindersEnabled = /^opt_combo_reminders=1$/m.test(config);
     if (!remindersEnabled && !daemonUp) await cancelNotice("combo");
-    if (!await setLocking(true)) return toast("Saved to disk, but failed to signal daemon. Retry Save & apply.");
+    if ((await sh(RELOAD)).errno) return toast("Saved to disk, but failed to signal daemon. Retry Save & apply.");
     if (revision === version) dirty = false;
     toast(dirty ? "Saved. Newer edits are still drafts." : "Saved and reload requested.");
   } finally {

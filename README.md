@@ -147,8 +147,9 @@ proves where the zip came from, not a cryptographic signature of the installer i
 **Locking enabled** takes effect immediately and survives reboot. Off blocks the
 lock combo, automatic locking and **Lock now** (including `lockem lock` and
 `ctl/lock_now`). It leaves already hidden apps hidden. The daemon keeps listening
-for **Unlock**. Its badge reports process status. Switch on or use **Save & apply**
-to resume with the saved settings. The switch leaves unsaved edits alone.
+for **Unlock**. Its badge reports process status. Only the switch resumes locking.
+**Save & apply** preserves the switch position, including after boot escape.
+Changing the switch leaves unsaved edits alone.
 
 Pick the apps to hide, record the lock/unlock combos (or build them by hand without
 pressing anything), toggle options, then **Save & apply**. Record only changes the
@@ -165,7 +166,8 @@ add it back. If a package read fails, refresh the list before saving.
 
 ### Combo check-in
 
-Open **Combos → Practice combos** anytime or open the WebUI when a reminder is due.
+After saving both combos, open **Combos → Practice combos** anytime or open the
+WebUI when a reminder is due.
 Tap **Start listening**, wait for the button prompt, then enter the saved Lock
 combo. Repeat for Unlock. Practice uses the same hold threshold as normal use.
 While listening, Lockem grabs the keys and skips app actions and custom commands.
@@ -180,8 +182,8 @@ only that option, preserving drafts and the locking switch.
 - The first reminder and all retries require an awake screen between **10:00 and
   21:00** local time, unlocked apps and no boot-escape pause. The daemon checks
   active reminders at most every five minutes while awake. After a dismissal it
-  waits **1 day**, then **3 days**, then **7 days**. Dismissing that last retry
-  ends this cycle.
+  waits **1 day**, then **3 days**, then **7 days**. During each wait the WebUI
+  opens Settings as usual. Dismissing the last retry ends this cycle.
 - Each lock cancels both Lockem notifications before hiding apps. The persistent
   lock marker suppresses posts until restoration succeeds. After upgrading from a
   version without this marker and with a saved app list, unlock once to establish
@@ -239,8 +241,8 @@ Emergency recovery skips `unlock_cmd`, restores the list and saved Developer Opt
 and creates `/data/adb/lockem/paused`. Lock combos, automatic locking and `lockem lock`
 stay paused across restarts. An amber notice explains the pause under the switch.
 Successful recovery also posts a Shell notification where supported, independently
-of the practice option. Turn **Locking enabled** on or use **Save & apply** to
-resume and clear it.
+of the practice option. Review and save your settings while paused, then turn
+**Locking enabled** on to resume and clear the notice.
 
 **Emergency stop.** `lockem stop` sets `/data/adb/lockem/disable` and waits for exit.
 Creating that file directly also stops a running daemon within five seconds and

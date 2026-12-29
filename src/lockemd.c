@@ -589,7 +589,7 @@ int main(void) {
         input_close(&in);
         input_open(&in);
     }
-    if (access(PAUSED_FILE, F_OK) == 0) log_msg("locking off until enabled or Save & apply");
+    if (access(PAUSED_FILE, F_OK) == 0) log_msg("locking off until enabled in the WebUI");
 
     matcher_t ml, mu;
     matcher_init(&ml, &cfg.lock_pat, cfg.hold_ms);

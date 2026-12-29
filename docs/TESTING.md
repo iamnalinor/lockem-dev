@@ -148,8 +148,9 @@ Settings → Apps → See all on A17.
    turn **Locking enabled** off with an amber explanation. Check for
    `reason=boot_escape` in `paused`. Verify a **Lockem paused** notification
    from Shell and no check-in notification. Test the combo, screen-off and
-   `ctl/lock_now` while paused. Confirm the switch and **Save & apply** each
-   clear `paused` and cancel the notice.
+   `ctl/lock_now` while paused. Change an option and use **Save & apply**. Confirm
+   the marker, amber explanation and recovery notification remain until you
+   turn **Locking enabled** on.
 7. Run `lockem unlock` before changing the list or removing the module. Check for
    nonzero exit on failure. Verify failed uninstall preserves `packages.list` and `state`.
 8. Fail-safe: `kill` the daemon while locked → buttons keep working (no grab was held);
@@ -198,7 +199,8 @@ the intent. Also verify the actual tap on a physical device.
 
 1. With the daemon running, turn **Locking enabled** off. Check `reason=manual`
    in `/data/adb/lockem/paused`, no amber notice, and a running badge. Confirm
-   combo, auto-lock and `lockem lock` are suppressed while Unlock works. Reboot,
+   combo, auto-lock and `lockem lock` are suppressed while Unlock works. Change
+   an option, save and verify the daemon reloaded and locking stayed off. Reboot,
    then turn locking back on. Check the same controls after boot escape.
 2. Open **Practice combos** with an unsaved edit. Check that the editor is hidden.
    Tap **Start listening**, wait for the prompt, then enter each saved combo.
@@ -221,7 +223,9 @@ the intent. Also verify the actual tap on a physical device.
    `retry_at`. Repeat with each retry time moved into the past while stopped.
    Expect +1, +3 and +7 days, then a new normal cycle after the last dismissal.
    Repeat the screen, lock and time gates at each retry. A failed list probe
-   must not count as a swipe. Check **Not now** leaves reminders enabled.
+   must not count as a swipe. Check **Not now** leaves reminders enabled. Reopen
+   the WebUI during each wait and verify Settings opens. Manual practice should
+   still work. At the retry time the check-in should open again.
 6. With a visible reminder, lock and immediately inspect the shade and
    `cmd notification list`. Neither `lockem.combo_reminder` nor
    `lockem.boot_escape` should remain. Other Shell tags should survive.

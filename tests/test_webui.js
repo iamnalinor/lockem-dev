@@ -27,6 +27,7 @@ function get(id) {
 let fail = null;
 let paused = "boot_escape";
 let due = false;
+let retryAt = 0;
 let matchedWithHelp = false;
 let practiceResult = "matched";
 let diskConfig = "lock_pattern=click:KEY_POWER\nunlock_pattern=hold:KEY_VOLUMEUP\nautolock_timeout_min=9999\n";
@@ -52,7 +53,9 @@ const context = vm.createContext({
         if (paused) output = paused === "legacy" ? "" : "reason=" + paused + "\n";
         else errno = 1;
       }
-      if (cmd.startsWith("cat ") && cmd.includes("/reminders")) output = "reminder_due=" + (due ? 1 : 0) + "\n";
+      if (cmd.startsWith("cat ") && cmd.includes("/reminders")) {
+        output = "reminder_due=" + (due ? 1 : 0) + "\nretry_at=" + retryAt + "\n";
+      }
       if (cmd.includes("/reload") && cmd.includes("/paused") && !errno) paused = false;
       if (cmd.startsWith("cat ")) {
         if (cmd.includes("packages.list")) output = diskList;
@@ -225,10 +228,30 @@ async function main() {
   assert.equal(writes[2].match(/^lock_saved_at=(.+)$/m)[1], writes[0].match(/^lock_saved_at=(.+)$/m)[1]);
   assert.equal(writes[3], "app.one\nsys.app\n");
   assert.equal(get("#unsaved").hidden, true);
-  assert.equal(paused, false);
+  assert.equal(paused, "boot_escape");
+  assert.equal(get("#locking").checked, false);
+  assert.equal(get("#boot-notice").hidden, false);
+  assert.match(get("#save-note").textContent, /stays off/i);
+  await toggle(true);
+  await toggle(false);
+  check(get("#opt_vibrate"));
+  const beforeSave = commands.length;
+  await run("save()");
+  assert.match(diskConfig, /^opt_vibrate=1$/m);
+  assert.match(commands.at(-1), /ctl\/reload/);
+  assert(!commands.slice(beforeSave).some(s => s.includes("/paused")));
+  assert.equal(paused, "manual");
+  assert.equal(get("#locking").checked, false);
+  assert.equal(get("#boot-notice").hidden, true);
+  await toggle(true);
 
-  // A due check-in replaces the editor before either recipe is visible.
+  // Snoozed check-ins do not take over Settings until the retry is due.
   due = true;
+  retryAt = Math.floor(Date.now() / 1000) + 86400;
+  await run("refreshDaemon()");
+  assert.equal(run("checkin"), null);
+  assert.equal(get("#settings").hidden, false);
+  retryAt -= 86400;
   await run("refreshDaemon()");
   const click = (id) => get("#" + id).events.click();
   assert.equal(get("#checkin").hidden, false);
@@ -237,6 +260,8 @@ async function main() {
   assert.equal(get("#check-step").textContent, "Step 1 of 2");
   await click("check-start");
   assert.equal(lastAction, "verify_lock");
+  const writeIndex = commands.findLastIndex(s => s.includes("/ctl/request.ui.tmp"));
+  assert.match(commands[writeIndex - 1], /^mkdir -p .*\/ctl'/);
   const session = request.match(/^session=(.+)$/m)[1];
   assert.equal(get("#check-step").textContent, "Step 2 of 2");
   assert.equal(get("#checkin").dataset.state, "matched");
@@ -292,6 +317,32 @@ async function main() {
   assert.equal(paused, "manual");
   assert.match(commands.at(-1), /ctl\/reload/);
   await toggle(true);
+
+  for (const kind of ["lock", "unlock"]) {
+    diskConfig = savedConfig.replace(new RegExp("^" + kind + "_pattern=.*$", "m"), kind + "_pattern=");
+    await run("loadConfig()");
+    run("dismissed = false; updateSaveBar()");
+    assert.equal(get("#practice").disabled, true);
+    retryAt = 0;
+    await run("refreshDaemon()");
+    assert.equal(run("checkin"), null);
+    await click("practice");
+    assert.equal(run("checkin"), null);
+  }
+  diskConfig = savedConfig;
+  await run("loadConfig()");
+  run("updateSaveBar()");
+  assert.equal(get("#practice").disabled, false);
+  await run("refreshDaemon()");
+  assert.equal(get("#checkin").hidden, false);
+  fail = "mkdir -p ";
+  const beforeRequest = request;
+  await click("check-start");
+  assert.equal(request, beforeRequest);
+  assert.equal(run("recording"), false);
+  assert.equal(get("#checkin").dataset.state, "retry");
+  fail = null;
+  await click("check-later");
 
   fail = "lockem ";
   await run("debugUnlock()");
