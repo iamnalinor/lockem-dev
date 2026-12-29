@@ -23,10 +23,11 @@ static const char *FAKE_SH =
     "{ printf '%s' \"$n\"; for a in \"$@\"; do printf '|%s' \"$a\"; done; echo; } >> " CALLS "\n"
     "if [ -n \"$FAKE_FAIL\" ]; then case \"$n $*\" in \"$FAKE_FAIL\"*) exit 7;; esac; fi\n"
     "case \"$n $*\" in\n"
-    "  'cmd role get-role-holders android.app.role.HOME') echo \"$FAKE_HOME\";;\n"
-    "  'cmd role get-role-holders android.app.role.DIALER') echo \"$FAKE_DIALER\";;\n"
-    "  'pm resolve-activity'*) echo \"$FAKE_RESOLVE\";;\n"
-    "  'settings get secure'*) echo \"$FAKE_IME\";;\n"
+    "  'cmd role get-role-holders --user 0 android.app.role.HOME') echo \"$FAKE_HOME\";;\n"
+    "  'cmd role get-role-holders --user 0 android.app.role.DIALER') echo \"$FAKE_DIALER\";;\n"
+    "  'cmd telecom get-default-dialer') echo \"$FAKE_TELECOM\";;\n"
+    "  'pm resolve-activity --brief --user 0 '*) echo \"$FAKE_RESOLVE\";;\n"
+    "  'settings --user 0 get secure default_input_method') echo \"$FAKE_IME\";;\n"
     "  'dumpsys power') echo \"$FAKE_POWER\";;\n"
     "  'cmd vibrator'*)\n"
     "    case \" $* \" in *\" $FAKE_CMD_REJECT \"*) [ -n \"$FAKE_CMD_REJECT\" ] && exit 1;; esac\n"
@@ -78,6 +79,7 @@ static void reset(void) {
     unsetenv("FAKE_RESOLVE");
     unsetenv("FAKE_IME");
     unsetenv("FAKE_DIALER");
+    unsetenv("FAKE_TELECOM");
     unsetenv("FAKE_POWER");
 }
 
@@ -165,7 +167,7 @@ static void test_unlock_restores_each_pkg(void) {
     add_pkg(&c, "com.a");
     act_unlock(&c);
     CHECK(pos("pm|unhide|com.a") >= 0);
-    CHECK(pos("pm|enable|com.a") >= 0);
+    CHECK(pos("pm|enable|com.a") < 0);
     CHECK(pos("pm|enable|--user|0|com.a") >= 0);
 }
 
@@ -366,10 +368,18 @@ static void test_profile_isolation(void) {
     const char *invalid[] = {
         "",
         "garbage",
-        "UserInfo{10:Private Work:1} parentId=0\n Type: android.os.usertype.profile.MANAGED",
-        "UserInfo{10:X:1} parentId=01\n Type: android.os.usertype.profile.PRIVATE",
-        "UserInfo{10:X:1} parentId=0\nUserInfo{11:Other:1}\n Type: "
+        "  UserInfo{10:X:1} parentId=0\n Type: android.os.usertype.profile.PRIVATE",
+        "Users:\n  UserInfo{10:Private Work:1} parentId=0\n    Type: "
+        "android.os.usertype.profile.MANAGED\n"
+        "\nDevice properties:\n  Max users: 5\nUser types:\n    Type: "
         "android.os.usertype.profile.PRIVATE",
+        "Users:\n  UserInfo{10:X:1} parentId=01\n Type: android.os.usertype.profile.PRIVATE",
+        "Users:\n  UserInfo{10:X:1} parentId=0\n  UserInfo{11:Other:1}\n Type: "
+        "android.os.usertype.profile.PRIVATE",
+        "Users:\n  UserInfo{12:Profile:1} parentId=0\nUser types:\n  Type: "
+        "android.os.usertype.profile.PRIVATE",
+        "Users:\n  UserInfo{12:Profile:1} parentId=0\n  Type: android.os.usertype.profile.PRIVATE2",
+        "Users:\n  UserInfo{12:type=android.os.usertype.profile.PRIVATE :1} parentId=0",
         NULL};
     for (int i = 0; invalid[i]; i++) {
         reset();
@@ -377,12 +387,28 @@ static void test_profile_isolation(void) {
         act_lock(&c);
         CHECK(!strstr(calls(), "stop-user"));
     }
+    const char *valid[] = {"Users:\n  UserInfo{12:Profile:1}\n    Type: "
+                           "android.os.usertype.profile.PRIVATE  \n    profileGroupId=0",
+                           "Users:\n  UserInfo{12:X:1} serialNo=12 parentId=0 "
+                           "type=android.os.usertype.profile.PRIVATE running",
+                           "Users:\r\n  UserInfo{12:X:1}\r\n    Parent: 0\r\n    Type: "
+                           "android.os.usertype.profile.PRIVATE  \r\n",
+                           "Users:\n  UserInfo{12:X:1}\n    Profile group: 0\n    "
+                           "type=android.os.usertype.profile.PRIVATE\nDevice properties:",
+                           "Users:\n  UserInfo{12:X:1}\n    profileGroupId: 0\n    Type: "
+                           "android.os.usertype.profile.PRIVATE",
+                           NULL};
+    for (int i = 0; valid[i]; i++) {
+        reset();
+        setenv("FAKE_USERS", valid[i], 1);
+        act_lock(&c);
+        CHECK(pos("am|stop-user|12") >= 0);
+    }
     reset();
-    setenv("FAKE_USERS",
-           "UserInfo{12:Profile:1}\n Type: android.os.usertype.profile.PRIVATE\n profileGroupId=0",
-           1);
+    setenv("FAKE_FAIL", "dumpsys user", 1);
     act_lock(&c);
-    CHECK(pos("am|stop-user|12") >= 0);
+    CHECK(file_has(LOG_FILE, "WARNING: dumpsys user"));
+    CHECK(!strstr(calls(), "stop-user"));
 }
 
 static void test_roles_and_fallback(void) {
@@ -392,12 +418,15 @@ static void test_roles_and_fallback(void) {
     add_pkg(&c, "com.ime");
     add_pkg(&c, "com.dialer");
     add_pkg(&c, "com.vpn");
-    setenv("FAKE_HOME", "com.home", 1);
+    add_pkg(&c, "com.second");
+    add_pkg(&c, "com.calls");
+    setenv("FAKE_HOME", "com.home, com.second", 1);
     setenv("FAKE_IME", "com.ime/.Service", 1);
-    setenv("FAKE_DIALER", "com.dialer", 1);
+    setenv("FAKE_DIALER", "com.dialer\ncom.calls", 1);
     act_lock(&c);
     CHECK(!strstr(calls(), "com.home") && !strstr(calls(), "com.ime") &&
           !strstr(calls(), "com.dialer"));
+    CHECK(!strstr(calls(), "com.second") && !strstr(calls(), "com.calls"));
     CHECK(pos("pm|hide|com.vpn") >= 0);
     reset();
     setenv("FAKE_FAIL", "cmd role", 1);
@@ -406,6 +435,12 @@ static void test_roles_and_fallback(void) {
     CHECK(!strstr(calls(), "com.home"));
     CHECK(pos("pm|hide|com.vpn") >= 0);
     CHECK(file_has(LOG_FILE, "WARNING: cannot determine default dialer"));
+    clear_calls();
+    setenv("FAKE_TELECOM", "com.calls", 1);
+    act_lock(&c);
+    CHECK(pos("cmd|telecom|get-default-dialer") >= 0);
+    CHECK(!strstr(calls(), "com.calls"));
+    CHECK(pos("pm|hide|com.vpn") >= 0);
 }
 
 static void test_devopts_errors_and_emergency(void) {
@@ -451,6 +486,35 @@ static void test_failed_pm(void) {
     CHECK(file_has(LOG_FILE, "FAILED lock: com.broken"));
     CHECK(file_has(LOG_FILE, "FAILED unlock: com.broken"));
     CHECK(!file_has(LOG_FILE, "locked: com.broken"));
+    reset();
+    c = base_cfg();
+    add_pkg(&c, "com.fallback");
+    setenv("FAKE_FAIL", "pm enable --user", 1);
+    act_unlock(&c);
+    CHECK(pos("pm|enable|com.fallback") >= 0);
+    CHECK(file_has(LOG_FILE, "unlocked: com.fallback"));
+    setenv("FAKE_FAIL", "pm enable", 1);
+    act_unlock(&c);
+    CHECK(file_has(LOG_FILE, "FAILED unlock: com.fallback"));
+}
+
+static void test_command_io(void) {
+    reset();
+    config_t c = base_cfg();
+    c.lock_cmd_as_root = 1;
+    strcpy(c.lock_cmd,
+           "read line || printf input-closed; sleep .1; printf -- '-joined\\ntail-marker'");
+    int fds[2], saved = dup(STDIN_FILENO);
+    if (saved < 0 || pipe(fds)) abort();
+    CHECK(write(fds[1], "secret\n", 7) == 7);
+    close(fds[1]);
+    CHECK(dup2(fds[0], STDIN_FILENO) >= 0);
+    act_lock(&c);
+    CHECK(dup2(saved, STDIN_FILENO) >= 0);
+    close(fds[0]);
+    close(saved);
+    CHECK(file_has(LOG_FILE, "input-closed-joined"));
+    CHECK(file_has(LOG_FILE, "tail-marker"));
 }
 
 static void test_screen_probe(void) {
@@ -468,6 +532,7 @@ static void test_screen_probe(void) {
 
 int main(void) {
     setup_fakes();
+    RUN(test_command_io);
     RUN(test_screen_probe);
     RUN(test_failed_pm);
     RUN(test_devopts_errors_and_emergency);

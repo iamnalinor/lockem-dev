@@ -31,7 +31,7 @@ done
 [ -f "$LDIR/disable" ] && exit 0
 
 # already running? (re-exec guard)
-if pgrep -f "$DAEMON" >/dev/null 2>&1; then
+if pgrep -f "^$DAEMON$" >/dev/null 2>&1; then
   exit 0
 fi
 

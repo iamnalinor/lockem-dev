@@ -77,7 +77,11 @@ static void test_screen_off_at_start_is_baseline(void) {
     CHECK(autolock_step(&a, &c, 1, 1000) == 0);
     autolock_t before = a;
     CHECK(autolock_step(&a, &c, -1, 3000) == 0);
-    CHECK(!memcmp(&a, &before, sizeof(a)));
+    CHECK(a.last_probe == 3000);
+    CHECK(!autolock_probe_due(&a, &c, 3001));
+    CHECK(autolock_probe_due(&a, &c, 3000 + AUTOLOCK_PROBE_MS));
+    CHECK(a.prev_awake == before.prev_awake && a.initialized == before.initialized);
+    CHECK(a.asleep_since == before.asleep_since && a.locked_this_sleep == before.locked_this_sleep);
     CHECK(autolock_step(&a, &c, 0, 5000) == AUTOLOCK_SCREENOFF);
 }
 

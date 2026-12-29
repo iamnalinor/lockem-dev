@@ -189,9 +189,11 @@ static void do_record(input_t *in, const char *action, const char *id) {
             int result = input_read_event(in, i, pfd[i].revents, &ev);
             if (result == INPUT_LOST) {
                 /* A missing release would turn a partial capture into a different combo. */
-                n = held = 0;
-                memset(down, 0, sizeof(down));
-                deadline = hard_stop;
+                if (n) {
+                    n = held = 0;
+                    memset(down, 0, sizeof(down));
+                    deadline = hard_stop;
+                }
                 if (!in->nfds) cancelled = 1;
             } else if (result == INPUT_KEY && down[ev.key] != ev.dir) {
                 down[ev.key] = ev.dir;
@@ -228,10 +230,22 @@ static void do_record(input_t *in, const char *action, const char *id) {
 
     char s[PATTERN_SIZE];
     pattern_to_string(&pat, s, sizeof(s));
-    if ((!id || !id[0]) && config_write_kv(key_name_cfg, s)) {
-        log_msg("record: config write failed");
-        write_rec_result(id, "error", NULL);
-        return;
+    if (!id || !id[0]) {
+        /* Re-read after the grab in case settings changed during recording. */
+        config_load(&tmp);
+        const pattern_t *other = !strcmp(action, "record_lock") ? &tmp.unlock_pat : &tmp.lock_pat;
+        char opposite[PATTERN_SIZE];
+        pattern_to_string(other, opposite, sizeof(opposite));
+        if (!strcmp(s, opposite)) {
+            log_msg("record: Lock and Unlock combos must differ");
+            write_rec_result(id, "error", NULL);
+            return;
+        }
+        if (config_write_kv(key_name_cfg, s)) {
+            log_msg("record: config write failed");
+            write_rec_result(id, "error", NULL);
+            return;
+        }
     }
 
     char kv[CONFIG_LINE_SIZE];
@@ -279,7 +293,8 @@ static void handle_request(input_t *in, int *dirty) {
 
 /* ---- ctl handling ---- */
 static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *ml, matcher_t *mu,
-                                 int *dirty) {
+                                 autolock_t *al) {
+    int dirty = 0, lock_now = 0;
     char buf[4096];
     while (!stop_requested()) {
         ssize_t len = read(ifd, buf, sizeof(buf));
@@ -290,18 +305,18 @@ static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *m
                 const char *nm = e->name;
                 int handled = 1;
                 if (!strcmp(nm, "reload")) {
-                    *dirty = 1;
+                    dirty = 1;
                 } else if (!strcmp(nm, "lock_now")) {
-                    request_lock(c);
+                    lock_now = 1;
                 } else if (!strcmp(nm, "request")) {
                     /* WebUI record handshake: content carries id + action */
-                    handle_request(in, dirty);
+                    handle_request(in, &dirty);
                 } else if (!strcmp(nm, "record_lock")) {
                     do_record(in, "record_lock", NULL);
-                    *dirty = 1;
+                    dirty = 1;
                 } else if (!strcmp(nm, "record_unlock")) {
                     do_record(in, "record_unlock", NULL);
-                    *dirty = 1;
+                    dirty = 1;
                 } else {
                     handled = 0;
                 }
@@ -318,13 +333,15 @@ static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *m
             p += sizeof(struct inotify_event) + e->len;
         }
     }
-    if (*dirty) {
+    if (dirty) {
         config_load(c);
         matcher_init(ml, &c->lock_pat, c->hold_ms);
         matcher_init(mu, &c->unlock_pat, c->hold_ms);
-        *dirty = 0;
+        autolock_init(al);
         log_msg("config reloaded (%d pkgs)", c->npkgs);
     }
+    /* A batch can contain both requests, in either order. */
+    if (lock_now) request_lock(c);
 }
 
 int main(void) {
@@ -366,7 +383,6 @@ int main(void) {
     matcher_init(&ml, &cfg.lock_pat, cfg.hold_ms);
     matcher_init(&mu, &cfg.unlock_pat, cfg.hold_ms);
 
-    int dirty = 0;
     autolock_t al;
     autolock_init(&al);
 
@@ -415,7 +431,7 @@ int main(void) {
                 }
             }
             if (ifd_idx >= 0 && (pfd[ifd_idx].revents & POLLIN)) {
-                drain_ctl_and_handle(ifd, &in, &cfg, &ml, &mu, &dirty);
+                drain_ctl_and_handle(ifd, &in, &cfg, &ml, &mu, &al);
             }
         }
 
@@ -425,8 +441,6 @@ int main(void) {
         if (autolock_probe_due(&al, &cfg, boottime_ms())) {
             int awake = screen_awake();
             long t = boottime_ms();
-            /* Rate-limit failed probes without changing the last valid screen state. */
-            al.last_probe = t;
             int why = autolock_step(&al, &cfg, awake, t);
             if (why != AUTOLOCK_NONE) {
                 log_msg("auto-lock: %s", why == AUTOLOCK_SCREENOFF ? "screen off" : "timeout");

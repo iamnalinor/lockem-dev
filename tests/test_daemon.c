@@ -146,6 +146,11 @@ static void test_draft_and_cli(void) {
         CHECK(contains(CFG_FILE, fail ? "click:KEY_POWER" : "click:KEY_VOLUMEUP"));
         CHECK(access(CFG_FILE ".daemon.tmp", F_OK) != 0);
     }
+    send_event(w, EV_KEY, KEY_VOLUMEUP, 1, 0);
+    send_event(w, EV_KEY, KEY_VOLUMEUP, 0, 0);
+    do_record(&in, "record_unlock", NULL);
+    CHECK(contains(REC_RESULT, "status=error"));
+    CHECK(!contains(CFG_FILE, "unlock_pattern="));
     input_close(&in);
     close(w);
 }
@@ -171,9 +176,34 @@ static void test_cancel_handshake(void) {
     close(w);
 }
 
+static void test_reload_before_lock(void) {
+    config_t cfg = {.lock_cmd = "touch " LOCKEM_DIR "/stale", .lock_cmd_as_root = 1};
+    matcher_t ml, mu;
+    input_t in = {0};
+    autolock_t al;
+    autolock_init(&al);
+    autolock_step(&al, &cfg, 1, 1000);
+    put(CFG_FILE,
+        "lock_cmd=touch " LOCKEM_DIR "/fresh\nlock_cmd_user=root\nopt_autolock_screenoff=1\n");
+    int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    CHECK(fd >= 0 && inotify_add_watch(fd, CTL_DIR, IN_CLOSE_WRITE) >= 0);
+    put(CTL_DIR "/reload", "");
+    put(CTL_DIR "/lock_now", "");
+    drain_ctl_and_handle(fd, &in, &cfg, &ml, &mu, &al);
+    CHECK(access(LOCKEM_DIR "/stale", F_OK) != 0);
+    CHECK(access(LOCKEM_DIR "/fresh", F_OK) == 0);
+    CHECK(!al.initialized && al.last_probe == -1);
+    CHECK(autolock_step(&al, &cfg, 0, 5000) == AUTOLOCK_NONE);
+    close(fd);
+}
+
 static void test_noisy_timeout(void) {
     input_t in;
     int w = make_input(&in);
+    int other[2];
+    if (pipe(other)) abort();
+    in.fds[in.nfds++] = other[0];
+    close(other[1]); /* secondary HUP before the first press must not extend 15s */
     pid_t pid = fork();
     if (pid < 0) abort();
     if (pid == 0) {
@@ -266,6 +296,7 @@ int main(void) {
     RUN(test_stop);
     RUN(test_pause);
     RUN(test_cancel_handshake);
+    RUN(test_reload_before_lock);
     RUN(test_noisy_timeout);
     RUN(test_main_hup);
     TEST_SUMMARY();

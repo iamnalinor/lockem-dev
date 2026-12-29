@@ -3,18 +3,33 @@
 LDIR=/data/adb/lockem
 [ -d "$LDIR" ] || exit 0
 touch "$LDIR/disable" || exit 1
-pkill -f '^/data/adb/modules/lockem/bin/lockemd$' 2>/dev/null || true
+daemon='^/data/adb/modules/lockem/bin/lockemd$'
+pkill -f "$daemon" 2>/dev/null || true
+left=5
+while pgrep -f "$daemon" >/dev/null 2>&1; do
+  if [ "$left" = 0 ]; then
+    echo "lockem: daemon still running, keeping $LDIR for recovery"
+    exit 1
+  fi
+  sleep 1
+  left=$((left - 1))
+done
 
 failed=0
-if command -v pm >/dev/null 2>&1 && [ -f "$LDIR/packages.list" ]; then
-  while IFS= read -r pkg || [ -n "$pkg" ]; do
-    case "$pkg" in ''|\#*|*[!A-Za-z0-9._]*) continue ;; esac
-    timeout 15 pm unhide "$pkg" </dev/null || failed=1
-    timeout 15 pm enable "$pkg" </dev/null || failed=1
-    timeout 15 pm enable --user 0 "$pkg" </dev/null || failed=1
-  done < "$LDIR/packages.list" || failed=1
-else
-  failed=1
+if [ -e "$LDIR/packages.list" ]; then
+  if [ ! -f "$LDIR/packages.list" ] || ! command -v pm >/dev/null 2>&1; then
+    failed=1
+  else
+    while IFS= read -r pkg || [ -n "$pkg" ]; do
+      # Match config_load trimming, including CRLF and tabs.
+      pkg=${pkg#"${pkg%%[![:space:]]*}"}
+      pkg=${pkg%"${pkg##*[![:space:]]}"}
+      case "$pkg" in ''|\#*|*[!A-Za-z0-9._]*) continue ;; esac
+      timeout 15 pm unhide "$pkg" </dev/null || failed=1
+      timeout 15 pm enable --user 0 "$pkg" </dev/null ||
+        timeout 15 pm enable "$pkg" </dev/null || failed=1
+    done < "$LDIR/packages.list" || failed=1
+  fi
 fi
 
 if [ -f "$LDIR/state" ]; then

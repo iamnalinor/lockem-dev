@@ -42,11 +42,12 @@ ok=0
 APK=$(mktemp /data/adb/lockem/webui.XXXXXX) || APK=
 if [ -n "$APK" ]; then
   trap 'rm -f "$APK"' EXIT
-  if busybox wget -qO "$APK" "$URL" 2>/dev/null; then
+  if timeout 60 busybox wget -qO "$APK" "$URL" 2>/dev/null; then
     sum=$(sha256sum "$APK" 2>/dev/null || busybox sha256sum "$APK" 2>/dev/null) || sum=
     if [ "${sum%% *}" = "$SHA256" ]; then
-      size=$(wc -c < "$APK")
-      busybox cat "$APK" | timeout 15 pm install -r -S "$size" >/dev/null 2>&1 && ok=1
+      size=$(wc -c < "$APK" | tr -d '[:space:]')
+      # Binder checks access to the underlying stdin file. Pass a pipe, never the /data/adb fd.
+      busybox cat "$APK" | timeout 60 pm install -r -S "$size" >/dev/null 2>&1 && ok=1
     else
       echo "- APK verification failed"
     fi

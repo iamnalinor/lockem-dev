@@ -57,6 +57,9 @@ static void test_dynamic_roles(void) {
     CHECK(pkg_critical("org.calls", &roles));
     CHECK(!pkg_critical("org.calls.vpn", &roles));
     CHECK(!pkg_critical("org.other", &roles));
+    roles_t empty = {0};
+    CHECK(!pkg_critical("", &empty));
+    CHECK(!pkg_critical(NULL, &empty));
 }
 
 int main(void) {

@@ -25,8 +25,8 @@ int autolock_poll_timeout(const autolock_t *a, const config_t *c, long t, int ba
 
 int autolock_step(autolock_t *a, const config_t *c, int awake, long t) {
     int res = AUTOLOCK_NONE;
+    a->last_probe = t; /* Failed probes still consume a scheduled slot. */
     if (awake < 0) return AUTOLOCK_NONE;
-    a->last_probe = t;
     if (!a->initialized) {
         a->initialized = 1;
         a->prev_awake = awake;

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdarg.h>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -29,7 +30,11 @@ static int run_command(const char *cmd, const char *label, char *out, size_t siz
     if (stop_requested() || pipe2(fd, O_CLOEXEC)) return -1;
     pid_t pid = fork();
     if (pid == 0) {
-        if (setpgid(0, 0) || dup2(fd[1], STDOUT_FILENO) < 0) _exit(127);
+        int nullfd = open("/dev/null", O_RDONLY);
+        if (nullfd < 0 || setpgid(0, 0) || dup2(nullfd, STDIN_FILENO) < 0 ||
+            dup2(fd[1], STDOUT_FILENO) < 0)
+            _exit(127);
+        if (nullfd > STDERR_FILENO) close(nullfd);
         if (label) dup2(fd[1], STDERR_FILENO);
         execlp("sh", "sh", "-c", cmd, (char *)NULL);
         _exit(127);
@@ -42,7 +47,8 @@ static int run_command(const char *cmd, const char *label, char *out, size_t siz
     setpgid(pid, pid);
     struct pollfd p = {fd[0], POLLIN, 0};
     int status = -1;
-    size_t used = 0;
+    size_t used = 0, pending = 0;
+    char line[896]; /* leave room for the label in log_msg */
     int eof = 0;
     for (;;) {
         if (stop_requested()) break;
@@ -70,12 +76,19 @@ static int run_command(const char *cmd, const char *label, char *out, size_t siz
             out[used] = 0;
         }
         if (label) {
-            char *save = NULL;
-            for (char *line = strtok_r(buf, "\r\n", &save); line;
-                 line = strtok_r(NULL, "\r\n", &save))
-                log_msg("  %s | %s", label, line);
+            for (ssize_t i = 0; i < n; i++) {
+                if (buf[i] != '\r' && buf[i] != '\n')
+                    line[pending++] = buf[i];
+                else if (!pending)
+                    continue;
+                if (pending == sizeof(line) || buf[i] == '\r' || buf[i] == '\n') {
+                    log_msg("  %s | %.*s", label, (int)pending, line);
+                    pending = 0;
+                }
+            }
         }
     }
+    if (pending) log_msg("  %s | %.*s", label, (int)pending, line);
     close(fd[0]);
     if (!eof || status == -1) {
         kill(-pid, SIGKILL);
@@ -273,33 +286,50 @@ int screen_awake(void) {
     return -1;
 }
 
-/* Android prints parentId on the UserInfo header and Type on its own line.
-   Ignore the display name entirely, and never combine fields across users. */
+/* Accept fields in the UserInfo suffix or on separate indented lines. */
+static int field_is(const char *line, const char *name, const char *value) {
+    size_t n = strlen(name), v = strlen(value);
+    for (const char *p = line; *p; p += strcspn(p, " \t")) {
+        p += strspn(p, " \t");
+        if (strncasecmp(p, name, n)) continue;
+        const char *q = p + n;
+        q += strspn(q, " \t");
+        if (*q != '=' && *q != ':') continue;
+        q++;
+        q += strspn(q, " \t");
+        if (!strncmp(q, value, v) && (!q[v] || q[v] == ' ' || q[v] == '\t')) return 1;
+    }
+    return 0;
+}
+
+/* Only installed Users count. The later user-type catalog also lists PRIVATE. */
 static int private_profile(char *dump) {
-    int id = -1, owner = 0, private_type = 0;
+    int users = 0, id = -1, owner = 0, private_type = 0;
     char *save = NULL;
-    for (char *line = strtok_r(dump, "\r\n", &save); line; line = strtok_r(NULL, "\r\n", &save)) {
-        line += strspn(line, " \t");
+    for (char *raw = strtok_r(dump, "\r\n", &save); raw; raw = strtok_r(NULL, "\r\n", &save)) {
+        char *line = raw + strspn(raw, " \t");
+        size_t len = strlen(line);
+        while (len && (line[len - 1] == ' ' || line[len - 1] == '\t')) line[--len] = 0;
+        if (!len) continue;
+        if (!users) {
+            users = !strcmp(line, "Users:");
+            continue;
+        }
+        if (line == raw) break;
         if (!strncmp(line, "UserInfo{", 9)) {
             id = -1;
             owner = private_type = 0;
             char *end = strrchr(line, '}');
-            if (!end || strspn(line + 9, "0123456789") > 9) continue;
-            char sep;
-            if (sscanf(line, "UserInfo{%d%c", &id, &sep) != 2 || sep != ':') id = -1;
+            size_t digits = strspn(line + 9, "0123456789");
+            if (!end || !digits || digits > 9 || line[9] == '0' || line[9 + digits] != ':')
+                continue;
+            id = atoi(line + 9);
             line = end + 1;
         }
         if (id <= 0) continue;
-        if (!strcmp(line, "Type: android.os.usertype.profile.PRIVATE") ||
-            !strcmp(line, "type=android.os.usertype.profile.PRIVATE"))
-            private_type = 1;
-        char *fields = NULL;
-        for (char *field = strtok_r(line, " \t", &fields); field;
-             field = strtok_r(NULL, " \t", &fields)) {
-            if (!strcmp(field, "parentId=0") || !strcmp(field, "parent=0") ||
-                !strcmp(field, "profileGroupId=0"))
-                owner = 1;
-        }
+        owner |= field_is(line, "parentId", "0") || field_is(line, "parent", "0") ||
+                 field_is(line, "profileGroupId", "0") || field_is(line, "Profile group", "0");
+        private_type |= field_is(line, "type", "android.os.usertype.profile.PRIVATE");
         if (owner && private_type) return id;
     }
     return -1;
@@ -311,7 +341,8 @@ static void stop_private_space(void) {
     if (!run_capture("exec timeout 15 dumpsys user 2>/dev/null", dump, 256 * 1024)) {
         int id = private_profile(dump);
         if (id > 0) run_logged("stop private space", "timeout 15 am stop-user %d", id);
-    }
+    } else
+        log_msg("WARNING: dumpsys user failed, empty or truncated; skipping Private Space");
     free(dump);
 }
 
@@ -326,32 +357,44 @@ static void do_lockdown(void) {
                            "STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN");
 }
 
-static int role_package(const char *cmd, char *pkg) {
-    char out[1024];
+static int role_packages(const char *cmd, char *holders) {
+    char out[ROLE_LIST_SIZE];
     if (run_capture(cmd, out, sizeof(out))) return 0;
-    /* resolve-activity --brief may print metadata before the component. */
-    char *last = strrchr(out, '\n');
-    char *name = last ? last + 1 : out;
-    name[strcspn(name, "/")] = 0;
-    if (!pkg_valid(name) || !strcmp(name, "null") || strlen(name) >= 160) return 0;
-    strcpy(pkg, name);
-    return 1;
+    /* Ignore resolve-activity metadata. Some ROMs separate holders with commas,
+       others with newlines. Normalization can only shorten the captured string. */
+    char *save = NULL;
+    size_t used = 0;
+    for (char *name = strtok_r(out, ",\r\n", &save); name; name = strtok_r(NULL, ",\r\n", &save)) {
+        name += strspn(name, " \t");
+        name[strcspn(name, "/")] = 0;
+        size_t n = strlen(name);
+        while (n && (name[n - 1] == ' ' || name[n - 1] == '\t')) name[--n] = 0;
+        if (!pkg_valid(name) || !strcmp(name, "null") || n >= 160) continue;
+        if (used) holders[used++] = ',';
+        memcpy(holders + used, name, n);
+        used += n;
+    }
+    holders[used] = 0;
+    return used > 0;
 }
 
 static void load_roles(roles_t *r) {
-    if (!role_package("exec timeout 15 cmd role get-role-holders android.app.role.HOME 2>/dev/null",
-                      r->home) &&
-        !role_package("exec timeout 15 pm resolve-activity --brief -a android.intent.action.MAIN "
-                      "-c android.intent.category.HOME 2>/dev/null",
-                      r->home))
+    if (!role_packages(
+            "exec timeout 15 cmd role get-role-holders --user 0 android.app.role.HOME 2>/dev/null",
+            r->home) &&
+        !role_packages(
+            "exec timeout 15 pm resolve-activity --brief --user 0 -a android.intent.action.MAIN "
+            "-c android.intent.category.HOME 2>/dev/null",
+            r->home))
         log_msg("WARNING: cannot determine active launcher");
-    if (!role_package("exec timeout 15 settings get secure default_input_method 2>/dev/null",
-                      r->ime))
+    if (!role_packages(
+            "exec timeout 15 settings --user 0 get secure default_input_method 2>/dev/null",
+            r->ime))
         log_msg("WARNING: cannot determine active keyboard");
-    if (!role_package(
-            "exec timeout 15 cmd role get-role-holders android.app.role.DIALER 2>/dev/null",
-            r->dialer) &&
-        !role_package("exec timeout 15 cmd telecom get-default-dialer 2>/dev/null", r->dialer))
+    if (!role_packages("exec timeout 15 cmd role get-role-holders --user 0 android.app.role.DIALER "
+                       "2>/dev/null",
+                       r->dialer) &&
+        !role_packages("exec timeout 15 cmd telecom get-default-dialer 2>/dev/null", r->dialer))
         log_msg("WARNING: cannot determine default dialer");
 }
 
@@ -379,8 +422,8 @@ static void unlock_one(const char *pkg) {
         return;
     }
     int failed = run_logged("pm unhide", "timeout 15 pm unhide %s", pkg);
-    failed |= run_logged("pm enable", "timeout 15 pm enable %s", pkg);
-    failed |= run_logged("pm enable --user 0", "timeout 15 pm enable --user 0 %s", pkg);
+    if (run_logged("pm enable --user 0", "timeout 15 pm enable --user 0 %s", pkg))
+        failed |= run_logged("pm enable", "timeout 15 pm enable %s", pkg);
     log_msg(failed ? "FAILED unlock: %s" : "unlocked: %s", pkg);
 }
 

@@ -18,6 +18,10 @@ echo "$name $*" >> "$CALLS"
 case "$name $*" in
   'pm path '*) [ -f "$CALLS.installed" ] ;;
   'pm install '*) cat > "$CALLS.installed" ;;
+  'timeout '*) shift; exec "$@" ;;
+  'wc -c') printf "   8  \\n" ;;
+  'pm enable --user '*) [ -z "$FAIL_USER" ] ;;
+  'pm enable '*) [ -z "$FAIL_PLAIN" ] ;;
   'pm unhide app.first') [ -z "$FAIL_PM" ] ;;
   'settings '*) [ -z "$FAIL_STATE" ] ;;
   'pgrep '*) [ -f "$CALLS.running" ] ;;
@@ -30,11 +34,11 @@ case "$name $*" in
 esac
 SH
 chmod +x "$tmp/bin/fake"
-for name in pm settings pgrep pkill busybox am getprop ls sleep; do
+for name in wc timeout pm settings pgrep pkill busybox am getprop ls sleep; do
   ln -s fake "$tmp/bin/$name"
 done
 
-printf '#comment\nbad;name\napp.first\napp.last' > "$data/packages.list"
+printf ' #comment\r\nbad;name\n\t app.first  \r\n app.last\t' > "$data/packages.list"
 echo devopts_prev=1 > "$data/state"
 if FAIL_PM=1 FAIL_STATE=1 sh "$tmp/lockem" unlock > "$tmp/report"; then exit 1; fi
 grep -q 'FAILED unlock: app.first' "$tmp/report"
@@ -44,6 +48,12 @@ test -f "$data/state"
 sh "$tmp/lockem" unlock > "$tmp/report"
 test ! -e "$data/state"
 grep -q 'unlock complete' "$tmp/report"
+FAIL_USER=1 sh "$tmp/lockem" unlock > "$tmp/report"
+grep -q '^pm enable app.first$' "$CALLS"
+grep -q '^unlocked: app.first$' "$tmp/report"
+FAIL_PLAIN=1 sh "$tmp/lockem" unlock > "$tmp/report"
+if FAIL_USER=1 FAIL_PLAIN=1 sh "$tmp/lockem" unlock > "$tmp/report"; then exit 1; fi
+grep -q '^FAILED unlock: app.last$' "$tmp/report"
 echo devopts_prev=null > "$data/state"
 sh "$tmp/lockem" unlock >/dev/null
 test ! -e "$data/state"
@@ -74,26 +84,44 @@ for fail in '' 1; do
   : > "$CALLS"
   FAIL_DOWNLOAD="$fail" sh "$tmp/action.sh"
   grep -q '^am start -a android.intent.action.VIEW .*KsuWebUIStandalone/releases/latest' "$CALLS"
-  if grep -q '^pm install' "$CALLS" || compgen -G "$data/webui.*"; then exit 1; fi
+  grep -q '^timeout 60 busybox wget ' "$CALLS"
+  if grep -q 'pm install ' "$CALLS" || compgen -G "$data/webui.*"; then exit 1; fi
 done
 # Exercise the successful path with the digest of the mock download.
+: > "$CALLS"
 hash=$(printf 'test APK' | sha256sum)
 sed -i "s/^SHA256=.*/SHA256=${hash%% *}/" "$tmp/action.sh"
 sh "$tmp/action.sh"
+grep -q '^timeout 60 busybox wget ' "$CALLS"
+grep -q '^timeout 60 pm install ' "$CALLS"
 grep -q '^pm install -r -S 8$' "$CALLS"
 test "$(cat "$CALLS.installed")" = 'test APK'
 grep -q '^am start -n .*WebUIActivity' "$CALLS"
 
 echo devopts_prev=1 > "$data/state"
 if FAIL_PM=1 sh "$tmp/uninstall.sh"; then exit 1; fi
-test -f "$data/packages.list" && test -f "$data/state"
+test -f "$data/packages.list"
+test -f "$data/state"
 if FAIL_STATE=1 sh "$tmp/uninstall.sh"; then exit 1; fi
 test -f "$data/state"
 mv "$tmp/bin/pm" "$tmp/bin/pm.off"
 if sh "$tmp/uninstall.sh"; then exit 1; fi
 test -f "$data/packages.list"
 mv "$tmp/bin/pm.off" "$tmp/bin/pm"
+if FAIL_USER=1 FAIL_PLAIN=1 sh "$tmp/uninstall.sh"; then exit 1; fi
+touch "$CALLS.running"
+if sh "$tmp/uninstall.sh"; then exit 1; fi
+test -f "$data/packages.list"
+rm "$CALLS.running"
+: > "$CALLS"
+FAIL_USER=1 sh "$tmp/uninstall.sh"
+grep -q '^pm enable app.first$' "$CALLS"
+grep -q '^pm enable app.last$' "$CALLS"
+test ! -d "$data"
+mkdir "$data"
+echo devopts_prev=1 > "$data/state"
 sh "$tmp/uninstall.sh"
+grep -q '^settings put global development_settings_enabled 1' "$CALLS"
 test ! -d "$data"
 if grep -E '^pm .*bad|^pm .*#' "$CALLS"; then exit 1; fi
 echo 'PASS: CLI recovery, AFU, stop, APK pin and uninstall'

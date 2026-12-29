@@ -177,6 +177,8 @@ int config_load(config_t *c) {
     }
     if (c->hold_ms <= 0) c->hold_ms = 500;
 
+    if (c->autolock_timeout_min < 1) c->autolock_timeout_min = 1;
+    if (c->autolock_timeout_min > 1440) c->autolock_timeout_min = 1440;
     if (c->hold_ms > 3000) c->hold_ms = 3000;
     if (c->escape_window_sec < 2) c->escape_window_sec = 2;
     if (c->escape_window_sec > 30) c->escape_window_sec = 30;

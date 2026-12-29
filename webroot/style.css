@@ -38,7 +38,7 @@ input[type="checkbox"] { width: 18px; height: 18px; vertical-align: middle; acce
 }
 body {
   margin: 0; padding: 16px;
-  padding-bottom: calc(20px + var(--bar-height, 110px) + env(safe-area-inset-bottom));
+  padding-bottom: calc(20px + max(var(--bar-height, 110px), env(safe-area-inset-bottom)));
   font: 15px/1.5 system-ui, -apple-system, Roboto, sans-serif;
   background: var(--bg); color: var(--fg);
   max-width: 720px; margin-inline: auto;
@@ -99,21 +99,26 @@ label input[type="checkbox"] { margin-right: 6px; }
 .combo { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
 .combo:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
 .recipe {
-  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.85rem;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
   background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-  padding: 8px 10px; min-height: 1.2em; word-break: break-all;
+  padding: 7px; min-height: 46px; font-size: .8125rem;
 }
 .recipe .tok {
-  display: inline-flex; align-items: center; background: var(--border); border-radius: 7px;
-  padding-left: 9px; margin: 3px 5px 3px 0;
+  display: inline-flex; align-items: center; white-space: nowrap;
+  background: var(--border); border-radius: 6px; padding-left: 8px;
 }
-.recipe .tok button { padding: 0; font-size: 1.15rem; color: var(--muted); background: transparent; }
+.recipe .tok button {
+  position: relative; min-width: 26px; min-height: 30px; padding: 0;
+  font: inherit; font-size: 1rem; line-height: 1; color: var(--muted); background: transparent;
+}
+/* Expand the tap area into the gap without increasing the chip footprint. */
+.recipe .tok button::after { content: ""; position: absolute; inset: -3px -3px -3px -4px; }
 .rec-status { color: var(--muted); font-size: 0.85rem; }
 .builder { margin-top: 10px; }
 .builder summary { cursor: pointer; color: var(--accent); font-size: 0.85rem; }
 #recstatus-lock, #recstatus-unlock { font-size: 0.85rem; }
 .toast {
-  position: fixed; left: 50%; bottom: calc(18px + var(--bar-height, 110px) + env(safe-area-inset-bottom)); width: max-content; transform: translateX(-50%);
+  position: fixed; left: 50%; bottom: calc(18px + max(var(--bar-height, 110px), env(safe-area-inset-bottom))); width: max-content; transform: translateX(-50%);
   background: #000; color: #fff; padding: 10px 16px; border-radius: 10px;
   font-size: 0.88rem; max-width: 90%; z-index: 10;
 }
@@ -144,6 +149,7 @@ code { font-family: ui-monospace, monospace; }
 .pkg-name { min-width: 0; word-break: break-word; }
 .pkg-sub { font-size: 0.74rem; color: var(--muted); word-break: break-all; }
 .pkg.sys .pkg-name { color: var(--muted); }
+.pkg-protected { font-size: .78rem; font-weight: 500; color: var(--accent); }
 #paused {
   background: linear-gradient(rgba(242,165,33,.09), rgba(242,165,33,.09)), var(--card);
   border-color: rgba(220,146,16,.38); padding: 16px;

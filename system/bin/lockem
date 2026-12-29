@@ -21,12 +21,14 @@ do_unlock() {
     failed=1
   else
     while IFS= read -r p || [ -n "$p" ]; do
+      # Match config_load trimming, including CRLF and tabs.
+      p=${p#"${p%%[![:space:]]*}"}
+      p=${p%"${p##*[![:space:]]}"}
       case "$p" in ''|\#*) continue ;; *[!A-Za-z0-9._]*) echo "lockem: skip invalid pkg: $p"; continue ;; esac
       # Keep pm off the list's stdin and capture its output via a pipe.
       bad=0
       run_restore pm unhide "$p" || bad=1
-      run_restore pm enable "$p" || bad=1
-      run_restore pm enable --user 0 "$p" || bad=1
+      run_restore pm enable --user 0 "$p" || run_restore pm enable "$p" || bad=1
       if [ "$bad" = 1 ]; then
         echo "FAILED unlock: $p"
         failed=1

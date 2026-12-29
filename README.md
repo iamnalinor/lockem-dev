@@ -140,7 +140,10 @@ proves where the zip came from, not a cryptographic signature of the installer i
 ### WebUI
 Pick the apps to hide, record the lock/unlock combos (or build them by hand without
 pressing anything), toggle options, then **Save & apply**. Record only changes the
-draft. Refresh and Show system apps preserve unsaved checks. Use distinct combos of
+draft. Refresh reads the saved list when there are no edits. Refresh and Show system
+apps preserve unsaved checks. **Protected** rows explain which system apps and active
+roles lockem skips. A previously selected app that becomes protected stays listed
+for recovery until you explicitly remove it. Use distinct combos of
 up to 32 actions, at most 256 packages and up to 511 UTF-8 bytes per custom command.
 
 **Unlock first before removing apps from the list.** `packages.list` is the only

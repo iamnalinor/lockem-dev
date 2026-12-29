@@ -226,7 +226,7 @@ function initSegmented() {
 async function loadConfig() {
   const r = await sh("cat " + shq(CFG) + " 2>/dev/null");
   if (r.errno !== 0) {
-    $("#config-error").hidden = false;
+    $("#config-error").hidden = !HAS_BRIDGE;
     return;
   }
   configReady = true;
@@ -245,6 +245,7 @@ async function loadConfig() {
   NUM_OPTS.forEach((k) => {
     const el = $("#" + k);
     if (el && cfg[k] != null && cfg[k] !== "") el.value = cfg[k];
+    if (el && k === "autolock_timeout_min") el.value = Math.max(1, Math.min(1440, Number(el.value) || 1));
     if (el && k === "escape_window_sec") el.value = Math.max(2, Math.min(30, Number(el.value) || 2));
   });
   if (cfg.escape_key && $("#escape_key")) $("#escape_key").value = cfg.escape_key;
@@ -325,19 +326,50 @@ async function resolveLabels(names) {
   return labels;
 }
 
+// Kept in sync with src/pkgname.c by tests/test_webui.js. The daemon checks
+// roles again when locking because the user can change defaults at any time.
+const BLOCKLIST = new Set([
+  "android", "com.android.systemui", "com.android.settings", "com.android.launcher3",
+  "com.google.android.apps.nexuslauncher", "com.google.android.gms", "com.android.phone",
+  "com.android.shell",
+]);
+
+async function rolePackages(command, fallback) {
+  const r = await sh("timeout 15 " + command + " 2>/dev/null");
+  const names = r.errno === 0 ? r.stdout.split(/[,\r\n]/)
+    .map((s) => s.split("/", 1)[0].trim())
+    .filter((name) => /^[A-Za-z0-9._]{1,159}$/.test(name) && name !== "null") : [];
+  return names.length || !fallback ? names : rolePackages(fallback);
+}
+
+async function protectedPackages() {
+  const [home, keyboard, dialer] = await Promise.all([
+    rolePackages("cmd role get-role-holders --user 0 android.app.role.HOME",
+      "pm resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME"),
+    rolePackages("settings --user 0 get secure default_input_method"),
+    rolePackages("cmd role get-role-holders --user 0 android.app.role.DIALER", "cmd telecom get-default-dialer"),
+  ]);
+  const roles = new Map(Array.from(BLOCKLIST, (name) => [name, "System"]));
+  home.forEach((name) => roles.set(name, "Launcher"));
+  keyboard.forEach((name) => roles.set(name, "Keyboard"));
+  dialer.forEach((name) => roles.set(name, "Dialer"));
+  return roles;
+}
+
 async function loadPackages() {
   const box = $("#pkglist");
   const sequence = ++loadSequence;
   packagesReady = false;
   updateSaveBar();
   box.textContent = "Loading apps…";
-  const [inst, selected, sys, hidden] = await Promise.all([
+  const [inst, selected, sys, hidden, protectedApps] = await Promise.all([
     sh("timeout 15 pm list packages -3 --user 0 2>/dev/null"),
     sh("cat " + shq(PKG) + " 2>/dev/null"),
     showSystem
       ? sh("timeout 15 pm list packages -s --user 0 2>/dev/null")
       : Promise.resolve({ errno: 0, stdout: "" }),
     magiskHiddenPkg(),
+    protectedPackages(),
   ]);
   if (sequence !== loadSequence) return;
   if ([inst, selected, sys].some((r) => r.errno !== 0)) {
@@ -345,7 +377,7 @@ async function loadPackages() {
     return;
   }
 
-  if (draftSelected === null) {
+  if (draftSelected === null || !dirty) {
     draftSelected = new Set(
       selected.stdout.split("\n").map((s) => s.trim()).filter((s) => s && s[0] !== "#")
     );
@@ -376,6 +408,7 @@ async function loadPackages() {
   state.pkgs = names.map((name) => ({
     name,
     checked: draftSelected.has(name),
+    protection: protectedApps.get(name),
     system: systemPackages.has(name),
     magisk: magiskSet.has(name),
     label: labels[name] || "",
@@ -393,13 +426,18 @@ function sortName(p) {
 }
 
 function pkgRow(p) {
-  const row = document.createElement("label");
+  const row = document.createElement(p.protection ? "div" : "label");
   row.className = "pkg" + (p.system ? " sys" : "");
 
   const cb = document.createElement("input");
   cb.type = "checkbox";
   cb.checked = p.checked;
+  cb.disabled = Boolean(p.protection);
   cb.addEventListener("change", () => {
+    if (p.protection) {
+      cb.checked = p.checked;
+      return;
+    }
     if (cb.checked && (p.system || p.magisk)) {
       let ok = false;
       try {
@@ -451,6 +489,26 @@ function pkgRow(p) {
   row.appendChild(cb);
   row.appendChild(icon);
   row.appendChild(text);
+  if (p.protection) {
+    cb.setAttribute("aria-label", main.textContent + ", protected");
+    const note = document.createElement("span");
+    note.className = "pkg-protected";
+    note.textContent = "Protected · " + p.protection;
+    text.appendChild(note);
+    // Keep an older selection recoverable until explicitly removed.
+    if (p.checked) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", () => {
+        draftSelected.delete(p.name);
+        p.checked = false;
+        markDirty();
+        renderPackages();
+      });
+      row.appendChild(remove);
+    }
+  }
   return row;
 }
 
@@ -500,13 +558,27 @@ function renderPackages() {
 }
 
 function hasPrivateSpace(dump) {
-  return dump.split(/^\s*UserInfo\{/m).slice(1).some((block) => {
-    const header = block.split("\n", 1)[0];
-    if (!/^[1-9]\d{0,8}:/.test(header) || !header.includes("}")) return false;
-    const fields = block.slice(header.lastIndexOf("}") + 1);
-    return /(?:^|\s)(?:parentId|parent|profileGroupId)=0(?:\s|$)/.test(fields) &&
-      /^\s*(?:Type: |type=)android\.os\.usertype\.profile\.PRIVATE\s*$/m.test(fields);
-  });
+  let users = false, profile = false, owner = false, privateType = false;
+  for (const raw of dump.split(/[\r\n]+/)) {
+    let line = raw.trim();
+    if (!line) continue;
+    if (!users) {
+      users = line === "Users:";
+      continue;
+    }
+    if (!/^[ \t]/.test(raw)) break;
+    if (line.startsWith("UserInfo{")) {
+      profile = /^UserInfo\{[1-9]\d{0,8}:.*\}/.test(line);
+      owner = privateType = false;
+      line = line.slice(line.lastIndexOf("}") + 1);
+    }
+    if (!profile) continue;
+    if (/(?:^|\s)(?:parentId|parent|profileGroupId|profile group)\s*[:=]\s*0(?:\s|$)/i.test(line)) owner = true;
+    const type = line.match(/(?:^|\s)type\s*[:=]\s*(\S+)/i);
+    if (type && type[1] === "android.os.usertype.profile.PRIVATE") privateType = true;
+    if (owner && privateType) return true;
+  }
+  return false;
 }
 
 async function hidePrivateSpaceIfAbsent() {
@@ -735,7 +807,7 @@ async function init() {
   $("#refresh-pkgs").addEventListener("click", async () => {
     // explicit refresh also drops the icon cache so updated-app icons re-render
     if (HAS_BRIDGE) await sh("rm -rf " + shq(ICON_WEBDIR));
-    loadPackages();
+    await loadPackages();
   });
   $("#pkg-filter").addEventListener("input", renderPackages);
   $("#save").addEventListener("click", save);

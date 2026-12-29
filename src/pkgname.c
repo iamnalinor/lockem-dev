@@ -35,6 +35,19 @@ int pkg_blocked(const char *pkg) {
     return 0;
 }
 
+static int has_holder(const char *list, const char *pkg) {
+    size_t n = strlen(pkg);
+    while (*list) {
+        size_t len = strcspn(list, ",");
+        if (len == n && !memcmp(list, pkg, n)) return 1;
+        list += len;
+        if (*list) list++;
+    }
+    return 0;
+}
+
 int pkg_critical(const char *pkg, const roles_t *roles) {
-    return !strcmp(pkg, roles->home) || !strcmp(pkg, roles->ime) || !strcmp(pkg, roles->dialer);
+    if (!pkg || !*pkg) return 0;
+    return has_holder(roles->home, pkg) || has_holder(roles->ime, pkg) ||
+           has_holder(roles->dialer, pkg);
 }

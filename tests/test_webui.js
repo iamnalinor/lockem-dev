@@ -28,6 +28,7 @@ let paused = true;
 let polls = 0;
 let respond = false;
 let request = "";
+let diskList = "app.hidden\n# skip\n";
 const writes = [];
 const commands = [];
 const context = vm.createContext({
@@ -43,14 +44,20 @@ const context = vm.createContext({
       if (cmd.startsWith("test -f")) errno = paused ? 0 : 1;
       if (cmd.includes("/reload") && cmd.includes("/paused") && !errno) paused = false;
       if (cmd.startsWith("cat ")) {
-        if (cmd.includes("packages.list")) output = "app.hidden\n# skip\n";
-        if (cmd.includes("/config")) output = "lock_pattern=click:KEY_POWER\nunlock_pattern=hold:KEY_VOLUMEUP\n";
+        if (cmd.includes("packages.list")) output = diskList;
+        if (cmd.includes("/config")) output = "lock_pattern=click:KEY_POWER\nunlock_pattern=hold:KEY_VOLUMEUP\nautolock_timeout_min=9999\n";
         if (cmd.includes("record_result")) {
           polls++;
           if (respond) output = request.split("\n")[0] + "\nstatus=ok\nlock_pattern=hold:KEY_POWER\n";
         }
       }
-      if (cmd.includes("list packages -3")) output = "package:app.one\npackage:app.two\n";
+      if (cmd.includes("list packages -3")) output = ["app.one", "app.two", "app.home", "app.home2",
+        "app.ime", "app.dialer", "app.fallback", "com.android.settings", "app.vpn"].map(n => "package:" + n).join("\n");
+      if (cmd.includes("get-role-holders --user 0 android.app.role.HOME")) output = "app.home, app.home2";
+      if (cmd.includes("get-role-holders --user 0 android.app.role.DIALER")) output = "app.dialer";
+      if (cmd.includes("settings --user 0 get secure default_input_method")) output = "app.ime/.Keyboard";
+      if (cmd.includes("cmd telecom get-default-dialer")) output = "app.fallback";
+      if (cmd.includes("resolve-activity --brief --user 0")) output = "priority=0\napp.home/.Launcher";
       if (cmd.includes("list packages -s")) output = "package:sys.app\n";
       if (cmd.startsWith("echo ")) {
         const content = Buffer.from(cmd.split(" ")[1], "base64").toString();
@@ -68,6 +75,7 @@ run(source);
 async function main() {
   await run("init()");
   assert.equal(get("#paused").hidden, false);
+  assert.equal(Number(get("#autolock_timeout_min").value), 1440);
   assert.equal(get("#dbg-lock").disabled, true);
   await get("#resume").events.click();
   assert.equal(paused, false);
@@ -75,7 +83,31 @@ async function main() {
 
   const row = (name) => run('pkgRow(state.pkgs.find(p => p.name === "' + name + '"))').children[0];
   const check = (cb, checked = true) => { cb.checked = checked; cb.events.change(); };
+  for (const name of ["app.home", "app.home2", "app.ime", "app.dialer", "com.android.settings"]) {
+    assert.equal(row(name).disabled, true, name);
+    check(row(name));
+    assert(!run("draftSelected.has(" + JSON.stringify(name) + ")"));
+  }
+  assert(!row("app.vpn").disabled);
+  const pkgSource = fs.readFileSync(path.join(__dirname, "../src/pkgname.c"), "utf8");
+  const blocklist = pkgSource.match(/BLOCKLIST\[\]\s*=\s*\{([^}]+)\}/)[1].match(/"[^"]+"/g).map(s => JSON.parse(s));
+  assert.deepEqual(Array.from(run("BLOCKLIST")).sort(), blocklist.sort());
+  fail = "get-role-holders";
+  diskList = "app.two\n";
+  await get("#refresh-pkgs").events.click();
+  assert(row("app.home").disabled && row("app.fallback").disabled);
+  assert(row("app.two").checked && !run("draftSelected.has('app.hidden')"));
+  fail = null;
+  diskList = "app.hidden\napp.ime\n";
+  await get("#refresh-pkgs").events.click();
+  const prior = run("pkgRow(state.pkgs.find(p => p.name === 'app.ime'))");
+  assert(prior.children[0].disabled && prior.children[0].checked);
+  prior.children.at(-1).events.click();
+  assert(!run("draftSelected.has('app.ime')"));
   check(row("app.one"));
+  await get("#refresh-pkgs").events.click();
+  assert(row("app.one").checked);
+  assert(!row("app.ime").checked);
   check(row("app.hidden"), false);
   assert.equal(get("#unsaved").hidden, false);
   await run("showSystem = true; loadPackages()");
@@ -148,10 +180,22 @@ async function main() {
   assert.match(get("#toast").textContent, /Couldn/);
 
   const profile = (dump) => run("hasPrivateSpace(" + JSON.stringify(dump) + ")");
-  assert(profile("UserInfo{11:Личное пространство:1} parentId=0\n Type: android.os.usertype.profile.PRIVATE"));
-  assert(!profile("UserInfo{11:Private Work:1} parentId=0\n Type: android.os.usertype.profile.MANAGED"));
-  assert(!profile("UserInfo{10:A:1} parentId=0\n UserInfo{11:B:1}\n Type: android.os.usertype.profile.PRIVATE"));
+  const privateType = "android.os.usertype.profile.PRIVATE";
+  const users = "Users:\n  UserInfo{0:Owner:c13} serialNo=0 isPrimary=true\n    Type: android.os.usertype.full.SYSTEM\n";
+  const tail = "\nDevice properties:\n  Max users: 5\nUser types:\n    Type: " + privateType;
+  assert(profile(users + "  UserInfo{11:Личное пространство:1} parentId=0\n    Type: " + privateType + "   " + tail));
+  assert(!profile(users + "  UserInfo{11:Private Work:1} parentId=0\n    Type: android.os.usertype.profile.MANAGED" + tail));
+  assert(!profile(users + "  UserInfo{10:A:1} parentId=0\n  UserInfo{11:B:1}\n    Type: " + privateType));
+  assert(!profile("  UserInfo{10:A:1} parentId=0\n    Type: " + privateType));
+  assert(!profile(users + "  UserInfo{10:A:1} parentId=0\nUser types:\n    Type: " + privateType));
+  for (const parent of ["Parent: 0", "Profile group: 0", "profileGroupId: 0", "parent=0"]) {
+    assert(profile(users + "  UserInfo{12:X:1} type=" + privateType + " running\r\n    " + parent + tail));
+  }
   assert(!commands.some((s) => s.includes("pm list packages") && s.includes("|")));
+  run("HAS_BRIDGE = false");
+  fail = "/config";
+  await run("loadConfig()");
+  assert(get("#config-error").hidden);
   console.log("PASS: WebUI drafts, recording, validation, profiles, errors and pause/resume");
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; });

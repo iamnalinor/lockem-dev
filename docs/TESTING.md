@@ -163,14 +163,17 @@ Settings → Apps → See all on A17.
     regardless of its state when locked. **Unlock first before removing apps from the list.**
 14. Check `adb logcat -d -s lockem` for absence of recipes, packages and command output.
     Check `lockem log` for diagnostics and confirm the data directory mode is `0700`.
-15. Confirm role guards for the launcher, IME and dialer. Check `am force-stop --user 0`
+15. Confirm the launcher, IME and dialer have disabled checkboxes and a **Protected**
+    label. Change the active keyboard to a selected app, refresh and check that its
+    selection survives until explicitly removed. Check `am force-stop --user 0`
     leaves a work profile alone. Verify a localized Private Space under user 0 stops,
     while a managed profile named Private Work continues running.
 16. Start recording, unplug a headset and check CPU use and normal button response.
     Repeat with `lockem stop` and `touch /data/adb/lockem/disable`. Verify exit within
     five seconds, no supervisor restart, then remove `disable` and reboot between runs.
 17. Test initial dark screen, failed power probe, actual screen-off and waking after
-    the configured sleep timeout. Suspend time must count.
+    the configured sleep timeout. Suspend time must count. Disable and re-enable
+    autolock while asleep. The next valid probe must establish a new baseline.
 18. With no renderer installed, verify `action.sh` installs only KsuWebUI Standalone
     v1.0-59 after SHA-256 verification. Check browser fallback on corrupted download.
 19. Inspect both WebUI themes around 390 px wide. Confirm the bottom draft bar clears

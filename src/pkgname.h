@@ -13,8 +13,10 @@ int pkg_valid(const char *pkg);
    destabilize the system), so the daemon must refuse to lock it. */
 int pkg_blocked(const char *pkg);
 
+#define ROLE_LIST_SIZE 1024
 typedef struct {
-    char home[160], ime[160], dialer[160];
+    /* Validated, comma-separated holder names per role. */
+    char home[ROLE_LIST_SIZE], ime[ROLE_LIST_SIZE], dialer[ROLE_LIST_SIZE];
 } roles_t;
 
 int pkg_critical(const char *pkg, const roles_t *roles);
