@@ -50,7 +50,17 @@ static void test_blocked(void) {
     CHECK(!pkg_blocked(""));
 }
 
+static void test_dynamic_roles(void) {
+    roles_t roles = {.home = "org.home", .ime = "org.keyboard", .dialer = "org.calls"};
+    CHECK(pkg_critical("org.home", &roles));
+    CHECK(pkg_critical("org.keyboard", &roles));
+    CHECK(pkg_critical("org.calls", &roles));
+    CHECK(!pkg_critical("org.calls.vpn", &roles));
+    CHECK(!pkg_critical("org.other", &roles));
+}
+
 int main(void) {
+    RUN(test_dynamic_roles);
     RUN(test_valid_accepts);
     RUN(test_valid_rejects);
     RUN(test_blocked);

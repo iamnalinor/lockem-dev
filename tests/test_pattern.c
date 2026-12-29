@@ -207,11 +207,23 @@ static void test_normalize_then_match(void) {
     CHECK(matcher_feed(&m, KDOWN, 0, 800) == 1);
 }
 
+static void test_max_pattern(void) {
+    pattern_t p = {.n = MAX_TOKENS}, copy;
+    for (int i = 0; i < MAX_TOKENS; i++) p.toks[i] = (token_t){TOK_UNPRESS, KDOWN};
+    char buf[PATTERN_SIZE], again[PATTERN_SIZE];
+    CHECK(pattern_to_string(&p, buf, sizeof(buf)) ==
+          32 * (int)strlen("unpress:KEY_VOLUMEDOWN,") - 1);
+    CHECK(pattern_parse(buf, &copy) == MAX_TOKENS);
+    pattern_to_string(&copy, again, sizeof(again));
+    CHECK_STREQ(buf, again);
+}
+
 int main(void) {
     KUP = key_from_name("KEY_VOLUMEUP");
     KDOWN = key_from_name("KEY_VOLUMEDOWN");
     KPOW = key_from_name("KEY_POWER");
 
+    RUN(test_max_pattern);
     RUN(test_keymap);
     RUN(test_parse_roundtrip);
     RUN(test_parse_garbage);

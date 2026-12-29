@@ -1,6 +1,7 @@
 #ifndef LOCKEM_DEFS_H
 #define LOCKEM_DEFS_H
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdint.h>
 
@@ -13,6 +14,11 @@
 #define LOG_FILE LOCKEM_DIR "/lockem.log"
 #define CTL_DIR LOCKEM_DIR "/ctl"
 #define REC_RESULT LOCKEM_DIR "/record_result"
+
+#define PAUSED_FILE LOCKEM_DIR "/paused"
+#define DISABLE_FILE LOCKEM_DIR "/disable"
+#define PATTERN_SIZE 1024
+#define CONFIG_LINE_SIZE 2048
 
 #define MAX_TOKENS 32
 #define MAX_PKGS 256
@@ -72,6 +78,9 @@ void config_apply_kv(config_t *c, const char *k, const char *v); /* one key=valu
 int pattern_parse(const char *s, pattern_t *p);                  /* "click:KEY,hold:KEY" */
 int pattern_to_string(const pattern_t *p, char *out, size_t outsz);
 
+extern volatile sig_atomic_t g_stop;
+int stop_requested(void);
+
 /* log (util.c) */
 void log_init(void);
 void log_msg(const char *fmt, ...);
@@ -80,5 +89,7 @@ void log_no_rotate(void);
 /* actions.c */
 void act_lock(const config_t *c);
 void act_unlock(const config_t *c);
+void act_unlock_emergency(const config_t *c);
+int screen_awake(void);
 
 #endif

@@ -5,54 +5,83 @@
 LDIR=/data/adb/lockem
 PKG="$LDIR/packages.list"
 CTL="$LDIR/ctl"
-CFG="$LDIR/config"
 DAEMON=/data/adb/modules/lockem/bin/lockemd
 
-cfg() { grep -E "^$1=" "$CFG" 2>/dev/null | head -n1 | cut -d= -f2-; }
+run_restore() {
+  out=$(timeout 15 "$@" </dev/null 2>&1)
+  rc=$?
+  printf '[cli unlock] %s rc=%s %s\n' "$*" "$rc" "$out" >> "$LDIR/lockem.log"
+  return "$rc"
+}
 
 do_unlock() {
-  if [ ! -f "$PKG" ]; then echo "lockem: no packages.list"; return 1; fi
-  while IFS= read -r p; do
-    [ -z "$p" ] && continue
-    case "$p" in \#*) continue ;; esac
-    # reject anything but [A-Za-z0-9._] (junk / shell-injection guard)
-    case "$p" in *[!A-Za-z0-9._]*) echo "lockem: skip invalid pkg: $p"; continue ;; esac
-    # </dev/null is load-bearing: pm/cmd run app_process, which otherwise swallows this
-    # loop's stdin (packages.list) and the unhide/enable silently no-op. We CAPTURE the
-    # output (command substitution → a shell pipe) and let the shell append it to the log,
-    # rather than handing pm/cmd a direct fd to lockem.log: passing the daemon's own log
-    # fd into the package service fails ("Failed transaction"). This mirrors the daemon's
-    # run_logged (popen + the daemon writes the log).
-    out=$(pm unhide "$p" </dev/null 2>&1; pm enable "$p" </dev/null 2>&1; \
-          pm enable --user 0 "$p" </dev/null 2>&1)
-    { echo "[cli unlock] $p"; [ -n "$out" ] && echo "$out"; } >> "$LDIR/lockem.log"
-    echo "unlocked: $p"
-  done < "$PKG"
-  if [ -f "$LDIR/state" ]; then
-    # parse (don't source) — state is data, not code
-    devopts_prev=$(grep -E '^devopts_prev=' "$LDIR/state" 2>/dev/null | head -n1 | cut -d= -f2-)
-    if [ -n "$devopts_prev" ]; then
-      if [ "$devopts_prev" = "null" ]; then
-        out=$(settings delete global development_settings_enabled </dev/null 2>&1)
+  failed=0
+  if [ ! -f "$PKG" ] || [ ! -r "$PKG" ]; then
+    echo "lockem: cannot read packages.list"
+    failed=1
+  else
+    while IFS= read -r p || [ -n "$p" ]; do
+      case "$p" in ''|\#*) continue ;; *[!A-Za-z0-9._]*) echo "lockem: skip invalid pkg: $p"; continue ;; esac
+      # Keep pm off the list's stdin and capture its output via a pipe.
+      bad=0
+      run_restore pm unhide "$p" || bad=1
+      run_restore pm enable "$p" || bad=1
+      run_restore pm enable --user 0 "$p" || bad=1
+      if [ "$bad" = 1 ]; then
+        echo "FAILED unlock: $p"
+        failed=1
       else
-        out=$(settings put global development_settings_enabled "$devopts_prev" </dev/null 2>&1)
+        echo "unlocked: $p"
       fi
-      { echo "[cli unlock] devopts restore"; [ -n "$out" ] && echo "$out"; } >> "$LDIR/lockem.log"
+    done < "$PKG" || failed=1
+  fi
+  if [ -f "$LDIR/state" ]; then
+    prev=$(sed -n 's/^devopts_prev=//p' "$LDIR/state")
+    if case "$prev" in
+      null) run_restore settings delete global development_settings_enabled ;;
+      0|1) run_restore settings put global development_settings_enabled "$prev" ;;
+      *) false ;;
+    esac && rm -f "$LDIR/state"; then
+      echo "lockem: restored Developer Options"
+    else
+      echo "FAILED restore Developer Options"
+      failed=1
     fi
   fi
+  [ "$failed" = 0 ] || return 1
   echo "lockem: unlock complete"
 }
 
-signal() { mkdir -p "$CTL"; : > "$CTL/$1"; echo "lockem: signaled $1"; }
+running() { pgrep -f "^$DAEMON$" >/dev/null 2>&1; }
+
+do_stop() {
+  touch "$LDIR/disable" || return 1
+  left=5
+  while running; do
+    if [ "$left" = 0 ]; then echo "lockem: daemon still running"; return 1; fi
+    sleep 1
+    left=$((left - 1))
+  done
+  echo "lockem: stopped (disable set)"
+}
+
+signal() {
+  if [ -f "$LDIR/disable" ] || ! running; then echo "lockem: daemon not running"; return 1; fi
+  if [ "$1" = lock_now ] && [ -f "$LDIR/paused" ]; then echo "lockem: paused"; return 1; fi
+  mkdir -p "$CTL" && : > "$CTL/$1" || return 1
+  echo "lockem: signaled $1"
+}
 
 case "$1" in
+  stop)                do_stop ;;
   unlock)              do_unlock ;;
   lock)                signal lock_now ;;
   reload)              signal reload ;;
   record-lock-combo)   signal record_lock ;;
   record-unlock-combo) signal record_unlock ;;
   status)
-    if pgrep -f "$DAEMON" >/dev/null 2>&1; then echo "daemon: running"; else echo "daemon: NOT running"; fi
+    if running; then echo "daemon: running"; else echo "daemon: NOT running"; fi
+    [ ! -f "$LDIR/paused" ] || echo "locking: paused"
     echo "packages:"; cat "$PKG" 2>/dev/null
     ;;
   log)
@@ -65,6 +94,6 @@ case "$1" in
     fi
     ;;
   *)
-    echo "usage: lockem {lock|unlock|reload|status|log [N]|record-lock-combo|record-unlock-combo}"
+    echo "usage: lockem {lock|unlock|stop|reload|status|log [N]|record-lock-combo|record-unlock-combo}"
     exit 1 ;;
 esac

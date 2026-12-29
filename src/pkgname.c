@@ -34,3 +34,7 @@ int pkg_blocked(const char *pkg) {
         if (strcmp(BLOCKLIST[i], pkg) == 0) return 1;
     return 0;
 }
+
+int pkg_critical(const char *pkg, const roles_t *roles) {
+    return !strcmp(pkg, roles->home) || !strcmp(pkg, roles->ime) || !strcmp(pkg, roles->dialer);
+}

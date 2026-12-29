@@ -7,13 +7,18 @@ VM can't be trusted for). Plus host unit tests that need neither.
 > on a **Pixel 9a / Android 17**, which is the reference device named under Track B —
 > substitute your own device there.
 
+The minimum is **Android 8.0 (API 26)** on arm64 or x86_64, the binary target in `src/jni/Application.mk`.
+**Android 10+ (API 29)** is recommended for `cmd role` and `cmd lock_settings`.
+Private Space requires **Android 15+ (API 35)** and a supported user 0 profile.
+Root and access to evdev are required. ROM support for individual commands varies.
+
 ## 0. Host unit tests (no device, no NDK)
 
 ```bash
 bash tests/run_tests.sh
 ```
 
-Compiles the daemon sources with gcc and AddressSanitizer/UBSan and runs the suite:
+Requires GCC, Bash and Node.js 18+. Compiles the daemon sources with gcc and AddressSanitizer/UBSan and runs the suite:
 pattern parse/serialize round-trip, the matcher (click vs hold timing, reset, parallel
 press/unpress), the recording normalizer, config parsing, package-name gates, the
 main loop's auto-lock bookkeeping (`autolock.c`: screen-probe rate limit, screen-off /
@@ -22,6 +27,12 @@ for real against fake `pm`/`am`/`settings`/`cmd`/`su` scripts on `PATH` that rec
 every call, in a throwaway `LOCKEM_DIR`, so the tests check the exact command lines,
 their order, the double buzz (waveform + oneshot fallback, not blocking the action)
 and that the buzz child never rotates the daemon's log. This is also the CI `test` job.
+
+Pipe-backed input tests cover hangup, lost events, timestamp fallback, recording
+a 2.2-second hold, cancellation, noisy timeouts and live disable. Shell tests mock
+Android services to check AFU, rollback failures and APK verification. The Node suite
+uses a fake root bridge. Run `node --check webroot/app.js` and `node tests/test_webui.js`
+to repeat just the WebUI checks.
 
 ## 1. Emulator (Track A) — functional logic
 
@@ -100,7 +111,7 @@ adb push dist/lockem-*.zip /sdcard/Download/
 # install the lockem-<version>.zip from the manager app UI, then:
 adb reboot
 ```
-After reboot, verify from a root shell: `adb shell su -c 'lockem status'` and
+After reboot and the first PIN unlock, verify from a root shell: `adb shell su -c 'lockem status'` and
 `adb shell su -c 'lockem log'`.
 
 ### What the VM validates (trust these)
@@ -121,13 +132,20 @@ Settings → Apps → See all on A17.
 
 1. Daemon came up: `lockem status` (or `ps -A | grep lockemd`), and `lockem log`.
    Ordinary power/volume still work (no grab held in everyday use).
-2. In the WebUI pick 1–2 test apps and record the lock and unlock combos.
+2. In the WebUI pick 1–2 test apps and record distinct combos. Confirm the config
+   stays unchanged until **Save & apply**. Toggle Show system apps and refresh.
+   Check the draft, system-app confirmation and duplicate-combo rejection, then save.
 3. Lock combo → target apps vanish from the drawer / Settings / recents; options fired.
 4. Unlock combo → everything returns.
 5. Reboot while locked → apps stay hidden **on their own** (flags persist); the daemon
    starts; lock is **not** re-applied.
-6. Boot-escape → hold Volume-Up during daemon startup → everything unlocks.
-7. Remove the module (or `lockem unlock`) → full rollback.
+6. Verify `lockemd` is absent before the first user 0 PIN unlock (BFU). After
+   unlock (AFU), hold Volume-Up during startup (6 seconds by default, range 2–30).
+   Boot escape must restore the list and Developer Options, skip `unlock_cmd` and
+   show the paused banner. Test the combo, screen-off and `ctl/lock_now` while
+   paused. Confirm **Resume lockem** and **Save & apply** each clear `paused`.
+7. Run `lockem unlock` before changing the list or removing the module. Check for
+   nonzero exit on failure. Verify failed uninstall preserves `packages.list` and `state`.
 8. Fail-safe: `kill` the daemon while locked → buttons keep working (no grab was held);
    apps recoverable via `pm enable` / reinstall.
 9. App list shows **real labels + icons** (resolved by `bin/labeldump.dex` via
@@ -136,13 +154,27 @@ Settings → Apps → See all on A17.
    apps**; "Show system apps" reveals the last. (If `labeldump.dex` wasn't built — no SDK
    build-tools at build time — the list degrades to package names with no icons.)
 10. **Custom command** (Advanced): set a lock and/or unlock command, try both `shell` and
-    `root`, and both `before`/`after` — trigger lock/unlock and confirm it ran (right
+    `root` (lock runs last, unlock runs first) — trigger lock/unlock and confirm it ran (right
     order) and that its output + exit code show in the log (`lockem log` / WebUI viewer).
 11. **Stop recording**: start a record, press the button again → the grab ends at once and
     the previous combo is kept (`status=cancelled`).
 12. Command output (all actions) is now logged — `lockem log` shows `pm hide … rc=0` etc.
 13. Unlock restores **every** listed package unconditionally (`pm unhide`/`enable`),
-    regardless of its state when locked — by design.
+    regardless of its state when locked. **Unlock first before removing apps from the list.**
+14. Check `adb logcat -d -s lockem` for absence of recipes, packages and command output.
+    Check `lockem log` for diagnostics and confirm the data directory mode is `0700`.
+15. Confirm role guards for the launcher, IME and dialer. Check `am force-stop --user 0`
+    leaves a work profile alone. Verify a localized Private Space under user 0 stops,
+    while a managed profile named Private Work continues running.
+16. Start recording, unplug a headset and check CPU use and normal button response.
+    Repeat with `lockem stop` and `touch /data/adb/lockem/disable`. Verify exit within
+    five seconds, no supervisor restart, then remove `disable` and reboot between runs.
+17. Test initial dark screen, failed power probe, actual screen-off and waking after
+    the configured sleep timeout. Suspend time must count.
+18. With no renderer installed, verify `action.sh` installs only KsuWebUI Standalone
+    v1.0-59 after SHA-256 verification. Check browser fallback on corrupted download.
+19. Inspect both WebUI themes around 390 px wide. Confirm the bottom draft bar clears
+    the Log section when fully scrolled and a failed reload keeps the draft visible.
 
 ## 3. Real device (Track B) — enforcing hardware
 
@@ -166,11 +198,11 @@ smoke run, then close what the VM couldn't:
   STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN`; verify the next unlock is forced to
   PIN/pattern (biometrics rejected) and that an already-off screen is not woken.
 - Resolved on-device: `pm hide` does **not** remove the app from Settings → Apps (it
-  stays listed as "Disabled" and re-enablable), so lockem now always uses global
+  stays listed as "Disabled" and re-enablable), so lockem first uses
   `pm disable`, which removes it. Still verify real recents-card removal and Private
   Space `am stop-user`.
 - `pm disable` passes from the root daemon; the `disable-user` fallback is only hit when
-  a build rejects the global disable.
+  a build rejects the DISABLED state for user 0.
 - Boot-escape timing: which keys the firmware grabs on early boot, and how long the
   startup window needs to be to reliably catch a held Volume-Up.
 - Which combos the system intercepts (screenshot / power-menu / SOS), to confirm the

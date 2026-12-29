@@ -6,6 +6,11 @@ this page is about what that actually protects you from, what it can't, the risk
 of running it, and (most importantly) **how you get back in if you lock yourself
 out.**
 
+The minimum is **Android 8.0 (API 26)** on arm64 or x86_64, the binary target in `src/jni/Application.mk`.
+**Android 10+ (API 29)** is recommended for `cmd role` and `cmd lock_settings`.
+Private Space requires **Android 15+ (API 35)** and a supported user 0 profile.
+Root and access to evdev are required. ROM support for individual commands varies.
+
 ## 1. Threat model
 
 The short version is in the [README](../README.md#what-it-protects-against): lockem is
@@ -33,7 +38,7 @@ adversary.
   lockem is built specifically to avoid that: it never blocks boot, it restarts
   its background service with backoff (and gives up if it keeps crashing so it
   can't burn your battery), and it refuses to hide core system apps (Android
-  system, SystemUI, Settings, your launcher, Google Play services, Phone). The
+  system, SystemUI, Settings, Google Play services, Phone). The
   realistic risk of a bootloop is low — but you're still accepting the usual
   risks of a rooted, bootloader-unlocked phone.
 - **Your combo and hidden list are plaintext.** See section 1. Don't treat lockem
@@ -51,6 +56,24 @@ adversary.
   ones and makes you explicitly confirm before selecting a system/Magisk app.
 - **Hiding Developer Options keeps adb on.** lockem deliberately leaves adb
   enabled so the adb recovery route below still works.
+
+**Unlock first before removing apps from the list.** Unlock enables every entry in
+`packages.list` regardless of its prior state. Removing an entry before restoring it
+can strand the app. Add it back and retry Unlock. A failed `settings get` prevents a
+Developer Options change. Failed restores keep `state` for another attempt.
+
+The launcher, current keyboard and default dialer are protected when Android returns
+their identities. Missing roles produce warnings and leave the fixed blocklist in
+effect. VPN apps remain selectable. Force-stop targets user 0. Only an explicit
+`android.os.usertype.profile.PRIVATE` profile belonging to user 0 is stopped.
+Unknown power readings never count as screen-off. A sleep timeout includes suspend
+and may fire on wake. The root-only directory (`0700`) holds the full log, including
+combos, packages and custom command output. The daemon does not mirror it to logcat.
+
+WebUI recordings remain drafts until **Save & apply**. CLI recordings save immediately.
+If a renderer is missing, `action.sh` verifies the pinned KsuWebUI Standalone v1.0-59
+APK against the SHA-256 in [README](../README.md#install). Failure opens Releases
+for manual installation. Already installed renderers are outside this check.
 
 ## 3. If you hide Magisk + the WebUI — read this first
 
@@ -83,15 +106,18 @@ Try these top to bottom — the first one is the normal path.
 
 1. **Unlock combo** — the intended way. It restores **everything**, including the
    Magisk manager and WebUI if you hid them, so your settings come back.
-2. **Boot-combo escape** — the built-in safety net; it's always on and can't be
-   turned off. Reboot, unlock your lock screen with your PIN as usual, then during
-   the first few seconds the daemon is starting up **hold the escape key** (default
-   **Volume-Up**) — it unlocks everything. This doesn't clash with the
-   bootloader/recovery key combos, which happen earlier from a powered-off state.
+2. **Boot-combo escape (`boot_escape`)** — after boot completes and user 0 first
+   unlocks with a PIN or other credential (AFU), hold **Volume-Up** while the daemon
+   starts. The window defaults to 6 seconds and is clamped to 2–30 seconds. Recovery
+   skips `unlock_cmd`, restores listed packages and saved Developer Options and sets
+   `/data/adb/lockem/paused`. Combo, automatic and manual locks stay paused even
+   after reboot. Use **Resume lockem** or **Save & apply** to resume. Check the log
+   for failed restores before resuming.
 3. **Pre-authorized adb** — `adb shell su -c 'lockem unlock'`, if you granted root
    to adb ahead of time and adb is on.
 4. **Any root shell** — `lockem unlock`. It's self-contained and works even if the
-   background daemon is dead.
+   background daemon is dead, provided Android services are available. Failures
+   return a nonzero status. Check the affected packages and retry.
 5. **External root over `/data`** — if the daemon won't even start, boot a
    root-capable image via `fastboot boot <img>` (a rooted GSI/recovery — **not**
    re-flashing the same patched boot image, which just reproduces the problem) and
@@ -102,12 +128,14 @@ Try these top to bottom — the first one is the normal path.
 
 - From adb or recovery: `touch /data/adb/modules/lockem/disable` (or delete the
   `/data/adb/modules/lockem` folder), then reboot.
-- Or uninstall it from your root manager — on removal lockem un-hides and
-  re-enables **every** app it touched and restores the settings it changed. The
-  most reliable order is to run `lockem unlock` on a live phone **first**, then
-  remove the module.
-- Emergency stop without removing anything: `touch /data/adb/lockem/disable` halts
-  the daemon (your hidden apps stay hidden until you unlock).
+- For a live emergency stop, run `lockem stop` or `touch /data/adb/lockem/disable`.
+  The daemon releases any grab and stops within five seconds. The supervisor exits.
+  Apps stay hidden. Run `lockem unlock` independently. Remove the `disable` file and
+  reboot to restart the daemon. A disabled daemon cannot perform boot escape.
+- Before uninstalling, run `lockem unlock` on a live phone and check its exit status.
+  Uninstall also attempts rollback, but Android services may be unavailable.
+  On failure it preserves `packages.list` and `state` under `/data/adb/lockem/`.
+  Keep those files for recovery. Reinstalling the module can restore the CLI.
 
 ## 5. Before you experiment
 

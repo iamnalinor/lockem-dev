@@ -24,6 +24,12 @@ long now_ms(void) {
     return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 
+long boottime_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
 static int dev_has_our_keys(int fd) {
     unsigned long evbit[NBITS(EV_MAX)];
     memset(evbit, 0, sizeof(evbit));
@@ -39,7 +45,7 @@ static int dev_has_our_keys(int fd) {
 }
 
 int input_open(input_t *in) {
-    in->nfds = 0;
+    memset(in, 0, sizeof(*in));
     DIR *d = opendir("/dev/input");
     if (!d) return -1;
     struct dirent *de;
@@ -47,10 +53,13 @@ int input_open(input_t *in) {
         if (strncmp(de->d_name, "event", 5) != 0) continue;
         char path[300];
         snprintf(path, sizeof(path), "/dev/input/%s", de->d_name);
-        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
         if (dev_has_our_keys(fd)) {
-            in->fds[in->nfds++] = fd;
+            int clock_id = CLOCK_MONOTONIC;
+            int i = in->nfds++;
+            in->fds[i] = fd;
+            in->monotonic[i] = ioctl(fd, EVIOCSCLOCKID, &clock_id) == 0;
         } else {
             close(fd);
         }
@@ -59,15 +68,42 @@ int input_open(input_t *in) {
     return in->nfds;
 }
 
+static void remove_device(input_t *in, int i) {
+    if (in->grabbed[i]) ioctl(in->fds[i], EVIOCGRAB, 0);
+    close(in->fds[i]);
+    int last = --in->nfds;
+    if (last != i) {
+        in->fds[i] = in->fds[last];
+        in->monotonic[i] = in->monotonic[last];
+        in->dropped[i] = in->dropped[last];
+        in->grabbed[i] = in->grabbed[last];
+    }
+    if (!last) in->retry_at = now_ms() + 1000;
+}
+
 void input_close(input_t *in) {
-    for (int i = 0; i < in->nfds; i++) close(in->fds[i]);
-    in->nfds = 0;
+    while (in->nfds) remove_device(in, in->nfds - 1);
+}
+
+void input_retry(input_t *in, int grab) {
+    if (in->nfds || now_ms() < in->retry_at) return;
+    if (input_open(in) <= 0)
+        in->retry_at = now_ms() + 1000;
+    else if (grab)
+        input_grab(in, 1);
 }
 
 int input_grab(input_t *in, int grab) {
     int ok = 0;
-    for (int i = 0; i < in->nfds; i++) {
-        if (ioctl(in->fds[i], EVIOCGRAB, grab ? 1 : 0) == 0) ok++;
+    for (int i = in->nfds - 1; i >= 0; i--) {
+        if (in->grabbed[i] == grab) continue;
+        if (ioctl(in->fds[i], EVIOCGRAB, grab) == 0) {
+            in->grabbed[i] = grab;
+            ok++;
+        } else if (!grab) {
+            /* Closing is the last resort for a failed release. */
+            remove_device(in, i);
+        }
     }
     return ok;
 }
@@ -86,53 +122,31 @@ static int is_our_key(int code) {
     return code == KEY_POWER || code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN;
 }
 
-int input_read_event(int fd, int *key, int *dir) {
-    struct input_event ev;
-    ssize_t n = read(fd, &ev, sizeof(ev));
-    if (n != (ssize_t)sizeof(ev)) return 0;
-    if (ev.type != EV_KEY) return 0;
-    if (ev.value != 0 && ev.value != 1) return 0;
-    if (!is_our_key(ev.code)) return 0;
-    *key = ev.code;
-    *dir = ev.value;
-    return 1;
-}
-
-int input_next(input_t *in, int *key, int *dir, int timeout_ms) {
-    long deadline = (timeout_ms < 0) ? -1 : now_ms() + timeout_ms;
-    struct pollfd pfd[MAX_INPUT_FDS];
-
-    for (;;) {
-        for (int i = 0; i < in->nfds; i++) {
-            pfd[i].fd = in->fds[i];
-            pfd[i].events = POLLIN;
-            pfd[i].revents = 0;
-        }
-        int to = -1;
-        if (deadline >= 0) {
-            to = (int)(deadline - now_ms());
-            if (to < 0) to = 0;
-        }
-        int r = poll(pfd, in->nfds, to);
-        if (r < 0) {
-            if (errno == EINTR) continue;
-            return -1;
-        }
-        if (r == 0) return 0; /* timeout */
-
-        for (int i = 0; i < in->nfds; i++) {
-            if (!(pfd[i].revents & POLLIN)) continue;
-            struct input_event ev;
-            ssize_t n = read(in->fds[i], &ev, sizeof(ev));
-            if (n != (ssize_t)sizeof(ev)) continue;
-            if (ev.type != EV_KEY) continue;
-            if (ev.value != 0 && ev.value != 1) continue; /* ignore autorepeat (2) */
-            if (!is_our_key(ev.code)) continue;
-            *key = ev.code;
-            *dir = ev.value; /* 1 down, 0 up */
-            return 1;
-        }
-        /* readable but nothing relevant -> loop (respecting deadline) */
-        if (deadline >= 0 && now_ms() >= deadline) return 0;
+int input_read_event(input_t *in, int i, short revents, rawev_t *out) {
+    if (revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        remove_device(in, i);
+        return INPUT_LOST;
     }
+    if (!(revents & POLLIN)) return INPUT_IGNORE;
+    struct input_event ev;
+    ssize_t n = read(in->fds[i], &ev, sizeof(ev));
+    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return INPUT_IGNORE;
+    if (n != (ssize_t)sizeof(ev)) {
+        remove_device(in, i);
+        return INPUT_LOST;
+    }
+    if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {
+        in->dropped[i] = 1;
+        return INPUT_LOST;
+    }
+    if (in->dropped[i]) {
+        if (ev.type == EV_SYN && ev.code == SYN_REPORT) in->dropped[i] = 0;
+        return INPUT_IGNORE;
+    }
+    if (ev.type != EV_KEY || !is_our_key(ev.code) || (ev.value != 0 && ev.value != 1))
+        return INPUT_IGNORE;
+    out->key = ev.code;
+    out->dir = ev.value;
+    out->t = in->monotonic[i] ? ev.time.tv_sec * 1000L + ev.time.tv_usec / 1000L : now_ms();
+    return INPUT_KEY;
 }

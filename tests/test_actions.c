@@ -21,14 +21,20 @@ static const char *FAKE_SH =
     "#!/bin/sh\n"
     "n=$(basename \"$0\")\n"
     "{ printf '%s' \"$n\"; for a in \"$@\"; do printf '|%s' \"$a\"; done; echo; } >> " CALLS "\n"
+    "if [ -n \"$FAKE_FAIL\" ]; then case \"$n $*\" in \"$FAKE_FAIL\"*) exit 7;; esac; fi\n"
     "case \"$n $*\" in\n"
+    "  'cmd role get-role-holders android.app.role.HOME') echo \"$FAKE_HOME\";;\n"
+    "  'cmd role get-role-holders android.app.role.DIALER') echo \"$FAKE_DIALER\";;\n"
+    "  'pm resolve-activity'*) echo \"$FAKE_RESOLVE\";;\n"
+    "  'settings get secure'*) echo \"$FAKE_IME\";;\n"
+    "  'dumpsys power') echo \"$FAKE_POWER\";;\n"
     "  'cmd vibrator'*)\n"
     "    case \" $* \" in *\" $FAKE_CMD_REJECT \"*) [ -n \"$FAKE_CMD_REJECT\" ] && exit 1;; esac\n"
     "    [ -n \"$FAKE_CMD_SLEEP\" ] && sleep \"$FAKE_CMD_SLEEP\"\n"
     "    echo 'cmd-done' >> " CALLS ";;\n"
     "  'settings get'*) echo \"${FAKE_DEVOPTS:-null}\";;\n"
     "  'pm disable '*) echo \"Package $2 new state: disabled\";;\n"
-    "  'pm list users'*) echo \"$FAKE_USERS\";;\n"
+    "  'dumpsys user'*) echo \"$FAKE_USERS\";;\n"
     "  'su 2000 -c'*) exec sh -c \"$3\";;\n"
     "esac\n"
     "exit 0\n";
@@ -42,7 +48,7 @@ static long ms(void) {
 static void setup_fakes(void) {
     mkdir(LOCKEM_DIR, 0755);
     mkdir(FAKEBIN, 0755);
-    const char *tools[] = {"pm", "am", "settings", "cmd", "su", NULL};
+    const char *tools[] = {"pm", "am", "settings", "cmd", "su", "dumpsys", NULL};
     for (int i = 0; tools[i]; i++) {
         char path[512];
         snprintf(path, sizeof(path), "%s/%s", FAKEBIN, tools[i]);
@@ -67,6 +73,12 @@ static void reset(void) {
     unsetenv("FAKE_CMD_SLEEP");
     unsetenv("FAKE_DEVOPTS");
     unsetenv("FAKE_USERS");
+    unsetenv("FAKE_FAIL");
+    unsetenv("FAKE_HOME");
+    unsetenv("FAKE_RESOLVE");
+    unsetenv("FAKE_IME");
+    unsetenv("FAKE_DIALER");
+    unsetenv("FAKE_POWER");
 }
 
 static char g_calls[65536];
@@ -130,11 +142,11 @@ static void test_lock_hides_and_stops_each_pkg(void) {
     act_lock(&c);
     CHECK(pos("pm|disable|com.a") >= 0);
     CHECK(pos("pm|hide|com.a") >= 0);
-    CHECK(pos("am|force-stop|com.a") >= 0);
+    CHECK(pos("am|force-stop|--user|0|com.a") >= 0);
     CHECK(pos("pm|disable|com.b") >= 0);
     CHECK(pos("pm|hide|com.b") >= 0);
-    CHECK(pos("am|force-stop|com.b") >= 0);
-    CHECK(pos("pm|disable-user|--user|0|com.a") < 0); /* global disable accepted */
+    CHECK(pos("am|force-stop|--user|0|com.b") >= 0);
+    CHECK(pos("pm|disable-user|--user|0|com.a") < 0); /* DISABLED accepted */
 }
 
 static void test_lock_skips_invalid_and_blocked_pkgs(void) {
@@ -160,7 +172,9 @@ static void test_unlock_restores_each_pkg(void) {
 static void test_lockdown_and_private_space(void) {
     reset();
     setenv("FAKE_USERS",
-           "Users:\n\tUserInfo{0:Owner:c13} running\n\tUserInfo{11:Private space:1410}", 1);
+           "Users:\n\tUserInfo{0:Owner:c13} running\n\tUserInfo{11:Личное пространство:1410} "
+           "parentId=0\n    Type: android.os.usertype.profile.PRIVATE",
+           1);
     config_t c = base_cfg();
     c.opt_lockdown = 1;
     c.opt_private_space = 1;
@@ -218,7 +232,7 @@ static void test_custom_lock_cmd_runs_after_builtins(void) {
     act_lock(&c);
     long custom = pos("settings|put|custom|lock");
     CHECK(custom >= 0);
-    CHECK(custom > pos("am|force-stop|com.a"));
+    CHECK(custom > pos("am|force-stop|--user|0|com.a"));
 }
 
 static void test_custom_unlock_cmd_runs_before_builtins(void) {
@@ -346,8 +360,119 @@ static void test_daemon_rotates_big_log(void) {
     CHECK(access(LOG_FILE ".1", F_OK) == 0);
 }
 
+static void test_profile_isolation(void) {
+    config_t c = base_cfg();
+    c.opt_private_space = 1;
+    const char *invalid[] = {
+        "",
+        "garbage",
+        "UserInfo{10:Private Work:1} parentId=0\n Type: android.os.usertype.profile.MANAGED",
+        "UserInfo{10:X:1} parentId=01\n Type: android.os.usertype.profile.PRIVATE",
+        "UserInfo{10:X:1} parentId=0\nUserInfo{11:Other:1}\n Type: "
+        "android.os.usertype.profile.PRIVATE",
+        NULL};
+    for (int i = 0; invalid[i]; i++) {
+        reset();
+        setenv("FAKE_USERS", invalid[i], 1);
+        act_lock(&c);
+        CHECK(!strstr(calls(), "stop-user"));
+    }
+    reset();
+    setenv("FAKE_USERS",
+           "UserInfo{12:Profile:1}\n Type: android.os.usertype.profile.PRIVATE\n profileGroupId=0",
+           1);
+    act_lock(&c);
+    CHECK(pos("am|stop-user|12") >= 0);
+}
+
+static void test_roles_and_fallback(void) {
+    reset();
+    config_t c = base_cfg();
+    add_pkg(&c, "com.home");
+    add_pkg(&c, "com.ime");
+    add_pkg(&c, "com.dialer");
+    add_pkg(&c, "com.vpn");
+    setenv("FAKE_HOME", "com.home", 1);
+    setenv("FAKE_IME", "com.ime/.Service", 1);
+    setenv("FAKE_DIALER", "com.dialer", 1);
+    act_lock(&c);
+    CHECK(!strstr(calls(), "com.home") && !strstr(calls(), "com.ime") &&
+          !strstr(calls(), "com.dialer"));
+    CHECK(pos("pm|hide|com.vpn") >= 0);
+    reset();
+    setenv("FAKE_FAIL", "cmd role", 1);
+    setenv("FAKE_RESOLVE", "priority=0\ncom.home/.Launch", 1);
+    act_lock(&c);
+    CHECK(!strstr(calls(), "com.home"));
+    CHECK(pos("pm|hide|com.vpn") >= 0);
+    CHECK(file_has(LOG_FILE, "WARNING: cannot determine default dialer"));
+}
+
+static void test_devopts_errors_and_emergency(void) {
+    reset();
+    config_t c = base_cfg();
+    c.opt_disable_devopts = 1;
+    setenv("FAKE_FAIL", "settings get", 1);
+    act_lock(&c);
+    CHECK(access(STATE_FILE, F_OK) != 0);
+    CHECK(!strstr(calls(), "settings|put"));
+    unsetenv("FAKE_FAIL");
+    setenv("FAKE_DEVOPTS", "1", 1);
+    act_lock(&c);
+    c.opt_disable_devopts = 0;
+    setenv("FAKE_FAIL", "settings put", 1);
+    act_unlock(&c);
+    CHECK(file_has(STATE_FILE, "devopts_prev=1"));
+    unsetenv("FAKE_FAIL");
+    clear_calls();
+    add_pkg(&c, "com.rescue");
+    strcpy(c.unlock_cmd, "settings put danger 1");
+    c.unlock_cmd_as_root = 1;
+    act_unlock_emergency(&c);
+    CHECK(!strstr(calls(), "danger"));
+    CHECK(pos("pm|unhide|com.rescue") >= 0);
+    CHECK(pos("settings|put|global|development_settings_enabled|1") >= 0);
+    CHECK(access(STATE_FILE, F_OK) != 0);
+    reset();
+    c.opt_disable_devopts = 1;
+    act_lock(&c);
+    setenv("FAKE_FAIL", "settings delete", 1);
+    act_unlock(&c);
+    CHECK(file_has(STATE_FILE, "devopts_prev=null"));
+}
+
+static void test_failed_pm(void) {
+    reset();
+    config_t c = base_cfg();
+    add_pkg(&c, "com.broken");
+    setenv("FAKE_FAIL", "pm", 1);
+    act_lock(&c);
+    act_unlock(&c);
+    CHECK(file_has(LOG_FILE, "FAILED lock: com.broken"));
+    CHECK(file_has(LOG_FILE, "FAILED unlock: com.broken"));
+    CHECK(!file_has(LOG_FILE, "locked: com.broken"));
+}
+
+static void test_screen_probe(void) {
+    reset();
+    CHECK(screen_awake() == -1);
+    setenv("FAKE_POWER", "mWakefulness=Awake", 1);
+    CHECK(screen_awake() == 1);
+    setenv("FAKE_POWER", "mWakefulness=Asleep", 1);
+    CHECK(screen_awake() == 0);
+    setenv("FAKE_POWER", "mWakefulness=Dozing", 1);
+    CHECK(screen_awake() == 0);
+    setenv("FAKE_FAIL", "dumpsys", 1);
+    CHECK(screen_awake() == -1);
+}
+
 int main(void) {
     setup_fakes();
+    RUN(test_screen_probe);
+    RUN(test_failed_pm);
+    RUN(test_devopts_errors_and_emergency);
+    RUN(test_roles_and_fallback);
+    RUN(test_profile_isolation);
     RUN(test_lock_hides_and_stops_each_pkg);
     RUN(test_lock_skips_invalid_and_blocked_pkgs);
     RUN(test_unlock_restores_each_pkg);

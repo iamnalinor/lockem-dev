@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "defs.h"
 #include "pkgname.h"
 #include <stdio.h>
@@ -7,6 +10,9 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 
 /* Haptic feedback for lock/unlock: a double buzz (two pulses) fired at the start
    of the action so it acknowledges the combo immediately, not after the work.
@@ -14,47 +20,89 @@
 #define VIBRATE_MS 100    /* length of one pulse */
 #define VIBRATE_GAP_MS 60 /* gap between pulses: short, so they read as one double buzz */
 
-/* Run a shell command, logging its combined stdout+stderr (any non-empty lines)
-   and its exit status under a short label, so an action's result is visible in
-   lockem.log instead of being silently discarded. Returns the raw pclose status
-   (use WIFEXITED/WEXITSTATUS), or -1 on spawn failure. */
-static int run_logged(const char *label, const char *fmt, ...) {
-    char cmd[4096];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(cmd, sizeof(cmd), fmt, ap);
-    va_end(ap);
-
-    /* merge stderr into stdout so one pipe captures everything */
-    char wrapped[4200];
-    snprintf(wrapped, sizeof(wrapped), "%s 2>&1", cmd);
-
-    FILE *p = popen(wrapped, "r");
-    if (!p) {
-        log_msg("%s: popen failed", label);
+/* Keep the event loop interruptible even during a hung binder call or custom command.
+   Each child execs timeout as its process group leader. Drain the pipe even when the
+   caller only needs a prefix, and only accept output from successful commands. */
+static int run_command(const char *cmd, const char *label, char *out, size_t size) {
+    if (out) out[0] = 0;
+    int fd[2];
+    if (stop_requested() || pipe2(fd, O_CLOEXEC)) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (setpgid(0, 0) || dup2(fd[1], STDOUT_FILENO) < 0) _exit(127);
+        if (label) dup2(fd[1], STDERR_FILENO);
+        execlp("sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    close(fd[1]);
+    if (pid < 0) {
+        close(fd[0]);
         return -1;
     }
-    char line[512];
-    while (fgets(line, sizeof(line), p)) {
-        size_t n = strlen(line);
-        while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
-        if (line[0]) log_msg("  %s | %s", label, line);
+    setpgid(pid, pid);
+    struct pollfd p = {fd[0], POLLIN, 0};
+    int status = -1;
+    size_t used = 0;
+    int eof = 0;
+    for (;;) {
+        if (stop_requested()) break;
+        if (eof) {
+            pid_t done = waitpid(pid, &status, WNOHANG);
+            if (done == pid || (done < 0 && errno != EINTR)) break;
+            usleep(1000);
+            continue;
+        }
+        int r = poll(&p, 1, 250);
+        if (r == 0 || (r < 0 && errno == EINTR)) continue;
+        if (r < 0) break;
+        char buf[4096];
+        ssize_t n = read(fd[0], buf, sizeof(buf) - 1);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            eof = 1;
+            continue;
+        }
+        buf[n] = 0;
+        if (out) {
+            size_t take = (size_t)n < size - 1 - used ? (size_t)n : size - 1 - used;
+            memcpy(out + used, buf, take);
+            used += take;
+            out[used] = 0;
+        }
+        if (label) {
+            char *save = NULL;
+            for (char *line = strtok_r(buf, "\r\n", &save); line;
+                 line = strtok_r(NULL, "\r\n", &save))
+                log_msg("  %s | %s", label, line);
+        }
     }
-    int rc = pclose(p);
-    int ec = (rc != -1 && WIFEXITED(rc)) ? WEXITSTATUS(rc) : -1;
-    log_msg("%s: rc=%d", label, ec);
+    close(fd[0]);
+    if (!eof || status == -1) {
+        kill(-pid, SIGKILL);
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
+        }
+        return -1;
+    }
+    int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (label) log_msg("%s: rc=%d", label, rc);
     return rc;
 }
 
-static void run_capture(const char *cmd, char *out, size_t outsz) {
-    out[0] = 0;
-    FILE *p = popen(cmd, "r");
-    if (!p) return;
-    if (fgets(out, (int)outsz, p)) {
-        size_t n = strlen(out);
-        while (n && (out[n - 1] == '\n' || out[n - 1] == '\r' || out[n - 1] == ' ')) out[--n] = 0;
-    }
-    pclose(p);
+static int run_logged(const char *label, const char *fmt, ...) {
+    char cmd[4096] = "exec ";
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(cmd + 5, sizeof(cmd) - 5, fmt, ap);
+    va_end(ap);
+    return run_command(cmd, label, NULL, 0);
+}
+
+static int run_capture(const char *cmd, char *out, size_t size) {
+    int rc = run_command(cmd, NULL, out, size);
+    size_t n = strlen(out);
+    if (rc || !n || n == size - 1) return -1;
+    while (n && strchr(" \r\n\t", out[n - 1])) out[--n] = 0;
+    return n ? 0 : -1;
 }
 
 /* single-quote a string for safe use in `su 2000 -c '<...>'` (' -> '\'') */
@@ -95,60 +143,55 @@ static void run_custom(const char *label, const char *cmd, int as_root) {
     }
 }
 
-static int state_has_devopts(void) {
-    FILE *f = fopen(STATE_FILE, "r");
-    if (!f) return 0;
-    char line[128];
-    int found = 0;
-    while (fgets(line, sizeof(line), f))
-        if (strncmp(line, "devopts_prev=", 13) == 0) {
-            found = 1;
-            break;
-        }
-    fclose(f);
-    return found;
+static int valid_devopts(const char *s) {
+    return !strcmp(s, "1") || !strcmp(s, "0") || !strcmp(s, "null");
 }
 
-static void save_devopts_prev(void) {
-    if (state_has_devopts()) return; /* already saved on an earlier lock */
+static int read_devopts(char prev[32]) {
+    FILE *f = fopen(STATE_FILE, "r");
+    if (!f) return 0;
+    int ok = fscanf(f, "devopts_prev=%31s", prev) == 1 && valid_devopts(prev);
+    fclose(f);
+    return ok;
+}
+
+static int save_devopts_prev(void) {
     char cur[32];
-    run_capture("settings get global development_settings_enabled 2>/dev/null", cur, sizeof(cur));
-    if (!cur[0]) strcpy(cur, "null");
-    FILE *f = fopen(STATE_FILE, "w");
-    if (f) {
-        fprintf(f, "devopts_prev=%s\n", cur);
-        fclose(f);
+    if (access(STATE_FILE, F_OK) == 0) return read_devopts(cur);
+    if (run_capture("exec timeout 15 settings get global development_settings_enabled 2>/dev/null",
+                    cur, sizeof(cur)) ||
+        !valid_devopts(cur))
+        return 0;
+    FILE *f = fopen(STATE_FILE ".tmp", "w");
+    if (!f) return 0;
+    int ok = fprintf(f, "devopts_prev=%s\n", cur) > 0;
+    if (fclose(f) || !ok || rename(STATE_FILE ".tmp", STATE_FILE)) {
+        remove(STATE_FILE ".tmp");
+        return 0;
     }
+    return 1;
 }
 
 static void restore_devopts(void) {
-    FILE *f = fopen(STATE_FILE, "r");
-    if (!f) return;
-    char line[128], prev[32] = "";
-    while (fgets(line, sizeof(line), f)) {
-        if (strncmp(line, "devopts_prev=", 13) == 0) {
-            strncpy(prev, line + 13, sizeof(prev) - 1);
-            size_t n = strlen(prev);
-            while (n && (prev[n - 1] == '\n' || prev[n - 1] == '\r')) prev[--n] = 0;
-        }
+    if (access(STATE_FILE, F_OK)) return;
+    char prev[32];
+    if (!read_devopts(prev)) {
+        log_msg("FAILED restore devopts: invalid state");
+        return;
     }
-    fclose(f);
-    if (!prev[0]) return;
-    if (strcmp(prev, "null") == 0)
-        run_logged("restore devopts", "settings delete global development_settings_enabled");
-    else
-        run_logged("restore devopts", "settings put global development_settings_enabled %s", prev);
-    remove(STATE_FILE);
+    int rc =
+        !strcmp(prev, "null")
+            ? run_logged("restore devopts",
+                         "timeout 15 settings delete global development_settings_enabled")
+            : run_logged("restore devopts",
+                         "timeout 15 settings put global development_settings_enabled %s", prev);
+    if (rc || remove(STATE_FILE)) log_msg("FAILED restore devopts: retaining state");
 }
 
 static long mono_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
-}
-
-static int cmd_ok(int rc) {
-    return rc != -1 && WIFEXITED(rc) && WEXITSTATUS(rc) == 0;
 }
 
 static void vibrate_now(void) {
@@ -167,7 +210,7 @@ static void vibrate_now(void) {
         NULL,
     };
     for (int i = 0; waveforms[i]; i++) {
-        if (cmd_ok(run_logged("vibrate", waveforms[i], VIBRATE_MS, VIBRATE_GAP_MS, VIBRATE_MS))) {
+        if (!run_logged("vibrate", waveforms[i], VIBRATE_MS, VIBRATE_GAP_MS, VIBRATE_MS)) {
             log_msg("vibrate: ok via '%s'", waveforms[i]);
             return;
         }
@@ -185,7 +228,7 @@ static void vibrate_now(void) {
     };
     for (int i = 0; oneshots[i]; i++) {
         long t0 = mono_ms();
-        if (cmd_ok(run_logged("vibrate", oneshots[i], VIBRATE_MS))) {
+        if (!run_logged("vibrate", oneshots[i], VIBRATE_MS)) {
             long spent = mono_ms() - t0;
             long wait = spent >= VIBRATE_MS ? VIBRATE_GAP_MS : VIBRATE_MS + VIBRATE_GAP_MS - spent;
             usleep(wait * 1000);
@@ -199,7 +242,7 @@ static void vibrate_now(void) {
 
 /* Fire the buzz in a detached grandchild so it starts the instant the combo matches
    and the lock/unlock work runs in parallel instead of waiting ~0.5 s for it. Double
-   fork so init reaps it: the daemon must not ignore SIGCHLD (pclose needs waitpid).
+   fork so init reaps it: the daemon must not ignore SIGCHLD (commands need waitpid).
    Falls back to vibrating inline if fork fails. Two quick combos may overlap two
    buzz children; the vibrator service cancels the older vibration, so that's fine. */
 static void vibrate(void) {
@@ -217,11 +260,59 @@ static void vibrate(void) {
     waitpid(pid, NULL, 0);
 }
 
+int screen_awake(void) {
+    char power[32768];
+    if (run_command("exec timeout 15 dumpsys power 2>/dev/null", NULL, power, sizeof(power)))
+        return -1;
+    char *p = strstr(power, "mWakefulness=");
+    if (!p) return -1;
+    p += strlen("mWakefulness=");
+    p[strcspn(p, " \r\n\t")] = 0;
+    if (!strcmp(p, "Awake")) return 1;
+    if (!strcmp(p, "Asleep") || !strcmp(p, "Dozing")) return 0;
+    return -1;
+}
+
+/* Android prints parentId on the UserInfo header and Type on its own line.
+   Ignore the display name entirely, and never combine fields across users. */
+static int private_profile(char *dump) {
+    int id = -1, owner = 0, private_type = 0;
+    char *save = NULL;
+    for (char *line = strtok_r(dump, "\r\n", &save); line; line = strtok_r(NULL, "\r\n", &save)) {
+        line += strspn(line, " \t");
+        if (!strncmp(line, "UserInfo{", 9)) {
+            id = -1;
+            owner = private_type = 0;
+            char *end = strrchr(line, '}');
+            if (!end || strspn(line + 9, "0123456789") > 9) continue;
+            char sep;
+            if (sscanf(line, "UserInfo{%d%c", &id, &sep) != 2 || sep != ':') id = -1;
+            line = end + 1;
+        }
+        if (id <= 0) continue;
+        if (!strcmp(line, "Type: android.os.usertype.profile.PRIVATE") ||
+            !strcmp(line, "type=android.os.usertype.profile.PRIVATE"))
+            private_type = 1;
+        char *fields = NULL;
+        for (char *field = strtok_r(line, " \t", &fields); field;
+             field = strtok_r(NULL, " \t", &fields)) {
+            if (!strcmp(field, "parentId=0") || !strcmp(field, "parent=0") ||
+                !strcmp(field, "profileGroupId=0"))
+                owner = 1;
+        }
+        if (owner && private_type) return id;
+    }
+    return -1;
+}
+
 static void stop_private_space(void) {
-    /* find the Private space user id and stop (lock) it */
-    run_logged("stop private space",
-               "for id in $(pm list users | awk -F'[{:]' '/[Pp]rivate/{print $2}'); do "
-               "am stop-user \"$id\"; done");
+    char *dump = malloc(256 * 1024);
+    if (!dump) return;
+    if (!run_capture("exec timeout 15 dumpsys user 2>/dev/null", dump, 256 * 1024)) {
+        int id = private_profile(dump);
+        if (id > 0) run_logged("stop private space", "timeout 15 am stop-user %d", id);
+    }
+    free(dump);
 }
 
 static void do_lockdown(void) {
@@ -231,35 +322,55 @@ static void do_lockdown(void) {
        never woken. The flag clears on the next successful PIN/pattern auth. (No
        `--user 0`: the subcommand ignores it and applies to the lockdown context
        regardless — verified on-device it logged USER_ID -1 with the arg present.) */
-    run_logged("lockdown",
-               "cmd lock_settings require-strong-auth STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN");
+    run_logged("lockdown", "timeout 15 cmd lock_settings require-strong-auth "
+                           "STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN");
 }
 
-static void lock_one(const config_t *c, const char *pkg) {
-    if (!pkg_valid(pkg)) {
-        log_msg("skip invalid pkg name");
-        return;
-    }
-    if (pkg_blocked(pkg)) {
-        log_msg("skip blocked pkg: %s", pkg);
-        return;
-    }
+static int role_package(const char *cmd, char *pkg) {
+    char out[1024];
+    if (run_capture(cmd, out, sizeof(out))) return 0;
+    /* resolve-activity --brief may print metadata before the component. */
+    char *last = strrchr(out, '\n');
+    char *name = last ? last + 1 : out;
+    name[strcspn(name, "/")] = 0;
+    if (!pkg_valid(name) || !strcmp(name, "null") || strlen(name) >= 160) return 0;
+    strcpy(pkg, name);
+    return 1;
+}
 
-    /* Global `pm disable` so the app disappears from Settings → Apps entirely
-       (disable-user leaves it listed as "Disabled" and re-enablable). Fall back to
-       per-user disable-user if a build rejects the global disable. */
-    char out[256];
-    char cmd[320];
-    snprintf(cmd, sizeof(cmd), "pm disable %s 2>&1", pkg);
-    run_capture(cmd, out, sizeof(out));
-    log_msg("  pm disable %s | %s", pkg, out[0] ? out : "(no output)");
-    if (strstr(out, "Shell cannot") || strstr(out, "Exception") || strstr(out, "Error") ||
-        strstr(out, "cannot be") || out[0] == 0) {
-        run_logged("pm disable-user", "pm disable-user --user 0 %s", pkg);
+static void load_roles(roles_t *r) {
+    if (!role_package("exec timeout 15 cmd role get-role-holders android.app.role.HOME 2>/dev/null",
+                      r->home) &&
+        !role_package("exec timeout 15 pm resolve-activity --brief -a android.intent.action.MAIN "
+                      "-c android.intent.category.HOME 2>/dev/null",
+                      r->home))
+        log_msg("WARNING: cannot determine active launcher");
+    if (!role_package("exec timeout 15 settings get secure default_input_method 2>/dev/null",
+                      r->ime))
+        log_msg("WARNING: cannot determine active keyboard");
+    if (!role_package(
+            "exec timeout 15 cmd role get-role-holders android.app.role.DIALER 2>/dev/null",
+            r->dialer) &&
+        !role_package("exec timeout 15 cmd telecom get-default-dialer 2>/dev/null", r->dialer))
+        log_msg("WARNING: cannot determine default dialer");
+}
+
+static void lock_one(const roles_t *roles, const char *pkg) {
+    if (!pkg_valid(pkg) || pkg_blocked(pkg) || pkg_critical(pkg, roles)) {
+        log_msg("skip invalid or protected pkg: %s", pkg);
+        return;
     }
-    run_logged("pm hide", "pm hide %s", pkg);
-    run_logged("am force-stop", "am force-stop %s", pkg); /* also clears the recents card */
-    log_msg("locked: %s", pkg);
+    /* DISABLED vs DISABLED_USER for user 0. Some ROMs reject the former. */
+    char out[512], cmd[320];
+    snprintf(cmd, sizeof(cmd), "exec timeout 15 pm disable %s 2>&1", pkg);
+    int rc = run_capture(cmd, out, sizeof(out));
+    log_msg("  pm disable %s | %s", pkg, out[0] ? out : "(no output)");
+    if (rc || strstr(out, "Shell cannot") || strstr(out, "Exception") || strstr(out, "Error") ||
+        strstr(out, "cannot be"))
+        rc = run_logged("pm disable-user", "timeout 15 pm disable-user --user 0 %s", pkg);
+    int hide = run_logged("pm hide", "timeout 15 pm hide %s", pkg);
+    int stop = run_logged("am force-stop", "timeout 15 am force-stop --user 0 %s", pkg);
+    log_msg(rc || hide || stop ? "FAILED lock: %s" : "locked: %s", pkg);
 }
 
 static void unlock_one(const char *pkg) {
@@ -267,30 +378,38 @@ static void unlock_one(const char *pkg) {
         log_msg("skip invalid pkg name");
         return;
     }
-    run_logged("pm unhide", "pm unhide %s", pkg);
-    run_logged("pm enable", "pm enable %s", pkg);
-    run_logged("pm enable --user 0", "pm enable --user 0 %s", pkg);
-    log_msg("unlocked: %s", pkg);
+    int failed = run_logged("pm unhide", "timeout 15 pm unhide %s", pkg);
+    failed |= run_logged("pm enable", "timeout 15 pm enable %s", pkg);
+    failed |= run_logged("pm enable --user 0", "timeout 15 pm enable --user 0 %s", pkg);
+    log_msg(failed ? "FAILED unlock: %s" : "unlocked: %s", pkg);
 }
 
 void act_lock(const config_t *c) {
     log_msg("LOCK (%d pkgs)", c->npkgs);
-    if (c->opt_vibrate) vibrate(); /* acknowledge the combo right away */
-    if (c->opt_disable_devopts) save_devopts_prev();
-    for (int i = 0; i < c->npkgs; i++) lock_one(c, c->pkgs[i]);
-    if (c->opt_disable_devopts)
-        run_logged("disable devopts", "settings put global development_settings_enabled 0");
+    if (c->opt_vibrate) vibrate();
+    roles_t roles = {0};
+    if (c->npkgs) load_roles(&roles);
+    for (int i = 0; i < c->npkgs && !stop_requested(); i++) lock_one(&roles, c->pkgs[i]);
+    if (c->opt_disable_devopts) {
+        if (save_devopts_prev())
+            run_logged("disable devopts",
+                       "timeout 15 settings put global development_settings_enabled 0");
+        else
+            log_msg("FAILED to save devopts: leaving unchanged");
+    }
     if (c->opt_private_space) stop_private_space();
     if (c->opt_lockdown) do_lockdown();
-    /* custom command wraps the built-ins: on lock it runs last */
     run_custom("custom lock cmd", c->lock_cmd, c->lock_cmd_as_root);
+}
+
+void act_unlock_emergency(const config_t *c) {
+    for (int i = 0; i < c->npkgs && !stop_requested(); i++) unlock_one(c->pkgs[i]);
+    restore_devopts();
 }
 
 void act_unlock(const config_t *c) {
     log_msg("UNLOCK (%d pkgs)", c->npkgs);
-    if (c->opt_vibrate) vibrate(); /* acknowledge the combo right away */
-    /* custom command wraps the built-ins: on unlock it runs first */
+    if (c->opt_vibrate) vibrate();
     run_custom("custom unlock cmd", c->unlock_cmd, c->unlock_cmd_as_root);
-    for (int i = 0; i < c->npkgs; i++) unlock_one(c->pkgs[i]);
-    if (c->opt_disable_devopts) restore_devopts();
+    act_unlock_emergency(c);
 }

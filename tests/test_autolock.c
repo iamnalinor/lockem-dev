@@ -29,7 +29,7 @@ static void test_first_probe_immediate(void) {
     autolock_t a;
     autolock_init(&a);
     CHECK(autolock_probe_due(&a, &c, 1000));
-    CHECK(autolock_poll_timeout(&a, &c, 1000, 5000) == 5000); /* never probed yet */
+    CHECK(autolock_poll_timeout(&a, &c, 1000, 5000) == 0); /* never probed yet */
 }
 
 static void test_probe_rate_limited(void) {
@@ -68,12 +68,28 @@ static void test_screenoff_locks_once_per_sleep(void) {
     CHECK(autolock_step(&a, &c, 0, 12000) == AUTOLOCK_SCREENOFF); /* next sleep */
 }
 
-static void test_screen_off_at_start_locks(void) {
-    /* boot assumes awake; an already-dark screen on the first probe is a transition */
+static void test_screen_off_at_start_is_baseline(void) {
     config_t c = cfg(1, 0, 0);
     autolock_t a;
     autolock_init(&a);
-    CHECK(autolock_step(&a, &c, 0, 0) == AUTOLOCK_SCREENOFF);
+    CHECK(autolock_step(&a, &c, -1, 0) == 0 && !a.initialized);
+    CHECK(autolock_step(&a, &c, 0, 0) == 0);
+    CHECK(autolock_step(&a, &c, 1, 1000) == 0);
+    autolock_t before = a;
+    CHECK(autolock_step(&a, &c, -1, 3000) == 0);
+    CHECK(!memcmp(&a, &before, sizeof(a)));
+    CHECK(autolock_step(&a, &c, 0, 5000) == AUTOLOCK_SCREENOFF);
+}
+
+static void test_wake_after_suspend(void) {
+    config_t c = cfg(0, 1, 1);
+    autolock_t a;
+    autolock_init(&a);
+    CHECK(autolock_step(&a, &c, 0, 0) == 0);
+    CHECK(autolock_step(&a, &c, -1, 62000) == 0);
+    CHECK(autolock_step(&a, &c, 1, 63000) == AUTOLOCK_TIMEOUT);
+    CHECK(a.asleep_since == 0);
+    CHECK(autolock_step(&a, &c, 1, 66000) == 0);
 }
 
 static void test_timeout_locks_after_minutes(void) {
@@ -114,7 +130,8 @@ int main(void) {
     RUN(test_probe_rate_limited);
     RUN(test_poll_timeout_wakes_for_next_probe);
     RUN(test_screenoff_locks_once_per_sleep);
-    RUN(test_screen_off_at_start_locks);
+    RUN(test_screen_off_at_start_is_baseline);
+    RUN(test_wake_after_suspend);
     RUN(test_timeout_locks_after_minutes);
     RUN(test_wake_resets_timeout);
     RUN(test_screenoff_suppresses_timeout);

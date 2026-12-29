@@ -84,7 +84,30 @@ static void test_unknown_key_ignored(void) {
     CHECK(c.lock_cmd[0] == 0);
 }
 
+static void test_load_limits(void) {
+    int windows[][2] = {{0, 2}, {-5, 2}, {6, 6}, {31, 30}};
+    FILE *f = fopen(PKG_FILE, "w");
+    for (int i = 0; i < 257; i++) fprintf(f, "app.%d\n", i);
+    fclose(f);
+    for (size_t i = 0; i < sizeof(windows) / sizeof(windows[0]); i++) {
+        f = fopen(CFG_FILE, "w");
+        fprintf(f, "escape_window_sec=%d\nlock_cmd=%0512d\nunlock_cmd=%0511d\n", windows[i][0], 1,
+                2);
+        fprintf(f, "lock_pattern=");
+        for (int k = 0; k < 32; k++) fprintf(f, "unpress:KEY_VOLUMEDOWN,");
+        fclose(f);
+        config_t c;
+        config_load(&c);
+        CHECK(c.escape_window_sec == windows[i][1]);
+        CHECK(!c.lock_cmd[0] && strlen(c.unlock_cmd) == 511);
+        CHECK(c.npkgs == 256 && c.lock_pat.n == 32);
+    }
+    remove(CFG_FILE);
+    remove(PKG_FILE);
+}
+
 int main(void) {
+    RUN(test_load_limits);
     RUN(test_bools_and_ints);
     RUN(test_escape_key);
     RUN(test_custom_command);
