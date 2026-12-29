@@ -250,6 +250,10 @@ async function main() {
 
   // Snoozed check-ins do not take over Settings until the retry is due.
   due = true;
+  run("const realNow = Date.now; Date.now = () => 1000");
+  await run("refreshDaemon()");
+  assert.equal(run("checkin"), null);
+  run("Date.now = realNow");
   retryAt = Math.floor(Date.now() / 1000) + 86400;
   await run("refreshDaemon()");
   assert.equal(run("checkin"), null);

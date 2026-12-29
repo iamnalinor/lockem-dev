@@ -133,13 +133,12 @@ static const char *renderer(void) {
     return "";
 }
 
-static int can_deliver(notify_task task) {
+static int can_deliver(notify_task task, int awake) {
     if (is_locked() || stop_requested()) return 0;
     if (task == NOTIFY_BOOT) return boot_paused();
-    int awake = screen_awake();
     time_t now = time(NULL);
     struct tm tm;
-    if (!localtime_r(&now, &tm)) return 0;
+    if (now < MIN_VALID_EPOCH || !localtime_r(&now, &tm)) return 0;
     config_t cfg;
     config_load(&cfg);
     return reminders_eligible(cfg.opt_combo_reminders, is_locked(), boot_paused(), awake,
@@ -147,13 +146,23 @@ static int can_deliver(notify_task task) {
 }
 
 static notify_result post_notification(notify_task task) {
-    if (is_locked() || (task == NOTIFY_COMBO && screen_awake() != 1)) return NOTIFY_IDLE;
+    if (is_locked()) return NOTIFY_IDLE;
+    int boot = task == NOTIFY_BOOT;
+    int awake = boot ? 0 : screen_awake();
+    if (!boot && awake != 1) return NOTIFY_ASLEEP;
+    time_t sampled = time(NULL);
     /* Don't post on a build that cannot remove our notifications. */
     if (cancel_tag(NOTIFY_ALL)) return NOTIFY_FAILED;
     const char *intent = renderer();
-    int boot = task == NOTIFY_BOOT;
     for (;;) {
-        if (!can_deliver(task)) return NOTIFY_IDLE;
+        /* Reuse a fresh power probe across a fast preflight or intent fallback.
+           A slow Binder call can outlive the awake state. */
+        if (!boot && llabs(time(NULL) - sampled) > 1) {
+            awake = screen_awake();
+            if (awake != 1) return NOTIFY_ASLEEP;
+            sampled = time(NULL);
+        }
+        if (!can_deliver(task, awake)) return NOTIFY_IDLE;
         /* Record the attempt before sending, even if killed before the post
            returns. Only a verified cancellation removes the marker. */
         int fd = open(boot ? BOOT_PENDING : COMBO_PENDING,

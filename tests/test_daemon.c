@@ -305,6 +305,17 @@ static int wait_for_line(const char *file, const char *line) {
     return 0;
 }
 
+static int event_count(const char *needle) {
+    FILE *f = fopen(EVENTS, "r");
+    if (!f) return 0;
+    char line[1024];
+    int n = 0;
+    while (fgets(line, sizeof(line), f))
+        if (strstr(line, needle)) n++;
+    fclose(f);
+    return n;
+}
+
 static void test_pause_and_notifications(void) {
     fake_android();
     remove(EVENTS);
@@ -314,7 +325,7 @@ static void test_pause_and_notifications(void) {
                     .unlock_cmd_as_root = 1};
     pattern_parse("click:KEY_POWER", &cfg.lock_pat);
     pattern_parse("click:KEY_VOLUMEUP", &cfg.unlock_pat);
-    reminders_changed(&history, 1, 1, 100);
+    reminders_changed(&history, 1, 1, MIN_VALID_EPOCH);
     put(LOCKED_FILE, "");
     emergency_recovery(&cfg);
     CHECK(contains(PAUSED_FILE, "reason=boot_escape"));
@@ -336,11 +347,11 @@ static void test_pause_and_notifications(void) {
     matcher_init(&mu, &cfg.unlock_pat, 500);
     live_key(&cfg, &ml, &mu, &(rawev_t){.key = KEY_POWER, .dir = 1, .t = 1});
     live_key(&cfg, &ml, &mu, &(rawev_t){.key = KEY_POWER, .dir = 0, .t = 200});
-    CHECK(!is_locked() && access(LOCK_ACTION, F_OK) != 0 && history.last_lock_ok > 100);
+    CHECK(!is_locked() && access(LOCK_ACTION, F_OK) != 0 && history.last_lock_ok > MIN_VALID_EPOCH);
     put(LOCKED_FILE, "");
     live_key(&cfg, &ml, &mu, &(rawev_t){.key = KEY_VOLUMEUP, .dir = 1, .t = 201});
     live_key(&cfg, &ml, &mu, &(rawev_t){.key = KEY_VOLUMEUP, .dir = 0, .t = 300});
-    CHECK(!is_locked() && !access(UNLOCK_ACTION, F_OK) && history.last_unlock_ok > 100);
+    CHECK(!is_locked() && !access(UNLOCK_ACTION, F_OK) && history.last_unlock_ok > MIN_VALID_EPOCH);
     remove(UNLOCK_ACTION);
     autolock_t al;
     autolock_init(&al);
@@ -352,9 +363,15 @@ static void test_pause_and_notifications(void) {
     close(ifd);
     CHECK(!is_locked() && access(LOCK_ACTION, F_OK) != 0);
     remove(PAUSED_FILE);
-    request_lock(&cfg);
+    remove(EVENTS);
+    put(LOCKEM_DIR "/combo_notice", "");
+    history.reminder_due = history.notif_active = 1;
+    live_key(&cfg, &ml, &mu, &(rawev_t){.key = KEY_POWER, .dir = 1, .t = 400});
+    live_key(&cfg, &ml, &mu, &(rawev_t){.key = KEY_POWER, .dir = 0, .t = 450});
     CHECK(is_locked() && !access(LOCK_ACTION, F_OK));
-    CHECK(contains(EVENTS, "lockemd --notifications all"));
+    CHECK(!history.reminder_due && !history.notif_active);
+    CHECK(event_count("lockemd --notifications all") == 1);
+    CHECK(!contains(EVENTS, "lockemd --notifications combo"));
     remove(EVENTS);
     CHECK(!notification_start(NOTIFY_BOOT) && !notification_start(NOTIFY_COMBO));
     CHECK(access(EVENTS, F_OK) != 0);
@@ -363,29 +380,65 @@ static void test_pause_and_notifications(void) {
     CHECK(!is_locked());
 }
 
+static void test_daemon_clock(void) {
+    config_t cfg;
+    put(CFG_FILE, "lock_pattern=click:KEY_POWER\nunlock_pattern=hold:KEY_VOLUMEUP\n");
+    config_load(&cfg);
+    remove(REMINDERS_FILE);
+    remove(EVENTS);
+    time_t now = time(NULL);
+    startup_reminders(&cfg, 0, 0);
+    tick_reminders(&cfg, 3600, 1000);
+    CHECK(access(REMINDERS_FILE, F_OK) != 0);
+    tick_reminders(&cfg, now, 2000);
+    CHECK(history.last_lock_ok == now && history.last_unlock_ok == now);
+    CHECK(reminders_due_at(&history) > now && !history.reminder_due);
+    /* A plausible but stale RTC can also be above the floor. A wall clock jump
+       without matching CLOCK_BOOTTIME progress must not trigger delivery. */
+    tick_reminders(&cfg, now + 90 * DAY_SECONDS, 65000);
+    CHECK(reminders_due_at(&history) > now + 90 * DAY_SECONDS && !history.reminder_due);
+    tick_reminders(&cfg, now + 126, 128000);
+    CHECK(history.last_lock_ok == now + 126 && history.last_unlock_ok == now + 126);
+    /* A real day of sleep advances both clocks and keeps the existing baseline. */
+    tick_reminders(&cfg, now + 126 + DAY_SECONDS, 128000 + DAY_SECONDS * 1000L);
+    CHECK(history.last_lock_ok == now + 126 && history.last_unlock_ok == now + 126);
+    CHECK(!contains(EVENTS, "notification post") && !contains(EVENTS, "dumpsys power"));
+    remove(EVENTS);
+}
+
 static void test_delivery_and_detection(void) {
     config_t cfg;
     put(CFG_FILE, "lock_pattern=click:KEY_POWER\nunlock_pattern=hold:KEY_VOLUMEUP\n");
     config_load(&cfg);
     CHECK(cfg.opt_combo_reminders == 1);
-    reminders_changed(&history, 1, 1, 1);
+    time_t now = time(NULL);
+    reminders_changed(&history, 1, 1, now - 31 * DAY_SECONDS);
+    reminders_save(&history);
     next_probe = 0;
     setenv("NO_KSU", "1", 1);
     setenv("NO_INTENT", "1", 1);
     setenv("AWAKE", "Asleep", 1);
-    time_t now = time(NULL);
     tick_reminders(&cfg, now, 100);
     CHECK(wait_for_line(EVENTS, "dumpsys power"));
-    notification_stop();
+    for (int i = 0; i < 100 && next_probe < 300000; i++) {
+        tick_reminders(&cfg, now, 200);
+        usleep(10000);
+    }
+    CHECK(!history.reminder_due && contains(REMINDERS_FILE, "reminder_due=0"));
+    tick_reminders(&cfg, now + 60, 61000);
+    CHECK(next_probe >= 300000 && event_count("dumpsys power") == 1);
     CHECK(!contains(EVENTS, "cmd notification post"));
+    CHECK(!contains(EVENTS, "--notifications all"));
+    remove(EVENTS);
     unsetenv("AWAKE");
-    tick_reminders(&cfg, now, 61000);
+    tick_reminders(&cfg, now, 301000);
     CHECK(wait_for_line(EVENTS, "delivered"));
     for (int i = 0; i < 100 && !history.notif_active; i++) {
-        tick_reminders(&cfg, now, 62000);
+        tick_reminders(&cfg, now, 302000);
         usleep(10000);
     }
     CHECK(history.reminder_due && history.notif_active);
+    CHECK(event_count("dumpsys power") == 1);
     CHECK(contains(REMINDERS_FILE, "notif_active=1"));
     CHECK(contains(EVENTS,
                    ".ui.activity.webui.WebUIActivity;S.MOD_ID=lockem;end lockem.combo_reminder"));
@@ -393,26 +446,26 @@ static void test_delivery_and_detection(void) {
     unsetenv("NO_INTENT");
     unsetenv("NO_KSU");
     remove(EVENTS);
-    tick_reminders(&cfg, now, 300000);
+    tick_reminders(&cfg, now, 600000);
     CHECK(access(EVENTS, F_OK) != 0);
     setenv("LIST", "0|com.android.shell|8842|lockem.combo_reminder|2000", 1);
-    tick_reminders(&cfg, now, 363000);
+    tick_reminders(&cfg, now, 603000);
     CHECK(wait_for_line(EVENTS, "cmd notification list"));
     usleep(30000);
-    tick_reminders(&cfg, now, 364000);
+    tick_reminders(&cfg, now, 604000);
     CHECK(history.notif_active && history.retry_count == 0);
     remove(EVENTS);
     setenv("LIST_FAIL", "1", 1);
-    tick_reminders(&cfg, now, 664000);
+    tick_reminders(&cfg, now, 904000);
     CHECK(wait_for_line(EVENTS, "lockemd --notifications visible"));
     usleep(30000);
-    tick_reminders(&cfg, now, 665000);
+    tick_reminders(&cfg, now, 905000);
     CHECK(history.notif_active && history.retry_count == 0);
     unsetenv("LIST_FAIL");
     setenv("LIST", "0|com.android.shell|2020|lockem.combo_reminder.other|2000", 1);
-    tick_reminders(&cfg, now, 965000);
+    tick_reminders(&cfg, now, 1205000);
     for (int i = 0; i < 100 && history.notif_active; i++) {
-        tick_reminders(&cfg, now, 966000);
+        tick_reminders(&cfg, now, 1206000);
         usleep(10000);
     }
     CHECK(!history.notif_active && history.retry_count == 1 &&
@@ -420,7 +473,7 @@ static void test_delivery_and_detection(void) {
     unsetenv("LIST");
     remove(EVENTS);
     put(PAUSED_FILE, "reason=boot_escape\n");
-    long retry = 966000 + DAY_SECONDS * 1000L;
+    long retry = 1206000 + DAY_SECONDS * 1000L;
     tick_reminders(&cfg, history.retry_at, retry);
     CHECK(access(EVENTS, F_OK) != 0);
     remove(PAUSED_FILE);
@@ -456,14 +509,14 @@ static void test_delivery_and_detection(void) {
     CHECK(!cfg.opt_combo_reminders && !history.reminder_due && !history.notif_active);
     CHECK(contains(EVENTS, "lockemd --notifications combo"));
 
-    put(CFG_FILE, "lock_saved_at=500\nunlock_saved_at=800\n");
+    put(CFG_FILE, "lock_saved_at=1750000500\nunlock_saved_at=1750000800\n");
     config_load(&cfg);
-    reminders_changed(&history, 1, 1, 200);
-    history.last_unlock_ok = 850;
+    reminders_changed(&history, 1, 1, 1750000200);
+    history.last_unlock_ok = 1750000850;
     reminders_complete(&history);
     reminders_save(&history);
-    startup_reminders(&cfg, 900);
-    CHECK(history.last_lock_ok == 500 && history.last_unlock_ok == 850);
+    startup_reminders(&cfg, 1750000900, 0);
+    CHECK(history.last_lock_ok == 1750000500 && history.last_unlock_ok == 1750000850);
     CHECK(history.interval_days >= 7 && history.interval_days <= 10);
 }
 
@@ -485,7 +538,7 @@ static void test_verify(void) {
         "\nunlock_cmd_user=root\n");
     remove(LOG_FILE ".1");
     remove(EVENTS);
-    reminders_changed(&history, 1, 1, 1);
+    reminders_changed(&history, 1, 1, MIN_VALID_EPOCH);
     history.reminder_due = history.notif_active = 1;
     fail_grab = 1;
     verify_request(&in, "id=nograb\nsession=clean\naction=verify_lock\n");
@@ -495,7 +548,7 @@ static void test_verify(void) {
     send_event(w, EV_KEY, KEY_VOLUMEUP, 0, 1800);
     verify_request(&in, "id=first\nsession=clean\naction=verify_lock\n");
     CHECK(contains(REC_RESULT, "id=first\nstatus=matched\ncomplete=0"));
-    CHECK(history.last_lock_ok > 1 && history.last_unlock_ok == 1);
+    CHECK(history.last_lock_ok > MIN_VALID_EPOCH && history.last_unlock_ok == MIN_VALID_EPOCH);
     send_event(w, EV_KEY, KEY_POWER, 1, 2000);
     send_event(w, EV_KEY, KEY_POWER, 0, 2050);
     verify_request(&in, "id=second\nsession=clean\naction=verify_unlock\n");
@@ -544,6 +597,14 @@ static void test_verify(void) {
     CHECK(contains(REC_RESULT, "id=stop-verify\nstatus=cancelled"));
     verify_request(&in, "id=noevents\nsession=s\naction=verify_lock\n");
     CHECK(contains(REC_RESULT, "id=noevents\nstatus=empty"));
+    /* WebUI can catch a due retry just before the worker reposts it. */
+    history.reminder_due = history.retry_count = 1;
+    time_t now = time(NULL);
+    history.retry_at = now - 1;
+    verify_request(&in, "id=later\naction=defer\n");
+    CHECK(history.retry_count == 2 && history.retry_at >= now + 3 * DAY_SECONDS);
+    verify_request(&in, "id=still-later\naction=defer\n");
+    CHECK(history.retry_count == 2);
     CHECK(!is_locked() && access(LOCK_ACTION, F_OK) && access(UNLOCK_ACTION, F_OK));
     CHECK(!contains(LOG_FILE, "KEY_"));
     CHECK(contains(CFG_FILE, "lock_pattern=hold:KEY_VOLUMEUP"));
@@ -578,6 +639,7 @@ int main(void) {
     RUN(test_draft_and_cli);
     RUN(test_stop);
     RUN(test_pause_and_notifications);
+    RUN(test_daemon_clock);
     RUN(test_delivery_and_detection);
     RUN(test_verify);
     RUN(test_cancel_handshake);

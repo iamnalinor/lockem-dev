@@ -11,6 +11,7 @@
 const DIR = "/data/adb/lockem";
 const PAUSED = DIR + "/paused";
 const REMINDERS = DIR + "/reminders";
+const MIN_VALID_EPOCH = 1735689600; // 2025-01-01 UTC, same floor as the daemon
 const CFG = DIR + "/config";
 const PKG = DIR + "/packages.list";
 const CTL = DIR + "/ctl";
@@ -148,7 +149,7 @@ function recipeToString(r) {
 // On startup the daemon can catch up on saves made while it was stopped.
 const savedCombos = {};
 function canPractice() {
-  return !!(configReady && savedCombos.lock?.recipe && savedCombos.unlock?.recipe);
+  return !!(configReady && savedCombos.lock.recipe && savedCombos.unlock.recipe);
 }
 
 function rememberCombos(cfg) {
@@ -996,7 +997,8 @@ async function refreshDaemon() {
   if (HAS_BRIDGE && canPractice() && remindersEnabled && !dismissed && !checkin && pauseReason !== "boot_escape") {
     const r = await sh("cat " + shq(REMINDERS) + " 2>/dev/null");
     const { reminder_due, retry_at } = parseConfig(r.stdout);
-    if (!r.errno && reminder_due === "1" && Number(retry_at || 0) <= Math.floor(Date.now() / 1000)) {
+    const now = Math.floor(Date.now() / 1000);
+    if (!r.errno && now >= MIN_VALID_EPOCH && reminder_due === "1" && Number(retry_at || 0) <= now) {
       practice(true);
     }
   }

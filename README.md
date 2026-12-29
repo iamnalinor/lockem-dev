@@ -183,7 +183,11 @@ only that option, preserving drafts and the locking switch.
   21:00** local time, unlocked apps and no boot-escape pause. The daemon checks
   active reminders at most every five minutes while awake. After a dismissal it
   waits **1 day**, then **3 days**, then **7 days**. During each wait the WebUI
-  opens Settings as usual. Dismissing the last retry ends this cycle.
+  opens Settings as usual. Rebooting does not use a retry. Dismissing the last
+  retry ends this cycle, including any mistakes or hints from that cycle.
+- The daemon waits for a valid date before starting the schedule. A clock
+  correction of more than a day while it is running starts a fresh 7–10 day
+  interval. Normal sleep and time zone changes do not reset it.
 - Each lock cancels both Lockem notifications before hiding apps. The persistent
   lock marker suppresses posts until restoration succeeds. After upgrading from a
   version without this marker and with a saved app list, unlock once to establish

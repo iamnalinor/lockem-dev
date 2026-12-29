@@ -75,6 +75,7 @@ static int boot_escape(input_t *in, const config_t *c) {
 static reminders_t history;
 static char checked_lock[64];
 static long next_probe;
+static int64_t boot_epoch;
 static int boot_notice;
 
 static void clear_combo_notice(void) {
@@ -143,8 +144,10 @@ static void reload_config(config_t *c) {
 
 /* A stopped daemon misses inotify signals. Merge only WebUI edits newer than
    our actual successes, without persisting another copy of either recipe. */
-static void startup_reminders(const config_t *c, time_t now) {
+static void startup_reminders(const config_t *c, time_t now, long elapsed) {
     reminders_load(&history, now);
+    boot_epoch = now >= MIN_VALID_EPOCH ? now - elapsed / 1000 : 0;
+    next_probe = 0;
     boot_notice = boot_paused();
     int lock = c->lock_saved_at > history.last_lock_ok && c->lock_saved_at <= now;
     int unlock = c->unlock_saved_at > history.last_unlock_ok && c->unlock_saved_at <= now;
@@ -166,6 +169,22 @@ static void startup_reminders(const config_t *c, time_t now) {
 
 static void tick_reminders(const config_t *c, time_t now, long elapsed) {
     notify_result result = notification_poll();
+    if (now < MIN_VALID_EPOCH) {
+        boot_epoch = 0;
+        return;
+    }
+    if (!boot_epoch) {
+        /* Time has become usable. Re-read the on-disk history that we left intact. */
+        startup_reminders(c, now, elapsed);
+    } else if (llabs(now - elapsed / 1000 - boot_epoch) > DAY_SECONDS) {
+        /* RTC corrections can be large even above the floor. Suspend advances
+           CLOCK_BOOTTIME too, so genuine time asleep does not restart a cycle. */
+        boot_epoch = now - elapsed / 1000;
+        clear_combo_notice();
+        reminders_changed(&history, 1, 1, now);
+        reminders_save(&history);
+        return;
+    }
     if (result == NOTIFY_POSTED) {
         history.reminder_due = history.notif_active = 1;
         history.retry_at = 0;
@@ -174,8 +193,9 @@ static void tick_reminders(const config_t *c, time_t now, long elapsed) {
     } else if (result == NOTIFY_GONE && history.notif_active) {
         reminders_swiped(&history, now);
         reminders_save(&history);
+    } else if (result == NOTIFY_ASLEEP) {
+        next_probe = elapsed + 300000;
     } else if (result == NOTIFY_FAILED) {
-        /* Keep the WebUI check-in available even on a ROM without notifications. */
         next_probe = elapsed + DAY_SECONDS * 1000L;
     }
     if (elapsed < next_probe) return;
@@ -191,10 +211,6 @@ static void tick_reminders(const config_t *c, time_t now, long elapsed) {
     if (now < reminders_due_at(&history)) return;
     struct tm tm;
     if (!localtime_r(&now, &tm) || tm.tm_hour < 10 || tm.tm_hour >= 21) return;
-    if (!history.reminder_due) {
-        history.reminder_due = 1;
-        reminders_save(&history);
-    }
     notification_start(NOTIFY_COMBO);
 }
 
@@ -213,7 +229,8 @@ static void live_key(const config_t *c, matcher_t *ml, matcher_t *mu, const rawe
     /* A fresh pair of live matches can move the baseline beyond a pending retry. */
     if (history.reminder_due && history.last_lock_ok + history.interval_days * DAY_SECONDS > now &&
         history.last_unlock_ok + history.interval_days * DAY_SECONDS > now) {
-        clear_combo_notice();
+        /* A successful lock already cancelled both tags. */
+        if (!is_locked()) clear_combo_notice();
         history.reminder_due = history.retry_count = 0;
         history.retry_at = 0;
     }
@@ -491,7 +508,9 @@ static void handle_request(input_t *in, int *dirty) {
         write_rec_result(id, reminders_save(&history) ? "error" : "ok", NULL);
     } else if (!strcmp(action, "defer")) {
         clear_combo_notice();
-        if (history.reminder_due && !history.retry_at) reminders_swiped(&history, time(NULL));
+        time_t now = time(NULL);
+        if (history.reminder_due && now >= MIN_VALID_EPOCH && history.retry_at <= now)
+            reminders_swiped(&history, now);
         write_rec_result(id, reminders_save(&history) ? "error" : "ok", NULL);
     } else if (!strcmp(action, "cancel")) {
         write_rec_result(id, "cancelled", NULL);
@@ -567,7 +586,7 @@ int main(int argc, char **argv) {
 
     config_t cfg;
     config_load(&cfg);
-    startup_reminders(&cfg, time(NULL));
+    startup_reminders(&cfg, time(NULL), boottime_ms());
     log_msg("config: %d pkgs, hold_ms=%d", cfg.npkgs, cfg.hold_ms);
 
     input_t in;

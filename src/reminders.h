@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #define DAY_SECONDS 86400
+#define MIN_VALID_EPOCH 1735689600LL /* 2025-01-01 UTC */
 
 typedef struct {
     int64_t last_lock_ok, last_unlock_ok;

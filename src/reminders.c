@@ -5,7 +5,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
+
+/* Android clears active notifications on reboot. An unknown boot id is not
+   proof of a swipe either. Only persist this id while a reminder is active. */
+static void read_boot_id(char id[37]) {
+    FILE *f = fopen("/proc/sys/kernel/random/boot_id", "r");
+    if (!f || !fgets(id, 37, f) || strlen(id) != 36) id[0] = 0;
+    if (f) fclose(f);
+}
 
 /* Pick once per cycle, never on a poll or daemon restart. */
 static int interval(int steady) {
@@ -54,14 +63,18 @@ void reminders_swiped(reminders_t *r, int64_t now) {
         r->retry_at = now + days[r->retry_count++] * DAY_SECONDS;
     } else {
         /* Do not manufacture a successful verification on dismissal. */
-        r->reminder_due = r->retry_count = 0;
-        r->retry_at = 0;
-        r->interval_days = interval(r->interval_days >= 21 && !r->used_hint && !r->mistake);
+        reminders_reset(r, r->interval_days >= 21 && !r->used_hint && !r->mistake);
         r->next_cycle = now + r->interval_days * DAY_SECONDS;
     }
 }
 
 int reminders_save(const reminders_t *r) {
+    /* A live match or reload can also happen before network time is available. */
+    if (time(NULL) < MIN_VALID_EPOCH || r->last_lock_ok < MIN_VALID_EPOCH ||
+        r->last_unlock_ok < MIN_VALID_EPOCH)
+        return 0;
+    char boot[37] = "";
+    if (r->notif_active) read_boot_id(boot);
     const char *tmp = REMINDERS_FILE ".tmp";
     int fd = open(tmp, O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) goto fail;
@@ -69,10 +82,11 @@ int reminders_save(const reminders_t *r) {
              dprintf(fd,
                      "last_lock_ok=%" PRId64 "\nlast_unlock_ok=%" PRId64
                      "\ninterval_days=%d\nreminder_due=%d\nnotif_active=%d\nretry_count=%d"
-                     "\nretry_at=%" PRId64 "\nnext_cycle=%" PRId64 "\nused_hint=%d\nmistake=%d\n",
+                     "\nretry_at=%" PRId64 "\nnext_cycle=%" PRId64 "\nused_hint=%d\nmistake=%d"
+                     "\nboot_id=%s\n",
                      r->last_lock_ok, r->last_unlock_ok, r->interval_days, r->reminder_due,
                      r->notif_active, r->retry_count, r->retry_at, r->next_cycle, r->used_hint,
-                     r->mistake) > 0;
+                     r->mistake, boot) > 0;
     if (!close(fd) && ok && !rename(tmp, REMINDERS_FILE)) return 0;
     remove(tmp);
 fail:
@@ -82,6 +96,8 @@ fail:
 
 void reminders_load(reminders_t *r, int64_t now) {
     *r = (reminders_t){0};
+    if (now < MIN_VALID_EPOCH) return;
+    char previous_boot[37] = "";
     FILE *f = fopen(REMINDERS_FILE, "r");
     if (f) {
         char line[128];
@@ -89,6 +105,11 @@ void reminders_load(reminders_t *r, int64_t now) {
             char *eq = strchr(line, '=');
             if (!eq) continue;
             *eq++ = 0;
+            if (!strcmp(line, "boot_id")) {
+                eq[strcspn(eq, "\r\n")] = 0;
+                if (strlen(eq) == 36) memcpy(previous_boot, eq, sizeof(previous_boot));
+                continue;
+            }
             char *end;
             int64_t v = strtoll(eq, &end, 10);
             if (eq == end || (*end && *end != '\n') || v < 0 || v > 253402300799LL) continue;
@@ -116,8 +137,19 @@ void reminders_load(reminders_t *r, int64_t now) {
         }
         fclose(f);
     }
-    if (!r->interval_days || !r->last_lock_ok || !r->last_unlock_ok) {
+    /* Allow small time corrections but reject deadlines beyond any real cycle. */
+    if (!r->interval_days || r->last_lock_ok < MIN_VALID_EPOCH ||
+        r->last_unlock_ok < MIN_VALID_EPOCH || r->last_lock_ok > now + DAY_SECONDS ||
+        r->last_unlock_ok > now + DAY_SECONDS || r->retry_at > now + 8 * DAY_SECONDS ||
+        r->next_cycle > now + 31 * DAY_SECONDS) {
         reminders_changed(r, 1, 1, now);
         reminders_save(r);
+    } else if (r->notif_active) {
+        char boot[37];
+        read_boot_id(boot);
+        if (!boot[0] || strcmp(boot, previous_boot)) {
+            r->notif_active = 0;
+            reminders_save(r);
+        }
     }
 }

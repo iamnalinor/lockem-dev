@@ -202,7 +202,8 @@ the intent. Also verify the actual tap on a physical device.
    combo, auto-lock and `lockem lock` are suppressed while Unlock works. Change
    an option, save and verify the daemon reloaded and locking stayed off. Reboot,
    then turn locking back on. Check the same controls after boot escape.
-2. Open **Practice combos** with an unsaved edit. Check that the editor is hidden.
+2. Verify **Practice combos** is disabled if either saved combo is empty. Save
+   both, make another edit and start practice. Check that the editor is hidden.
    Tap **Start listening**, wait for the prompt, then enter each saved combo.
    Check Lock → Unlock → completion, one brief pulse per match when enabled,
    and no volume change, screenshot, app action or custom command. Repeat with
@@ -218,23 +219,35 @@ the intent. Also verify the actual tap on a physical device.
    `retry_count`, `retry_at`, `reminder_due` and `notif_active`. Remove the stop
    flag and restart. Expect delivery only at 10:00 ≤ local time < 21:00 with
    `mWakefulness=Awake`, unlocked apps and no boot escape. Check both flags become
-   1. Tap through with KsuWebUI, then WebUI X, and check delivery without either.
+   1 only after posting. If asleep, expect a delay of up to five minutes after
+   waking. Tap through with KsuWebUI, then WebUI X, and check delivery without either.
 5. Swipe the reminder away, leave the screen awake for five minutes and inspect
    `retry_at`. Repeat with each retry time moved into the past while stopped.
    Expect +1, +3 and +7 days, then a new normal cycle after the last dismissal.
    Repeat the screen, lock and time gates at each retry. A failed list probe
    must not count as a swipe. Check **Not now** leaves reminders enabled. Reopen
    the WebUI during each wait and verify Settings opens. Manual practice should
-   still work. At the retry time the check-in should open again.
+   still work. At the retry time the check-in should open again. Use a hint,
+   dismiss the last retry and complete a clean check-in in the new cycle.
+   Expect a 21–30 day interval.
 6. With a visible reminder, lock and immediately inspect the shade and
    `cmd notification list`. Neither `lockem.combo_reminder` nor
    `lockem.boot_escape` should remain. Other Shell tags should survive.
    Reboot while locked and confirm no delivery. Verify successful `lockem unlock`
-   and uninstall clear the marker and both tags.
+   and uninstall clear the marker and both tags. On Android 10, which lacks
+   `cmd notification list`, inspect the shade or use the module binary with
+   `--notifications visible` to check the reminder. This probe prints only yes/no.
 7. Disable in **Options → Combo check-in reminders** and save. Repeat using
    **Turn off reminders** during practice. Check `opt_combo_reminders=0`,
    cancellation, no more deliveries, and that the one-tap path preserves the
    switch and unrelated drafts. Verify manual practice remains available.
+8. Reboot with a reminder visible. Verify the next eligible delivery keeps
+   `retry_count` unchanged and updates `boot_id`. Restart only the daemon with
+   a visible reminder and verify the existing notification is retained.
+9. In host tests simulate a clock before 2025 and check there is no new history
+   file until time is valid. Simulate forward and backward clock corrections
+   over 24 hours and check the new deadline is 7–10 days away. Advance both
+   real time and boot time together to confirm ordinary sleep preserves history.
 
 ## 3. Real device (Track B) — enforcing hardware
 

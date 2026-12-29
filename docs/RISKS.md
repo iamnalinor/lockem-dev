@@ -108,9 +108,13 @@ switch position. The practice shortcut also leaves other edits unsaved.
   prevent delivery, intent launch or removal. Test the notification shade on
   your device before relying on this feature.
 - The daemon stores verification times, interval, hint/mistake flags and retry
-  state in `/data/adb/lockem/reminders` (mode `0600`). It checks for a missing
-  active reminder about every five minutes while awake. Android clearing the
-  notification for another reason can also count as a dismissal.
+  state in `/data/adb/lockem/reminders` (mode `0600`). While a reminder is
+  active it also saves the kernel boot ID. If this ID changes or is unavailable,
+  the reminder can appear again without using a retry. The daemon checks for
+  dismissal about every five minutes while awake. Android clearing the
+  notification for another reason during the same boot can count as a dismissal.
+  Scheduling waits for 1 January 2025 UTC or later. Clock corrections larger
+  than a day while running reset the schedule, so recorded dates can change.
 - Practice uses the saved recipes and hold threshold. Wait for the listening
   prompt. Volume and power keys are grabbed only during capture. Stop or wait
   for timeout to release them. A recipe becomes visible if you ask for a hint.
