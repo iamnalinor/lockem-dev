@@ -32,7 +32,10 @@ Pipe-backed input tests cover hangup, lost events, timestamp fallback, recording
 a 2.2-second hold, cancellation, noisy timeouts and live disable. Shell tests mock
 Android services to check AFU, rollback failures and APK verification. The Node suite
 uses a fake root bridge. Run `node --check webroot/app.js` and `node tests/test_webui.js`
-to repeat just the WebUI checks.
+to repeat just the WebUI checks. The host tests also cover the earlier timestamp
+baseline, random intervals, delivery gates, capped retries, notification commands,
+a lock racing a slow post, practice with real matcher timing, the switch and
+preserving drafts. They mock the Android notification service and grab ioctl.
 
 ## 1. Emulator (Track A) — functional logic
 
@@ -142,8 +145,11 @@ Settings → Apps → See all on A17.
 6. Verify `lockemd` is absent before the first user 0 PIN unlock (BFU). After
    unlock (AFU), hold Volume-Up during startup (6 seconds by default, range 2–30).
    Boot escape must restore the list and Developer Options, skip `unlock_cmd` and
-   show the paused banner. Test the combo, screen-off and `ctl/lock_now` while
-   paused. Confirm **Resume lockem** and **Save & apply** each clear `paused`.
+   turn **Locking enabled** off with an amber explanation. Check for
+   `reason=boot_escape` in `paused`. Verify a **Lockem paused** notification
+   from Shell and no check-in notification. Test the combo, screen-off and
+   `ctl/lock_now` while paused. Confirm the switch and **Save & apply** each
+   clear `paused` and cancel the notice.
 7. Run `lockem unlock` before changing the list or removing the module. Check for
    nonzero exit on failure. Verify failed uninstall preserves `packages.list` and `state`.
 8. Fail-safe: `kill` the daemon while locked → buttons keep working (no grab was held);
@@ -178,6 +184,53 @@ Settings → Apps → See all on A17.
     v1.0-59 after SHA-256 verification. Check browser fallback on corrupted download.
 19. Inspect both WebUI themes around 390 px wide. Confirm the bottom draft bar clears
     the Log section when fully scrolled and a failed reload keeps the draft visible.
+
+### Switch, practice and notification checks
+
+Use a test profile with harmless apps. The ZIP should contain `bin/labeldump.dex`.
+**Combo check-in reminders are on by default** and use Android’s **Shell**
+notification channel. Repeat the UI checks at **390 × 844** in light and dark mode.
+
+On the API 35 AOSP x86_64 image the Shell UID could post but Android denied
+`getIntentSender` for `-c activity`. Confirm that this case still delivers a
+plain notification. Opening a renderer directly needs a build that permits
+the intent. Also verify the actual tap on a physical device.
+
+1. With the daemon running, turn **Locking enabled** off. Check `reason=manual`
+   in `/data/adb/lockem/paused`, no amber notice, and a running badge. Confirm
+   combo, auto-lock and `lockem lock` are suppressed while Unlock works. Reboot,
+   then turn locking back on. Check the same controls after boot escape.
+2. Open **Practice combos** with an unsaved edit. Check that the editor is hidden.
+   Tap **Start listening**, wait for the prompt, then enter each saved combo.
+   Check Lock → Unlock → completion, one brief pulse per match when enabled,
+   and no volume change, screenshot, app action or custom command. Repeat with
+   **Stop**, a wrong hold duration, a timeout and **Forgot? Show combo**.
+   Confirm no recipe tokens in new log lines or verification results.
+3. Inspect `/data/adb/lockem/reminders` (mode `0600` in a `0700` directory).
+   Check each live match, changed combo and practice match updates the appropriate
+   Unix timestamp. Confirm `interval_days` is 21–30 after clean completion,
+   7–10 after mistakes, hints or changes, and unchanged on restart. Completion
+   clears `reminder_due`, `notif_active` and retries.
+4. To advance time on an isolated emulator, stop the daemon before editing
+   `reminders`. Set both success times to 31 days ago and zero `next_cycle`,
+   `retry_count`, `retry_at`, `reminder_due` and `notif_active`. Remove the stop
+   flag and restart. Expect delivery only at 10:00 ≤ local time < 21:00 with
+   `mWakefulness=Awake`, unlocked apps and no boot escape. Check both flags become
+   1. Tap through with KsuWebUI, then WebUI X, and check delivery without either.
+5. Swipe the reminder away, leave the screen awake for five minutes and inspect
+   `retry_at`. Repeat with each retry time moved into the past while stopped.
+   Expect +1, +3 and +7 days, then a new normal cycle after the last dismissal.
+   Repeat the screen, lock and time gates at each retry. A failed list probe
+   must not count as a swipe. Check **Not now** leaves reminders enabled.
+6. With a visible reminder, lock and immediately inspect the shade and
+   `cmd notification list`. Neither `lockem.combo_reminder` nor
+   `lockem.boot_escape` should remain. Other Shell tags should survive.
+   Reboot while locked and confirm no delivery. Verify successful `lockem unlock`
+   and uninstall clear the marker and both tags.
+7. Disable in **Options → Combo check-in reminders** and save. Repeat using
+   **Turn off reminders** during practice. Check `opt_combo_reminders=0`,
+   cancellation, no more deliveries, and that the one-tap path preserves the
+   switch and unrelated drafts. Verify manual practice remains available.
 
 ## 3. Real device (Track B) — enforcing hardware
 

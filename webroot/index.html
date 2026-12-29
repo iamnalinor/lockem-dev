@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f6f8">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e0f12">
   <title>Lockem</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -12,11 +14,53 @@
     <span id="daemon" class="badge">daemon: …</span>
   </header>
 
-  <section id="paused" hidden aria-labelledby="paused-title">
-    <h2 id="paused-title">Lockem paused after boot escape</h2>
-    <p>Locking is off. Resume with your saved settings or save your changes to start locking again.</p>
-    <button id="resume" type="button">Resume lockem</button>
+  <section id="master" aria-label="Locking">
+    <label class="master-row">
+      <span>
+        <strong id="master-title">Locking enabled</strong>
+        <span id="master-detail">Checking status…</span>
+      </span>
+      <input id="locking" type="checkbox" role="switch" aria-labelledby="master-title"
+        aria-describedby="master-detail boot-notice" disabled>
+    </label>
+    <p id="boot-notice" role="status" hidden>
+      Boot escape paused locking. Turn the switch on to resume.
+    </p>
   </section>
+
+  <section id="checkin" aria-labelledby="check-title" hidden>
+    <div class="check-heading">
+      <h2 id="check-title" tabindex="-1">Combo check-in</h2>
+      <span id="check-step"></span>
+    </div>
+    <div class="check-progress" aria-hidden="true"><span></span><span></span></div>
+    <div class="check-body">
+      <div class="check-symbol" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor"
+          stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <g id="check-padlock">
+            <rect x="7" y="13" width="18" height="15" rx="4"/>
+            <path id="check-shackle" d="M10 13V9a6 6 0 0 1 12 0v4"/>
+            <path d="M16 19v3"/>
+          </g>
+          <path id="check-mark" d="m6 16 7 7L26 9"/>
+        </svg>
+      </div>
+      <div aria-live="polite" aria-atomic="true">
+        <h3 id="check-combo"></h3>
+        <p id="check-feedback"></p>
+      </div>
+      <div id="check-recipe" hidden></div>
+    </div>
+    <button id="check-start" class="primary" type="button">Start listening</button>
+    <button id="check-hint" type="button">Forgot? Show combo</button>
+    <div class="check-actions" id="check-actions">
+      <button id="check-later" type="button">Not now</button>
+      <button id="check-disable" type="button">Turn off reminders</button>
+    </div>
+  </section>
+
+  <main id="settings" hidden>
   <p class="warn" id="config-error" role="alert" hidden>Couldn’t read settings. Reopen the WebUI before saving.</p>
   <p class="note" id="bridge-warn" hidden>
     No root WebUI bridge detected (<code>ksu.exec</code>). Open this page from your
@@ -24,7 +68,10 @@
   </p>
 
   <section>
-    <h2>Combos</h2>
+    <div class="combos-heading">
+      <h2>Combos</h2>
+      <button type="button" id="practice">Practice combos</button>
+    </div>
     <p class="hint">Record a button sequence or build one by hand. New combos stay in draft until you save.</p>
 
     <div class="combo" data-kind="lock">
@@ -105,7 +152,11 @@
 
   <section>
     <h2>Options</h2>
-    <label><input type="checkbox" id="opt_vibrate"> Vibrate on lock / unlock</label>
+    <label class="reminders-option"><input type="checkbox" id="opt_combo_reminders" checked
+      aria-describedby="reminders-help"> Combo check-in reminders</label>
+    <p id="reminders-help" class="hint">On by default. Android’s Shell sends daytime reminders while
+      your apps are unlocked. Turn them off here or during a check-in.</p>
+    <label><input type="checkbox" id="opt_vibrate"> Vibrate on lock, unlock and practice matches</label>
     <label id="row_private_space"><input type="checkbox" id="opt_private_space"> Lock Private Space on lock</label>
     <label><input type="checkbox" id="opt_lockdown"> Lockdown on lock
       <small>(blocks biometrics — next unlock needs PIN)</small></label>
@@ -174,11 +225,12 @@
     <div class="actions">
       <div role="status">
         <strong>Unsaved changes</strong>
-        <span>Draft until you save</span>
+        <span id="save-note">Draft until you save</span>
       </div>
       <button id="save" type="button" class="primary" disabled>Save &amp; apply</button>
     </div>
   </footer>
+  </main>
 
   <div id="toast" class="toast" role="status" hidden></div>
 

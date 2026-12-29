@@ -3,6 +3,7 @@
 #endif
 #include "defs.h"
 #include "pkgname.h"
+#include "notifications.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +25,7 @@
 /* Keep the event loop interruptible even during a hung binder call or custom command.
    Each child execs timeout as its process group leader. Drain the pipe even when the
    caller only needs a prefix, and only accept output from successful commands. */
-static int run_command(const char *cmd, const char *label, char *out, size_t size) {
+static int run_child(const char *cmd, const char *label, char *out, size_t size, int shell_uid) {
     if (out) out[0] = 0;
     int fd[2];
     if (stop_requested() || pipe2(fd, O_CLOEXEC)) return -1;
@@ -36,6 +37,12 @@ static int run_command(const char *cmd, const char *label, char *out, size_t siz
             _exit(127);
         if (nullfd > STDERR_FILENO) close(nullfd);
         if (label) dup2(fd[1], STDERR_FILENO);
+#ifdef __ANDROID__
+        /* Keep posting in our own killable process group (no su relay). */
+        if (shell_uid && (setgid(2000) || setuid(2000))) _exit(127);
+#else
+        (void)shell_uid;
+#endif
         execlp("sh", "sh", "-c", cmd, (char *)NULL);
         _exit(127);
     }
@@ -99,6 +106,14 @@ static int run_command(const char *cmd, const char *label, char *out, size_t siz
     int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     if (label) log_msg("%s: rc=%d", label, rc);
     return rc;
+}
+
+int run_command(const char *cmd, const char *label, char *out, size_t size) {
+    return run_child(cmd, label, out, size, 0);
+}
+
+int run_as_shell(const char *cmd, char *out, size_t size) {
+    return run_child(cmd, NULL, out, size, 1);
 }
 
 static int run_logged(const char *label, const char *fmt, ...) {
@@ -258,19 +273,29 @@ static void vibrate_now(void) {
    fork so init reaps it: the daemon must not ignore SIGCHLD (commands need waitpid).
    Falls back to vibrating inline if fork fails. Two quick combos may overlap two
    buzz children; the vibrator service cancels the older vibration, so that's fine. */
-static void vibrate(void) {
+static void buzz(void (*play)(void)) {
     pid_t pid = fork();
     if (pid < 0) {
-        vibrate_now();
+        play();
         return;
     }
     if (pid == 0) {
         log_no_rotate();
         /* grandchild buzzes; if that fork fails, buzz here (the parent waits) */
-        if (fork() <= 0) vibrate_now();
+        if (fork() <= 0) play();
         _exit(0);
     }
     waitpid(pid, NULL, 0);
+}
+
+static void verify_pulse(void) {
+    if (run_command("exec timeout 2 cmd vibrator_manager synced -f oneshot 55 2>/dev/null", NULL,
+                    NULL, 0))
+        run_command("exec timeout 2 cmd vibrator vibrate 55 2>/dev/null", NULL, NULL, 0);
+}
+
+void verify_buzz(void) {
+    buzz(verify_pulse);
 }
 
 int screen_awake(void) {
@@ -416,20 +441,28 @@ static void lock_one(const roles_t *roles, const char *pkg) {
     log_msg(rc || hide || stop ? "FAILED lock: %s" : "locked: %s", pkg);
 }
 
-static void unlock_one(const char *pkg) {
+static int unlock_one(const char *pkg) {
     if (!pkg_valid(pkg)) {
         log_msg("skip invalid pkg name");
-        return;
+        return -1;
     }
     int failed = run_logged("pm unhide", "timeout 15 pm unhide %s", pkg);
     if (run_logged("pm enable --user 0", "timeout 15 pm enable --user 0 %s", pkg))
         failed |= run_logged("pm enable", "timeout 15 pm enable %s", pkg);
     log_msg(failed ? "FAILED unlock: %s" : "unlocked: %s", pkg);
+    return failed;
 }
 
 void act_lock(const config_t *c) {
+    notifications_cancel(NOTIFY_ALL);
+    int fd = open(LOCKED_FILE, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        log_msg("ERROR: cannot persist locked state, skipping lock");
+        return;
+    }
+    close(fd);
     log_msg("LOCK (%d pkgs)", c->npkgs);
-    if (c->opt_vibrate) vibrate();
+    if (c->opt_vibrate) buzz(vibrate_now);
     roles_t roles = {0};
     if (c->npkgs) load_roles(&roles);
     for (int i = 0; i < c->npkgs && !stop_requested(); i++) lock_one(&roles, c->pkgs[i]);
@@ -446,13 +479,19 @@ void act_lock(const config_t *c) {
 }
 
 void act_unlock_emergency(const config_t *c) {
-    for (int i = 0; i < c->npkgs && !stop_requested(); i++) unlock_one(c->pkgs[i]);
+    int failed = 0;
+    for (int i = 0; i < c->npkgs && !stop_requested(); i++)
+        if (unlock_one(c->pkgs[i])) failed = 1;
     restore_devopts();
+    if (!failed && !stop_requested()) {
+        remove(LOCKED_FILE);
+        remove(UNLOCKING_FILE);
+    }
 }
 
 void act_unlock(const config_t *c) {
     log_msg("UNLOCK (%d pkgs)", c->npkgs);
-    if (c->opt_vibrate) vibrate();
+    if (c->opt_vibrate) buzz(vibrate_now);
     run_custom("custom unlock cmd", c->unlock_cmd, c->unlock_cmd_as_root);
     act_unlock_emergency(c);
 }

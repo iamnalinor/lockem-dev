@@ -16,6 +16,13 @@ run_restore() {
 
 do_unlock() {
   failed=0
+  # Only consume the lock that existed when recovery started. A concurrent new
+  # lock gets its own marker and must still suppress notifications.
+  if [ -f "$LDIR/locked" ]; then
+    mv -f "$LDIR/locked" "$LDIR/unlocking" || failed=1
+  fi
+  CLASSPATH=/data/adb/modules/lockem/bin/labeldump.dex timeout 3 app_process /system/bin \
+    com.lockem.ShellNotifications all </dev/null >/dev/null 2>&1 || true
   if [ ! -f "$PKG" ] || [ ! -r "$PKG" ]; then
     echo "lockem: cannot read packages.list"
     failed=1
@@ -50,7 +57,11 @@ do_unlock() {
       failed=1
     fi
   fi
-  [ "$failed" = 0 ] || return 1
+  if [ "$failed" != 0 ]; then
+    [ ! -f "$LDIR/unlocking" ] || touch "$LDIR/locked"
+    return 1
+  fi
+  rm -f "$LDIR/unlocking" || return 1
   echo "lockem: unlock complete"
 }
 

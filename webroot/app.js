@@ -10,6 +10,7 @@
 
 const DIR = "/data/adb/lockem";
 const PAUSED = DIR + "/paused";
+const REMINDERS = DIR + "/reminders";
 const CFG = DIR + "/config";
 const PKG = DIR + "/packages.list";
 const CTL = DIR + "/ctl";
@@ -107,6 +108,8 @@ let packagesReady = false;
 let saving = false;
 
 function updateSaveBar() {
+  $("#locking").disabled = !HAS_BRIDGE || toggling || saving || recording;
+  $("#practice").disabled = saving || recording || !configReady;
   $("#unsaved").hidden = !dirty;
   $("#save").disabled = !dirty || saving || !configReady || !packagesReady || recording;
   $("#save").textContent = saving ? "Saving…" : "Save & apply";
@@ -138,6 +141,18 @@ function parseRecipe(str) {
 }
 function recipeToString(r) {
   return r.map((t) => t.type + ":" + t.key).join(",");
+}
+
+// Include the time of a changed recipe in the same atomic config write.
+// On startup the daemon can catch up on saves made while it was stopped.
+const savedCombos = {};
+function rememberCombos(cfg) {
+  for (const kind of ["lock", "unlock"]) {
+    savedCombos[kind] = {
+      recipe: recipeToString(parseRecipe(cfg[kind + "_pattern"])),
+      savedAt: Number(cfg[kind + "_saved_at"]) || 0,
+    };
+  }
 }
 
 const state = {
@@ -175,7 +190,7 @@ function renderRecipe(kind) {
 
 /* ---- config load / form sync ------------------------------------------- */
 const BOOL_OPTS = [
-  "opt_vibrate", "opt_private_space", "opt_lockdown",
+  "opt_combo_reminders", "opt_vibrate", "opt_private_space", "opt_lockdown",
   "opt_disable_devopts", "opt_autolock_screenoff", "opt_autolock_timeout",
 ];
 const NUM_OPTS = ["autolock_timeout_min", "hold_ms", "escape_window_sec"];
@@ -223,6 +238,18 @@ function initSegmented() {
   });
 }
 
+function parseConfig(text) {
+  const cfg = {};
+  text.split("\n").forEach((line) => {
+    line = line.trim();
+    if (!line || line[0] === "#") return;
+    const i = line.indexOf("=");
+    if (i < 0) return;
+    cfg[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  });
+  return cfg;
+}
+
 async function loadConfig() {
   const r = await sh("cat " + shq(CFG) + " 2>/dev/null");
   if (r.errno !== 0) {
@@ -230,14 +257,9 @@ async function loadConfig() {
     return;
   }
   configReady = true;
-  const cfg = {};
-  r.stdout.split("\n").forEach((line) => {
-    line = line.trim();
-    if (!line || line[0] === "#") return;
-    const i = line.indexOf("=");
-    if (i < 0) return;
-    cfg[line.slice(0, i).trim()] = line.slice(i + 1).trim();
-  });
+  const cfg = parseConfig(r.stdout);
+  if (cfg.opt_combo_reminders == null) cfg.opt_combo_reminders = "1";
+  remindersEnabled = cfg.opt_combo_reminders === "1";
   BOOL_OPTS.forEach((k) => {
     const el = $("#" + k);
     if (el) el.checked = cfg[k] === "1";
@@ -255,6 +277,7 @@ async function loadConfig() {
   segSet("lock_cmd_user", cfg.lock_cmd_user || cfg.cmd_user || "shell");
   segSet("unlock_cmd_user", cfg.unlock_cmd_user || cfg.cmd_user || "shell");
   updateRootWarn();
+  rememberCombos(cfg);
   state.lock = parseRecipe(cfg.lock_pattern);
   state.unlock = parseRecipe(cfg.unlock_pattern);
   renderRecipe("lock");
@@ -277,8 +300,13 @@ function buildConfig() {
   lines.push("unlock_cmd=" + sanitize($("#unlock_cmd") ? $("#unlock_cmd").value : ""));
   lines.push("lock_cmd_user=" + (segGet("lock_cmd_user") || "shell"));
   lines.push("unlock_cmd_user=" + (segGet("unlock_cmd_user") || "shell"));
-  lines.push("lock_pattern=" + recipeToString(state.lock));
-  lines.push("unlock_pattern=" + recipeToString(state.unlock));
+  for (const kind of ["lock", "unlock"]) {
+    const recipe = recipeToString(state[kind]);
+    const old = savedCombos[kind];
+    const savedAt = recipe === old.recipe ? old.savedAt : Math.floor(Date.now() / 1000);
+    lines.push(kind + "_pattern=" + recipe);
+    if (savedAt) lines.push(kind + "_saved_at=" + savedAt);
+  }
   return lines.join("\n") + "\n";
 }
 
@@ -605,7 +633,7 @@ async function record(kind) {
   status.textContent = "press your buttons now…";
 
   // Unique request id so we only accept OUR response (no stale-file races).
-  const id = "r" + Date.now() + "_" + Math.floor(Math.random() * 1e6);
+  const id = requestId();
   recordId = id;
   const action = kind === "lock" ? "record_lock" : "record_unlock";
   await sh("rm -f " + shq(RESULT));
@@ -731,32 +759,244 @@ async function debugUnlock() {
   toast(r.errno === 0 ? "Unlocked all packages." : "Unlock incomplete. Check the log and retry.");
 }
 
+/* ---- practice saved combos without changing editor drafts ---------------- */
+let checkin = null;
+let dismissed = false;
+let remindersEnabled = true;
+let daemonUp = false;
+let toggling = false;
+let pauseReason = "";
+
+function renderMaster(reason) {
+  pauseReason = reason;
+  $("#locking").checked = !reason;
+  $("#master-detail").textContent = reason ? "Off · Unlock combo still works."
+    : "On · Lock and auto-lock available.";
+  $("#boot-notice").hidden = reason !== "boot_escape";
+  $("#save-note").textContent = reason ? "Saving turns locking back on" : "Draft until you save";
+  $("#dbg-lock").disabled = !!reason || !daemonUp;
+  $("#locking").disabled = !HAS_BRIDGE || toggling || saving || recording;
+}
+
+async function setLocking(on) {
+  if (!HAS_BRIDGE || toggling || recording) return false;
+  toggling = true;
+  $("#locking").disabled = true;
+  try {
+    // Preflight the signal before removing a recovery marker. The daemon also
+    // observes the marker itself so a fast reload cannot miss the resume.
+    const setup = "mkdir -p " + shq(CTL) + " && : > " + shq(CTL + "/reload");
+    if (on) {
+      const r = await sh(setup + " && rm -f " + shq(PAUSED));
+      if (r.errno !== 0) return false;
+      if (!daemonUp && pauseReason === "boot_escape") await cancelNotice("boot");
+    } else {
+      if (!await writeFile(PAUSED, "reason=manual\n")) return false;
+      if ((await sh(setup)).errno) toast("Locking is off. Couldn’t signal the daemon.");
+    }
+    pauseReason = on ? "" : "manual";
+    return true;
+  } finally {
+    toggling = false;
+    renderMaster(pauseReason);
+  }
+}
+
+async function cancelNotice(which) {
+  await sh("CLASSPATH=" + shq(DEX) + " timeout 3 app_process /system/bin com.lockem.ShellNotifications " + which);
+}
+
+function showCheckin(stateName, message) {
+  const box = $("#checkin");
+  const kind = checkin.kind;
+  const done = kind === "done";
+  const busy = recording || saving;
+  const listening = stateName === "listening";
+  box.dataset.step = kind;
+  box.dataset.state = stateName;
+  $("#check-step").textContent = done ? "Complete" : kind === "lock" ? "Step 1 of 2" : "Step 2 of 2";
+  $("#check-combo").textContent = done ? "Both combos matched" : kind === "lock" ? "Lock combo" : "Unlock combo";
+  $("#check-shackle").setAttribute("d", kind === "unlock" ? "M10 13V9a6 6 0 0 1 12 0" : "M10 13V9a6 6 0 0 1 12 0v4");
+  $("#check-feedback").textContent = message;
+  $("#check-start").textContent = done ? "Done" : listening ? "Stop" : busy ? "One moment…"
+    : stateName === "retry" ? "Try again" : "Start listening";
+  $("#check-start").disabled = busy && !listening;
+  $("#check-hint").hidden = done || !$("#check-recipe").hidden;
+  $("#check-hint").disabled = busy;
+  $("#check-actions").hidden = done;
+  $("#check-later").disabled = busy;
+  $("#check-disable").hidden = !remindersEnabled;
+  $("#check-disable").disabled = busy;
+  $("#locking").disabled = busy || !HAS_BRIDGE;
+}
+
+function hideHint() {
+  $("#check-recipe").hidden = true;
+  $("#check-recipe").textContent = "";
+}
+
+function practice(due = false) {
+  if (checkin || saving || recording || toggling) return;
+  if (!HAS_BRIDGE || !configReady) return toast("Open Lockem in your root manager to practice.");
+  checkin = { kind: "lock", due, session: requestId() };
+  hideHint();
+  $("#settings").hidden = true;
+  $("#checkin").hidden = false;
+  showCheckin("ready", "Try your saved combo from memory. Your apps won’t change.");
+  $("#check-title").focus();
+  window.scrollTo(0, 0);
+}
+
+function closeCheckin() {
+  hideHint();
+  checkin = null;
+  dismissed = true;
+  $("#checkin").hidden = true;
+  $("#settings").hidden = false;
+  $("#practice").focus({ preventScroll: true });
+  updateSaveBar();
+  renderMaster(pauseReason);
+}
+
+function requestId() {
+  return "r" + Date.now() + "_" + Math.floor(Math.random() * 1e6);
+}
+
+// The daemon acknowledges a grab before the first prompt. Only a terminal
+// response for this id can advance a step, never a previous recording.
+async function checkRequest(action) {
+  if (!daemonUp) return {};
+  const id = requestId();
+  recordId = id;
+  recording = true;
+  showCheckin("waiting", "Connecting to the daemon…");
+  try {
+    if (!await writeFile(REQUEST, "id=" + id + "\naction=" + action + "\nsession=" + checkin.session + "\n")) return {};
+    let listening = false;
+    for (let i = 0; i < (listening ? 100 : 24); i++) {
+      await sleep(250);
+      const result = await sh("cat " + shq(RESULT) + " 2>/dev/null");
+      if (!result.stdout.split("\n").includes("id=" + id)) continue;
+      const fields = {};
+      for (const line of result.stdout.split("\n")) {
+        const [key, value] = line.split("=");
+        if (["status", "complete", "interval_days"].includes(key)) fields[key] = value;
+      }
+      if (fields.status !== "listening") return fields;
+      if (!listening) showCheckin("listening", "Press your buttons now…");
+      listening = true;
+    }
+    await stopRecord();
+    return {};
+  } finally {
+    recordId = null;
+    recording = false;
+  }
+}
+
+async function checkStep() {
+  if (!checkin || saving) return;
+  if (recording) {
+    showCheckin("waiting", "Stopping…");
+    return stopRecord();
+  }
+  if (checkin.kind === "done") return closeCheckin();
+  const result = await checkRequest("verify_" + checkin.kind);
+  if (result.status === "matched") {
+    hideHint();
+    if (checkin.kind === "lock") {
+      checkin.kind = "unlock";
+      showCheckin("matched", "Lock matched. Now try your saved unlock combo.");
+    } else if (result.complete === "1") {
+      checkin.kind = "done";
+      const days = Number(result.interval_days) >= 21 ? "21–30" : "7–10";
+      showCheckin("matched", remindersEnabled ? "Next check-in in " + days + " days. Using both combos moves it back."
+        : "Practice complete. Reminders are still off.");
+    } else {
+      checkin.kind = "lock";
+      showCheckin("retry", "Your session changed. Try both combos again.");
+    }
+    return;
+  }
+  if (result.status === "mismatch") showCheckin("retry", "That didn’t match. Take your time and try again.");
+  else if (result.status === "empty") showCheckin("retry", "No buttons detected. Try again when you’re ready.");
+  else if (result.status === "cancelled") showCheckin("ready", "Listening stopped. Your apps haven’t changed.");
+  else showCheckin("retry", "Couldn’t verify. Check the daemon and try again.");
+}
+
+async function revealHint() {
+  if (!checkin || recording || saving) return;
+  const kind = checkin.kind;
+  // Always use the saved recipe, even if a different one is in the editor.
+  const cfg = await sh("cat " + shq(CFG) + " 2>/dev/null");
+  if (recording || saving || !checkin || checkin.kind !== kind) return;
+  const tokens = parseRecipe(parseConfig(cfg.stdout)[kind + "_pattern"]);
+  if (!tokens.length || (await checkRequest("hint")).status !== "ok") {
+    return showCheckin("retry", "Couldn’t load the saved combo. Please try again.");
+  }
+  const el = $("#check-recipe");
+  el.textContent = "";
+  tokens.forEach(t => {
+    const chip = document.createElement("span");
+    chip.textContent = KEY_LABEL[t.key] + " " + t.type;
+    el.appendChild(chip);
+  });
+  el.hidden = false;
+  showCheckin("ready", "Here’s your saved combo. Try it when you’re ready.");
+}
+
+async function notNow() {
+  if (recording || saving || !checkin) return;
+  if (checkin.due && (await checkRequest("defer")).status !== "ok") {
+    toast("Couldn’t snooze the notification. You can dismiss it in Android.");
+  }
+  closeCheckin();
+}
+
+async function disableReminders() {
+  if (!checkin || recording || saving || !HAS_BRIDGE) return;
+  saving = true;
+  showCheckin("waiting", "Turning off reminders…");
+  try {
+    // Change just this option on disk. Never apply or overwrite the form drafts,
+    // the package list or the independent master switch from practice mode.
+    const cfg = await sh("cat " + shq(CFG) + " 2>/dev/null");
+    const updated = cfg.stdout.replace(/^[ \t]*opt_combo_reminders[ \t]*=.*(?:\n|$)/gm, "");
+    if (cfg.errno || !await writeFile(CFG, updated + (updated.endsWith("\n") ? "" : "\n") + "opt_combo_reminders=0\n")) {
+      return;
+    }
+    $("#opt_combo_reminders").checked = remindersEnabled = false;
+    const r = await sh("mkdir -p " + shq(CTL) + " && : > " + shq(CTL + "/reload"));
+    if (r.errno || !daemonUp) await cancelNotice("combo");
+    closeCheckin();
+    toast(r.errno ? "Saved, but the daemon needs a reload." : "Combo reminders are off.");
+  } finally {
+    saving = false;
+    if (checkin) showCheckin("retry", "Couldn’t save. Check root access and try again.");
+    updateSaveBar();
+    renderMaster(pauseReason);
+  }
+}
+
 /* ---- status + save ------------------------------------------------------ */
 async function refreshDaemon() {
   const el = $("#daemon");
   const r = await sh("pgrep -f " + shq("^" + DAEMON + "$") + " >/dev/null 2>&1 && echo up || echo down");
-  const paused = await sh("test -f " + shq(PAUSED));
-  $("#paused").hidden = paused.errno !== 0;
-  $("#dbg-lock").disabled = paused.errno === 0;
-  const up = r.stdout.trim() === "up";
-  el.textContent = "daemon: " + (up ? "running" : "not running");
-  el.className = "badge " + (up ? "ok" : "bad");
-}
-
-async function resume() {
-  // Signal before clearing the pause. A failed write must leave recovery active.
-  const r = await sh("mkdir -p " + shq(CTL) + " && : > " + shq(CTL + "/reload") +
-    " && rm -f " + shq(PAUSED));
-  if (r.errno !== 0) return false;
-  $("#paused").hidden = true;
-  $("#dbg-lock").disabled = false;
-  return true;
+  daemonUp = r.stdout.trim() === "up";
+  el.textContent = "daemon: " + (daemonUp ? "running" : "not running");
+  el.className = "badge " + (daemonUp ? "ok" : "bad");
+  const paused = await sh("cat " + shq(PAUSED) + " 2>/dev/null");
+  if (!toggling) renderMaster(paused.errno ? "" : paused.stdout.trim() === "reason=manual" ? "manual" : "boot_escape");
+  if (HAS_BRIDGE && remindersEnabled && !dismissed && !checkin && pauseReason !== "boot_escape") {
+    const r = await sh("cat " + shq(REMINDERS) + " 2>/dev/null");
+    if (!r.errno && /^reminder_due=1$/m.test(r.stdout)) practice(true);
+  }
 }
 
 async function save() {
   if (!HAS_BRIDGE) return toast("No root bridge. Cannot save.");
   if (!configReady || !packagesReady) return toast("Load settings and apps before saving.");
-  if (saving || recording) return;
+  if (saving || recording || toggling || checkin) return;
   if (!state.lock.length || !state.unlock.length) return toast("Set both combos first.");
   if (state.lock.length > 32 || state.unlock.length > 32) return toast("Each combo can have up to 32 actions.");
   if (recipeToString(state.lock) === recipeToString(state.unlock)) {
@@ -782,10 +1022,14 @@ async function save() {
   updateSaveBar();
   try {
     const pkgText = Array.from(draftSelected).join("\n") + "\n";
-    if (!await writeFile(CFG, buildConfig()) || !await writeFile(PKG, pkgText)) {
+    const config = buildConfig();
+    if (!await writeFile(CFG, config) || !await writeFile(PKG, pkgText)) {
       return toast("Save incomplete. Check root permissions and retry.");
     }
-    if (!await resume()) return toast("Saved to disk, but failed to signal daemon. Retry Save & apply.");
+    rememberCombos(parseConfig(config));
+    remindersEnabled = /^opt_combo_reminders=1$/m.test(config);
+    if (!remindersEnabled && !daemonUp) await cancelNotice("combo");
+    if (!await setLocking(true)) return toast("Saved to disk, but failed to signal daemon. Retry Save & apply.");
     if (revision === version) dirty = false;
     toast(dirty ? "Saved. Newer edits are still drafts." : "Saved and reload requested.");
   } finally {
@@ -811,9 +1055,14 @@ async function init() {
   });
   $("#pkg-filter").addEventListener("input", renderPackages);
   $("#save").addEventListener("click", save);
-  $("#resume").addEventListener("click", async () => {
-    toast(await resume() ? "Locking resumed." : "Couldn’t resume. Check root permissions.");
+  $("#locking").addEventListener("change", async () => {
+    if (!await setLocking($("#locking").checked)) toast("Couldn’t change locking. Check root permissions.");
   });
+  $("#practice").addEventListener("click", () => practice());
+  $("#check-start").addEventListener("click", checkStep);
+  $("#check-hint").addEventListener("click", revealHint);
+  $("#check-later").addEventListener("click", notNow);
+  $("#check-disable").addEventListener("click", disableReminders);
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(() => {
       document.body.style.setProperty("--bar-height", $("#unsaved").offsetHeight + "px");
@@ -821,6 +1070,7 @@ async function init() {
   }
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) refreshDaemon();
+    else if (checkin && recording) stopRecord();
   });
 
   const sysToggle = $("#show-system");
@@ -851,8 +1101,9 @@ async function init() {
   const dbgUnlock = $("#dbg-unlock");
   if (dbgUnlock) dbgUnlock.addEventListener("click", debugUnlock);
 
-  refreshDaemon();
   await loadConfig();
+  await refreshDaemon();
+  if (!checkin) $("#settings").hidden = false;
   await Promise.all([hidePrivateSpaceIfAbsent(), loadPackages()]);
   loadLog();
   updateSaveBar();

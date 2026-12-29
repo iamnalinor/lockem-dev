@@ -95,6 +95,8 @@ static int parse_bool(const char *v) {
 void config_apply_kv(config_t *c, const char *k, const char *v) {
     if (!strcmp(k, "opt_vibrate"))
         c->opt_vibrate = parse_bool(v);
+    else if (!strcmp(k, "opt_combo_reminders"))
+        c->opt_combo_reminders = parse_bool(v);
     else if (!strcmp(k, "opt_private_space"))
         c->opt_private_space = parse_bool(v);
     else if (!strcmp(k, "opt_lockdown"))
@@ -127,7 +129,11 @@ void config_apply_kv(config_t *c, const char *k, const char *v) {
         int r = !strcmp(v, "root");
         c->lock_cmd_as_root = r;
         c->unlock_cmd_as_root = r;
-    } else if (!strcmp(k, "lock_pattern"))
+    } else if (!strcmp(k, "lock_saved_at"))
+        c->lock_saved_at = strtoll(v, NULL, 10);
+    else if (!strcmp(k, "unlock_saved_at"))
+        c->unlock_saved_at = strtoll(v, NULL, 10);
+    else if (!strcmp(k, "lock_pattern"))
         pattern_parse(v, &c->lock_pat);
     else if (!strcmp(k, "unlock_pattern"))
         pattern_parse(v, &c->unlock_pat);
@@ -137,6 +143,7 @@ int config_load(config_t *c) {
     memset(c, 0, sizeof(*c));
     /* defaults */
     c->hold_ms = 500;
+    c->opt_combo_reminders = 1;
     c->escape_key = KEY_VOLUMEUP;
     c->escape_window_sec = 6;
     c->autolock_timeout_min = 5;

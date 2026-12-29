@@ -10,6 +10,7 @@ const source = fs.readFileSync(path.join(__dirname, "../webroot/app.js"), "utf8"
 function element() {
   return {
     children: [], events: {}, dataset: {}, style: {}, value: "", textContent: "",
+    focus() {}, scrollTo() {},
     setAttribute(key, value) { this[key] = value; },
     addEventListener(key, callback) { this.events[key] = callback; },
     appendChild(child) { this.children.push(child); },
@@ -24,7 +25,13 @@ function get(id) {
 }
 
 let fail = null;
-let paused = true;
+let paused = "boot_escape";
+let due = false;
+let matchedWithHelp = false;
+let practiceResult = "matched";
+let diskConfig = "lock_pattern=click:KEY_POWER\nunlock_pattern=hold:KEY_VOLUMEUP\nautolock_timeout_min=9999\n";
+let lastAction = "";
+let checkPolls = 0;
 let polls = 0;
 let respond = false;
 let request = "";
@@ -41,14 +48,26 @@ const context = vm.createContext({
       let errno = fail && cmd.includes(fail) ? 1 : 0;
       let output = "";
       if (cmd.startsWith("pgrep")) output = "up";
-      if (cmd.startsWith("test -f")) errno = paused ? 0 : 1;
+      if (cmd.startsWith("cat ") && cmd.includes("/paused")) {
+        if (paused) output = paused === "legacy" ? "" : "reason=" + paused + "\n";
+        else errno = 1;
+      }
+      if (cmd.startsWith("cat ") && cmd.includes("/reminders")) output = "reminder_due=" + (due ? 1 : 0) + "\n";
       if (cmd.includes("/reload") && cmd.includes("/paused") && !errno) paused = false;
       if (cmd.startsWith("cat ")) {
         if (cmd.includes("packages.list")) output = diskList;
-        if (cmd.includes("/config")) output = "lock_pattern=click:KEY_POWER\nunlock_pattern=hold:KEY_VOLUMEUP\nautolock_timeout_min=9999\n";
+        if (cmd.includes("/config")) output = diskConfig;
         if (cmd.includes("record_result")) {
           polls++;
-          if (respond) output = request.split("\n")[0] + "\nstatus=ok\nlock_pattern=hold:KEY_POWER\n";
+          const response = request.split("\n")[0] + "\nstatus=";
+          if (lastAction.startsWith("verify_")) {
+            if (practiceResult === "mismatch") matchedWithHelp = true;
+            if (!checkPolls++) output = response + "listening\n";
+            else output = response + practiceResult + "\ncomplete=1\ninterval_days=" + (matchedWithHelp ? 8 : 26) + "\n";
+          } else if (lastAction === "hint" || lastAction === "defer") {
+            if (lastAction === "hint") matchedWithHelp = true;
+            output = response + "ok\n";
+          } else if (respond) output = response + "ok\nlock_pattern=hold:KEY_POWER\n";
         }
       }
       if (cmd.includes("list packages -3")) output = ["app.one", "app.two", "app.home", "app.home2",
@@ -62,8 +81,16 @@ const context = vm.createContext({
       if (cmd.startsWith("echo ")) {
         const content = Buffer.from(cmd.split(" ")[1], "base64").toString();
         assert.match(cmd, /\.ui\.tmp/);
-        if (cmd.includes("request")) request = content;
-        else writes.push(content);
+        if (cmd.includes("request")) {
+          request = content;
+          lastAction = content.match(/^action=(.+)$/m)[1];
+          checkPolls = 0;
+        } else if (cmd.includes("/paused")) {
+          if (!errno) paused = content.trim().split("=")[1];
+        } else {
+          if (!errno && cmd.includes("/config")) diskConfig = content;
+          writes.push(content);
+        }
       }
       context.window[cb](errno, output, "");
     },
@@ -74,12 +101,36 @@ run(source);
 
 async function main() {
   await run("init()");
-  assert.equal(get("#paused").hidden, false);
+  assert.equal(get("#boot-notice").hidden, false);
+  assert.equal(get("#locking").checked, false);
+  assert.equal(get("#opt_combo_reminders").checked, true); // upgraded configs
   assert.equal(Number(get("#autolock_timeout_min").value), 1440);
   assert.equal(get("#dbg-lock").disabled, true);
-  await get("#resume").events.click();
+  assert.equal(get("#daemon").textContent, "daemon: running");
+  const toggle = async (on) => {
+    get("#locking").checked = on;
+    await get("#locking").events.change();
+  };
+  await toggle(true);
   assert.equal(paused, false);
-  assert.equal(get("#paused").hidden, true);
+  assert.equal(get("#boot-notice").hidden, true);
+  assert.equal(get("#dbg-lock").disabled, false);
+  await toggle(false);
+  assert.equal(paused, "manual");
+  await run("refreshDaemon()");
+  assert.equal(get("#boot-notice").hidden, true);
+  assert.equal(get("#locking").checked, false);
+  assert.equal(get("#dbg-lock").disabled, true);
+  assert.equal(get("#daemon").textContent, "daemon: running");
+  assert.notEqual(get("#dbg-unlock").disabled, true);
+  fail = "/reload";
+  await toggle(true);
+  assert.equal(get("#locking").checked, false);
+  fail = null;
+  paused = "legacy";
+  await run("refreshDaemon()");
+  assert.equal(get("#boot-notice").hidden, false);
+  await toggle(true);
 
   const row = (name) => run('pkgRow(state.pkgs.find(p => p.name === "' + name + '"))').children[0];
   const check = (cb, checked = true) => { cb.checked = checked; cb.events.change(); };
@@ -158,20 +209,89 @@ async function main() {
   assert.equal(run("recipeToString(state.lock)"), "hold:KEY_POWER");
   assert.equal(writes.length, 0);
 
-  paused = true;
+  paused = "boot_escape";
   await run("refreshDaemon()");
   get("#lock_cmd").value = "Я".repeat(255) + "!";
   fail = "/reload";
   await run("save()");
   assert.match(get("#toast").textContent, /failed to signal/);
   assert.equal(get("#unsaved").hidden, false);
-  assert.equal(paused, true);
+  assert.equal(paused, "boot_escape");
   fail = null;
   await run("save()");
   assert.match(writes[2], /lock_pattern=hold:KEY_POWER/);
+  assert.match(writes[2], /^lock_saved_at=\d+$/m);
+  assert.doesNotMatch(writes[2], /^unlock_saved_at=/m);
+  assert.equal(writes[2].match(/^lock_saved_at=(.+)$/m)[1], writes[0].match(/^lock_saved_at=(.+)$/m)[1]);
   assert.equal(writes[3], "app.one\nsys.app\n");
   assert.equal(get("#unsaved").hidden, true);
   assert.equal(paused, false);
+
+  // A due check-in replaces the editor before either recipe is visible.
+  due = true;
+  await run("refreshDaemon()");
+  const click = (id) => get("#" + id).events.click();
+  assert.equal(get("#checkin").hidden, false);
+  assert.equal(get("#settings").hidden, true);
+  assert.equal(get("#check-recipe").hidden, true);
+  assert.equal(get("#check-step").textContent, "Step 1 of 2");
+  await click("check-start");
+  assert.equal(lastAction, "verify_lock");
+  const session = request.match(/^session=(.+)$/m)[1];
+  assert.equal(get("#check-step").textContent, "Step 2 of 2");
+  assert.equal(get("#checkin").dataset.state, "matched");
+  await click("check-start");
+  assert.equal(lastAction, "verify_unlock");
+  assert.equal(request.match(/^session=(.+)$/m)[1], session);
+  assert.equal(get("#checkin").dataset.step, "done");
+  assert.match(get("#check-feedback").textContent, /21–30/);
+  await click("check-start");
+  assert.equal(get("#settings").hidden, false);
+  assert.equal(get("#checkin").hidden, true);
+
+  await click("practice");
+  for (const status of ["empty", "cancelled", "mismatch"]) {
+    practiceResult = status;
+    await click("check-start");
+    assert.equal(get("#checkin").dataset.step, "lock");
+    assert.equal(get("#check-recipe").hidden, true);
+  }
+  assert.match(get("#check-feedback").textContent, /didn’t match/);
+  practiceResult = "matched";
+  matchedWithHelp = false;
+  await run('state.lock = parseRecipe("click:KEY_VOLUMEDOWN"); markDirty()');
+  await click("check-hint");
+  assert.equal(lastAction, "hint");
+  assert(matchedWithHelp);
+  assert.equal(get("#check-recipe").hidden, false);
+  assert.equal(get("#check-recipe").children[0].textContent, "Power hold"); // saved, not the draft
+  await click("check-start");
+  assert.equal(get("#check-recipe").hidden, true);
+  await click("check-start");
+  assert.match(get("#check-feedback").textContent, /7–10/);
+  await click("check-start");
+  await run("practice(true)");
+  await click("check-later");
+  assert.equal(lastAction, "defer");
+  assert.equal(get("#opt_combo_reminders").checked, true);
+  assert.equal(get("#checkin").hidden, true);
+
+  await toggle(false);
+  await click("practice");
+  const savedConfig = diskConfig;
+  const previous = writes.length;
+  get("#lock_cmd").value = "draft";
+  await click("check-disable");
+  assert.equal(writes.length, previous + 1);
+  assert.equal(diskConfig, savedConfig.replace("opt_combo_reminders=1\n", "") + "opt_combo_reminders=0\n");
+  assert.equal(get("#opt_combo_reminders").checked, false);
+  assert.equal(get("#checkin").hidden, true);
+  assert.equal(get("#lock_cmd").value, "draft");
+  assert.equal(run("recipeToString(state.lock)"), "click:KEY_VOLUMEDOWN");
+  assert.equal(get("#unsaved").hidden, false);
+  assert.equal(paused, "manual");
+  assert.match(commands.at(-1), /ctl\/reload/);
+  await toggle(true);
 
   fail = "lockem ";
   await run("debugUnlock()");
@@ -196,6 +316,6 @@ async function main() {
   fail = "/config";
   await run("loadConfig()");
   assert(get("#config-error").hidden);
-  console.log("PASS: WebUI drafts, recording, validation, profiles, errors and pause/resume");
+  console.log("PASS: WebUI drafts, recording, validation, profiles, master toggle, practice and reminders");
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; });

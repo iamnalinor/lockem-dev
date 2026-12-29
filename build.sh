@@ -51,7 +51,7 @@ echo "- using ndk-build: $NDK_BUILD"
 
 # --- app_process label/icon helper (optional) -------------------------------
 # Compile src/labeldump/LabelDump.java to a single ABI-independent dex that the
-# WebUI runs via app_process to resolve real app labels + icons. Best-effort: if
+# WebUI runs via app_process to resolve labels/icons and cancel Shell notifications. Best-effort: if
 # the SDK platform / build-tools (d8) / a JDK aren't all present, skip it — the
 # WebUI then falls back to package names and no icons.
 winpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
@@ -76,10 +76,12 @@ build_labeldump() {
   mkdir -p src/labeldump/classes src/labeldump/dexout
 
   javac -source 8 -target 8 -bootclasspath "$(winpath "$jar")" \
-    -d "$(winpath src/labeldump/classes)" "$(winpath src/labeldump/LabelDump.java)"
+    -d "$(winpath src/labeldump/classes)" "$(winpath src/labeldump/LabelDump.java)" \
+    "$(winpath src/labeldump/ShellNotifications.java)"
 
   "$d8" --min-api 26 --lib "$(winpath "$jar")" --output "$(winpath src/labeldump/dexout)" \
-    "$(winpath src/labeldump/classes/com/lockem/LabelDump.class)"
+    "$(winpath src/labeldump/classes/com/lockem/LabelDump.class)" \
+    "$(winpath src/labeldump/classes/com/lockem/ShellNotifications.class)"
 
   cp -f src/labeldump/dexout/classes.dex bin/labeldump.dex
   rm -rf src/labeldump/classes src/labeldump/dexout
@@ -104,4 +106,5 @@ echo "- built: bin/lockemd-arm64, bin/lockemd-x86_64"
 ls -l bin/lockemd-arm64 bin/lockemd-x86_64
 
 # --- app_process helper (best-effort) ---------------------------------------
+rm -f bin/labeldump.dex
 build_labeldump

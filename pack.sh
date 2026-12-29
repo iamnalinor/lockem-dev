@@ -25,7 +25,7 @@ cp bin/lockemd-arm64 bin/lockemd-x86_64 "$STAGE/bin/"
 if [ -f bin/labeldump.dex ]; then
   cp bin/labeldump.dex "$STAGE/bin/"
 else
-  echo "- note: bin/labeldump.dex absent — WebUI will show package names (no labels/icons)"
+  echo "- note: bin/labeldump.dex absent — WebUI will show package names (no labels/icons), Android notifications unavailable"
 fi
 # CLI + WebUI
 cp system/bin/lockem "$STAGE/system/bin/"

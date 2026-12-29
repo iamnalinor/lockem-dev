@@ -49,7 +49,7 @@ static long ms(void) {
 static void setup_fakes(void) {
     mkdir(LOCKEM_DIR, 0755);
     mkdir(FAKEBIN, 0755);
-    const char *tools[] = {"pm", "am", "settings", "cmd", "su", "dumpsys", NULL};
+    const char *tools[] = {"pm", "am", "settings", "cmd", "su", "dumpsys", "app_process", NULL};
     for (int i = 0; tools[i]; i++) {
         char path[512];
         snprintf(path, sizeof(path), "%s/%s", FAKEBIN, tools[i]);
@@ -142,6 +142,8 @@ static void test_lock_hides_and_stops_each_pkg(void) {
     add_pkg(&c, "com.a");
     add_pkg(&c, "com.b");
     act_lock(&c);
+    CHECK(pos("app_process|/system/bin|com.lockem.ShellNotifications|all") == 0);
+    CHECK(access(LOCKED_FILE, F_OK) == 0);
     CHECK(pos("pm|disable|com.a") >= 0);
     CHECK(pos("pm|hide|com.a") >= 0);
     CHECK(pos("am|force-stop|--user|0|com.a") >= 0);
@@ -166,6 +168,7 @@ static void test_unlock_restores_each_pkg(void) {
     config_t c = base_cfg();
     add_pkg(&c, "com.a");
     act_unlock(&c);
+    CHECK(access(LOCKED_FILE, F_OK) != 0);
     CHECK(pos("pm|unhide|com.a") >= 0);
     CHECK(pos("pm|enable|com.a") < 0);
     CHECK(pos("pm|enable|--user|0|com.a") >= 0);

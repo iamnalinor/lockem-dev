@@ -68,12 +68,46 @@ effect. VPN apps remain selectable. Force-stop targets user 0. Only an explicit
 `android.os.usertype.profile.PRIVATE` profile belonging to user 0 is stopped.
 Unknown power readings never count as screen-off. A sleep timeout includes suspend
 and may fire on wake. The root-only directory (`0700`) holds the full log, including
-combos, packages and custom command output. The daemon does not mirror it to logcat.
+packages and custom command output. The daemon does not mirror it to logcat.
+Recording and practice do not log recipes. Earlier logs, the configuration and
+a recording result can still contain button sequences. Keep that directory private.
 
 WebUI recordings remain drafts until **Save & apply**. CLI recordings save immediately.
 If a renderer is missing, `action.sh` verifies the pinned KsuWebUI Standalone v1.0-59
 APK against the SHA-256 in [README](../README.md#install). Failure opens Releases
 for manual installation. Already installed renderers are outside this check.
+
+### Notifications and practice
+
+**Combo reminders are enabled by default**, including when an older config lacks
+`opt_combo_reminders`. They use Android’s **Shell** notification channel and name
+Lockem. Someone looking at the screen, notification history or a linked watch may
+see them. Disable them in **Options → Combo check-in reminders → Save & apply**
+or use **Turn off reminders** during practice. The latter preserves other edits
+and keeps the current locking switch position. Saving from Options resumes locking.
+
+- Manual Off suppresses new locks but keeps Unlock and practice available.
+  `paused` records `reason=manual` or `reason=boot_escape`. Legacy empty files
+  count as boot escape. Boot escape pauses reminders and has its own recovery
+  notice until locking resumes. An awake screen can still show the keyguard.
+- Lockem stops any pending post and cancels its two Shell tags before locking.
+  `locked` survives reboot. Unsuccessful package restoration retains suppression.
+  Legacy installations with a saved list start suppressed until a successful unlock.
+  Android or another notification listener may retain copies after cancellation.
+- The module posts through `cmd notification post`. AOSP provides no matching
+  cancel command. The bundled `app_process` helper calls Android’s
+  `cancelNotificationWithTag` as Shell for just these tags. No companion app,
+  notification listener or network connection is involved. If the helper fails
+  its preflight, Lockem skips posting. ROM restrictions or a service failure can
+  prevent delivery, intent launch or removal. Test the notification shade on
+  your device before relying on this feature.
+- The daemon stores verification times, interval, hint/mistake flags and retry
+  state in `/data/adb/lockem/reminders` (mode `0600`). It checks for a missing
+  active reminder about every five minutes while awake. Android clearing the
+  notification for another reason can also count as a dismissal.
+- Practice uses the saved recipes and hold threshold. Wait for the listening
+  prompt. Volume and power keys are grabbed only during capture. Stop or wait
+  for timeout to release them. A recipe becomes visible if you ask for a hint.
 
 ## 3. If you hide Magisk + the WebUI — read this first
 
@@ -111,7 +145,7 @@ Try these top to bottom — the first one is the normal path.
    starts. The window defaults to 6 seconds and is clamped to 2–30 seconds. Recovery
    skips `unlock_cmd`, restores listed packages and saved Developer Options and sets
    `/data/adb/lockem/paused`. Combo, automatic and manual locks stay paused even
-   after reboot. Use **Resume lockem** or **Save & apply** to resume. Check the log
+   after reboot. Turn on **Locking enabled** or use **Save & apply** to resume. Check the log
    for failed restores before resuming.
 3. **Pre-authorized adb** — `adb shell su -c 'lockem unlock'`, if you granted root
    to adb ahead of time and adb is on.

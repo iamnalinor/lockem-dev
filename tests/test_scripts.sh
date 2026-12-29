@@ -34,18 +34,24 @@ case "$name $*" in
 esac
 SH
 chmod +x "$tmp/bin/fake"
-for name in wc timeout pm settings pgrep pkill busybox am getprop ls sleep; do
+for name in wc app_process timeout pm settings pgrep pkill busybox am getprop ls sleep; do
   ln -s fake "$tmp/bin/$name"
 done
 
 printf ' #comment\r\nbad;name\n\t app.first  \r\n app.last\t' > "$data/packages.list"
 echo devopts_prev=1 > "$data/state"
+touch "$data/locked"
 if FAIL_PM=1 FAIL_STATE=1 sh "$tmp/lockem" unlock > "$tmp/report"; then exit 1; fi
 grep -q 'FAILED unlock: app.first' "$tmp/report"
 grep -q 'unlocked: app.last' "$tmp/report"
 grep -q 'FAILED restore Developer Options' "$tmp/report"
 test -f "$data/state"
+test -e "$data/locked"
+: > "$CALLS"
 sh "$tmp/lockem" unlock > "$tmp/report"
+test ! -e "$data/locked"
+test ! -e "$data/unlocking"
+grep -q '^app_process /system/bin com.lockem.ShellNotifications all$' "$CALLS"
 test ! -e "$data/state"
 grep -q 'unlock complete' "$tmp/report"
 FAIL_USER=1 sh "$tmp/lockem" unlock > "$tmp/report"
@@ -114,7 +120,10 @@ if sh "$tmp/uninstall.sh"; then exit 1; fi
 test -f "$data/packages.list"
 rm "$CALLS.running"
 : > "$CALLS"
+touch "$data/locked"
 FAIL_USER=1 sh "$tmp/uninstall.sh"
+grep -q '^app_process /system/bin com.lockem.ShellNotifications all$' "$CALLS"
+test ! -e "$data/locked"
 grep -q '^pm enable app.first$' "$CALLS"
 grep -q '^pm enable app.last$' "$CALLS"
 test ! -d "$data"
