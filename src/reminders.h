@@ -15,7 +15,7 @@ typedef struct {
 void reminders_load(reminders_t *r, int64_t now);
 int reminders_save(const reminders_t *r);
 int64_t reminders_due_at(const reminders_t *r);
-int reminders_eligible(int enabled, int locked, int boot_paused, int hour);
+int reminders_eligible(int enabled, int boot_paused, int hour);
 void reminders_reset(reminders_t *r, int steady);
 void reminders_changed(reminders_t *r, int lock, int unlock, int64_t now);
 int reminders_live(reminders_t *r, int lock, int unlock, int64_t now);

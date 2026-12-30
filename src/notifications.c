@@ -134,18 +134,17 @@ static const char *renderer(void) {
 }
 
 static int can_deliver(notify_task task) {
-    if (is_locked() || stop_requested()) return 0;
-    if (task == NOTIFY_BOOT) return boot_paused();
+    if (stop_requested()) return 0;
+    if (task == NOTIFY_BOOT) return !is_locked() && boot_paused();
     time_t now = time(NULL);
     struct tm tm;
     if (now < MIN_VALID_EPOCH || !localtime_r(&now, &tm)) return 0;
     config_t cfg;
     config_load(&cfg);
-    return reminders_eligible(cfg.opt_combo_reminders, is_locked(), boot_paused(), tm.tm_hour);
+    return !is_locked() && reminders_eligible(cfg.opt_combo_reminders, boot_paused(), tm.tm_hour);
 }
 
 static notify_result post_notification(notify_task task) {
-    if (is_locked()) return NOTIFY_IDLE;
     int boot = task == NOTIFY_BOOT;
     if (!can_deliver(task)) return NOTIFY_IDLE;
     /* Don't post on a build that cannot remove our notifications. */

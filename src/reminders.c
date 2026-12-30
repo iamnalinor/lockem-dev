@@ -42,13 +42,17 @@ static int64_t pick_daytime(int64_t base, int days) {
     return (int64_t)picked;
 }
 
-void reminders_reset(reminders_t *r, int steady) {
+static void reset_from(reminders_t *r, int steady, int64_t base) {
     int days = interval(steady);
     int64_t lock = r->last_lock_ok, unlock = r->last_unlock_ok;
     *r = (reminders_t){.last_lock_ok = lock,
                        .last_unlock_ok = unlock,
                        .interval_days = days,
-                       .due_at = pick_daytime(lock < unlock ? lock : unlock, days)};
+                       .due_at = pick_daytime(base, days)};
+}
+
+void reminders_reset(reminders_t *r, int steady) {
+    reset_from(r, steady, baseline(r));
 }
 
 void reminders_changed(reminders_t *r, int lock, int unlock, int64_t now) {
@@ -75,7 +79,14 @@ void reminders_assisted(reminders_t *r, int hint) {
         r->used_hint = 1;
     else
         r->mistake = 1;
-    if (r->interval_days < 7 || r->interval_days > 10) r->interval_days = interval(0);
+    if (r->interval_days < 7 || r->interval_days > 10) {
+        r->interval_days = interval(0);
+        int64_t base = baseline(r);
+        if (base >= MIN_VALID_EPOCH) {
+            int64_t sooner = pick_daytime(base, r->interval_days);
+            if (!r->due_at || sooner < r->due_at) r->due_at = sooner;
+        }
+    }
 }
 
 void reminders_complete(reminders_t *r) {
@@ -86,8 +97,8 @@ int64_t reminders_due_at(const reminders_t *r) {
     return r->due_at;
 }
 
-int reminders_eligible(int enabled, int locked, int boot_paused, int hour) {
-    return enabled && !locked && !boot_paused && hour >= 10 && hour < 21;
+int reminders_eligible(int enabled, int boot_paused, int hour) {
+    return enabled && !boot_paused && hour >= 10 && hour < 21;
 }
 
 void reminders_swiped(reminders_t *r, int64_t now) {
@@ -97,8 +108,7 @@ void reminders_swiped(reminders_t *r, int64_t now) {
         r->due_at = pick_daytime(now, days[r->retry_count++]);
     } else {
         /* Do not manufacture a successful verification on dismissal. */
-        reminders_reset(r, r->interval_days >= 21 && !r->used_hint && !r->mistake);
-        r->due_at = pick_daytime(now, r->interval_days);
+        reset_from(r, r->interval_days >= 21 && !r->used_hint && !r->mistake, now);
     }
 }
 
@@ -174,14 +184,16 @@ void reminders_load(reminders_t *r, int64_t now) {
         }
         fclose(f);
     }
+    int migrated = 0;
     if (!r->due_at && r->interval_days && r->last_lock_ok >= MIN_VALID_EPOCH &&
         r->last_unlock_ok >= MIN_VALID_EPOCH) {
+        int64_t due = pick_daytime(baseline(r), r->interval_days);
         if (legacy_retry)
-            r->due_at = legacy_retry;
-        else if (legacy_next)
-            r->due_at = legacy_next;
-        else
-            r->due_at = pick_daytime(baseline(r), r->interval_days);
+            due = legacy_retry;
+        else if (legacy_next > due)
+            due = legacy_next;
+        r->due_at = due;
+        migrated = 1;
     }
     /* Allow small time corrections and daytime jitter, but reject deadlines beyond a real cycle. */
     if (!r->interval_days || r->last_lock_ok < MIN_VALID_EPOCH ||
@@ -190,12 +202,16 @@ void reminders_load(reminders_t *r, int64_t now) {
         r->due_at > now + 32 * DAY_SECONDS) {
         reminders_changed(r, 1, 1, now);
         reminders_save(r);
-    } else if (r->notif_active) {
-        char boot[37];
-        read_boot_id(boot);
-        if (!boot[0] || strcmp(boot, previous_boot)) {
-            r->notif_active = 0;
-            reminders_save(r);
+    } else {
+        int dirty = migrated;
+        if (r->notif_active) {
+            char boot[37];
+            read_boot_id(boot);
+            if (!boot[0] || strcmp(boot, previous_boot)) {
+                r->notif_active = 0;
+                dirty = 1;
+            }
         }
+        if (dirty) reminders_save(r);
     }
 }
