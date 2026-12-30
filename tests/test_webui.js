@@ -175,6 +175,7 @@ const context = vm.createContext({
       if (cmd.includes("get-role-holders --user 0 android.app.role.DIALER")) output = "app.dialer";
       if (cmd.includes("settings --user 0 get secure default_input_method")) output = "app.ime/.Keyboard";
       if (cmd.includes("cmd telecom get-default-dialer")) output = "app.fallback";
+      if (cmd.includes("timeout 15 telecom get-default-dialer")) output = "app.one";
       if (cmd.includes("resolve-activity --brief --user 0")) output = "priority=0\napp.home/.Launcher";
       if (cmd.includes("list packages -s")) output = "package:sys.app\n";
       if (cmd.startsWith("echo ")) {
@@ -312,6 +313,9 @@ async function main() {
   assert(has("app.two") && !has("app.hidden"));
   assert.match(rows("apps"), /data-app="app.fallback"[^>]*disabled/);
   assert.match(rows("apps"), /data-app="app.home"[^>]*disabled/);
+  fail = "cmd ";
+  await click("refreshApps");
+  assert.match(rows("apps"), /data-app="app.one"[^>]*disabled/);
   fail = null;
   diskList = "app.hidden\napp.ime\n";
   await click("refreshApps");

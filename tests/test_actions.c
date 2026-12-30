@@ -41,7 +41,7 @@ static const char *FAKE_SH =
     "  'settings get'*) echo \"${FAKE_DEVOPTS:-null}\";;\n"
     "  'pm disable '*) echo \"Package $2 new state: disabled\";;\n"
     "  'dumpsys user'*) echo \"$FAKE_USERS\";;\n"
-    "  'su 2000 -c'*) exec sh -c \"$3\";;\n"
+    "  'telecom get-default-dialer') echo \"$FAKE_LEGACY_DIALER\";;\n"
     "esac\n"
     "exit 0\n";
 
@@ -54,7 +54,8 @@ static long ms(void) {
 static void setup_fakes(void) {
     mkdir(LOCKEM_DIR, 0755);
     mkdir(FAKEBIN, 0755);
-    const char *tools[] = {"pm", "am", "settings", "cmd", "su", "dumpsys", "lockemd", NULL};
+    const char *tools[] = {"pm",      "am",      "settings", "cmd", "su",
+                           "telecom", "dumpsys", "lockemd",  NULL};
     for (int i = 0; tools[i]; i++) {
         char path[512];
         snprintf(path, sizeof(path), "%s/%s", FAKEBIN, tools[i]);
@@ -88,6 +89,7 @@ static void reset(void) {
     unsetenv("FAKE_IME");
     unsetenv("FAKE_DIALER");
     unsetenv("FAKE_TELECOM");
+    unsetenv("FAKE_LEGACY_DIALER");
     unsetenv("FAKE_POWER");
 }
 
@@ -236,8 +238,8 @@ static void test_lockdown_and_private_space(void) {
     c.opt_lockdown = 1;
     c.opt_private_space = 1;
     act_lock(&c);
-    CHECK(pos("am|stop-user|11") >= 0);
-    CHECK(pos("am|stop-user|0") < 0);
+    CHECK(pos("am|stop-user|-f|11") >= 0);
+    CHECK(pos("am|stop-user|-f|0") < 0);
     CHECK(pos("cmd|lock_settings|require-strong-auth|STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN") >=
           0);
 }
@@ -304,14 +306,26 @@ static void test_custom_unlock_cmd_runs_before_builtins(void) {
     CHECK(custom < pos("pm|unhide|com.a"));
 }
 
-static void test_custom_cmd_as_shell_goes_through_su(void) {
+static int file_has(const char *path, const char *needle);
+
+static void test_custom_cmd_as_shell(void) {
     reset();
     config_t c = base_cfg();
-    strcpy(c.lock_cmd, "settings put custom shell");
+    FILE *f = fopen(FAKEBIN "/timeout", "w");
+    if (!f) abort();
+    fputs("#!/bin/sh\nif [ \"$1\" = 60 ]; then echo custom-timeout >> " CALLS
+          "; fi\nshift; exec \"$@\"\n",
+          f);
+    fclose(f);
+    chmod(FAKEBIN "/timeout", 0755);
+    strcpy(c.lock_cmd, "settings put custom 'a $b' \"it's\"; echo shell-marker");
     c.lock_cmd_as_root = 0;
     act_lock(&c);
-    CHECK(pos("su|2000|-c|settings put custom shell") >= 0);
-    CHECK(pos("settings|put|custom|shell") >= 0);
+    remove(FAKEBIN "/timeout");
+    CHECK(pos("custom-timeout") >= 0);
+    CHECK(!strstr(calls(), "su|"));
+    CHECK(pos("settings|put|custom|a $b|it's") >= 0);
+    CHECK(file_has(LOG_FILE, "custom lock cmd | shell-marker"));
 }
 
 static void test_custom_cmd_quotes_survive(void) {
@@ -434,6 +448,8 @@ static void test_profile_isolation(void) {
     const char *invalid[] = {
         "",
         "garbage",
+        "Users:\n  UserInfo{0:X:1} parentId=0 type=android.os.usertype.profile.PRIVATE",
+        "Users:\n  UserInfo{10:X:1} parentId=1 type=android.os.usertype.profile.PRIVATE",
         "Users:\n  UserInfo{99999999999999999999:X:1} parent=0 "
         "type=android.os.usertype.profile.PRIVATE",
         "Users:\n  UserInfo{12:X:1 parent=0 type=android.os.usertype.profile.PRIVATE",
@@ -476,7 +492,7 @@ static void test_profile_isolation(void) {
         reset();
         setenv("FAKE_USERS", valid[i], 1);
         act_lock(&c);
-        CHECK(pos("am|stop-user|12") >= 0);
+        CHECK(pos("am|stop-user|-f|12") >= 0);
     }
     reset();
     setenv("FAKE_FAIL", "dumpsys user", 1);
@@ -513,6 +529,13 @@ static void test_roles_and_fallback(void) {
     setenv("FAKE_TELECOM", "com.calls", 1);
     act_lock(&c);
     CHECK(pos("cmd|telecom|get-default-dialer") >= 0);
+    CHECK(pos("telecom|get-default-dialer") < 0);
+    CHECK(!strstr(calls(), "com.calls"));
+    clear_calls();
+    setenv("FAKE_TELECOM", "Unknown command: get-default-dialer", 1);
+    setenv("FAKE_LEGACY_DIALER", "diagnostic: com.vpn\ncom.calls", 1);
+    act_lock(&c);
+    CHECK(pos("telecom|get-default-dialer") > pos("cmd|telecom|get-default-dialer"));
     CHECK(!strstr(calls(), "com.calls"));
     CHECK(pos("pm|hide|com.vpn") >= 0);
 }
@@ -622,7 +645,7 @@ int main(void) {
     RUN(test_devopts_unset_is_deleted_on_restore);
     RUN(test_custom_lock_cmd_runs_after_builtins);
     RUN(test_custom_unlock_cmd_runs_before_builtins);
-    RUN(test_custom_cmd_as_shell_goes_through_su);
+    RUN(test_custom_cmd_as_shell);
     RUN(test_custom_cmd_quotes_survive);
     RUN(test_no_buzz_when_disabled);
     RUN(test_buzz_is_one_waveform);

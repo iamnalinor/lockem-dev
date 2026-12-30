@@ -43,7 +43,7 @@ static int run_child(const char *cmd, const char *label, char *out, size_t size,
         if (nullfd > STDERR_FILENO) close(nullfd);
         if (label) dup2(fd[1], STDERR_FILENO);
 #ifdef __ANDROID__
-        /* Keep posting in our own killable process group (no su relay). */
+        /* Keep shell commands in our own killable process group (no su relay). */
         if (shell_uid && drop_to_shell()) _exit(127);
 #else
         (void)shell_uid;
@@ -138,7 +138,7 @@ static int run_capture(const char *cmd, char *out, size_t size) {
     return n ? 0 : -1;
 }
 
-/* single-quote a string for safe use in `su 2000 -c '<...>'` (' -> '\'') */
+/* single-quote a string for safe use in `sh -c '<...>'` (' -> '\'') */
 static void sh_squote(const char *in, char *out, size_t outsz) {
     size_t o = 0;
     if (o + 1 < outsz) out[o++] = '\'';
@@ -164,16 +164,14 @@ static void sh_squote(const char *in, char *out, size_t outsz) {
 #define CUSTOM_CMD_TIMEOUT_SEC 60
 
 /* Run a user-configured custom command as root or dropped to the shell user
-   (uid 2000, via Magisk `su`), under a timeout, logging its output. No-op when empty. */
+   (uid 2000), under a timeout, logging its output. No-op when empty. */
 static void run_custom(const char *label, const char *cmd, int as_root) {
     if (!cmd || !cmd[0]) return;
     char q[2100];
     sh_squote(cmd, q, sizeof(q));
-    if (as_root) {
-        run_logged(label, "timeout %d sh -c %s", CUSTOM_CMD_TIMEOUT_SEC, q);
-    } else {
-        run_logged(label, "timeout %d su 2000 -c %s", CUSTOM_CMD_TIMEOUT_SEC, q);
-    }
+    char command[sizeof(q) + 64];
+    snprintf(command, sizeof(command), "exec timeout %d sh -c %s", CUSTOM_CMD_TIMEOUT_SEC, q);
+    run_child(command, label, NULL, 0, !as_root);
 }
 
 static int valid_devopts(const char *s) {
@@ -372,7 +370,7 @@ static void stop_private_space(void) {
     if (!dump) return;
     if (!run_capture("exec timeout 15 dumpsys user 2>/dev/null", dump, 256 * 1024)) {
         int id = private_profile(dump);
-        if (id > 0) run_logged("stop private space", "timeout 15 am stop-user %d", id);
+        if (id > 0) run_logged("stop private space", "timeout 15 am stop-user -f %d", id);
     } else
         log_msg("WARNING: dumpsys user failed, empty or truncated; skipping Private Space");
     free(dump);
@@ -426,7 +424,8 @@ static void load_roles(roles_t *r) {
     if (!role_packages("exec timeout 15 cmd role get-role-holders --user 0 android.app.role.DIALER "
                        "2>/dev/null",
                        r->dialer) &&
-        !role_packages("exec timeout 15 cmd telecom get-default-dialer 2>/dev/null", r->dialer))
+        !role_packages("exec timeout 15 cmd telecom get-default-dialer 2>/dev/null", r->dialer) &&
+        !role_packages("exec timeout 15 telecom get-default-dialer 2>/dev/null", r->dialer))
         log_msg("WARNING: cannot determine default dialer");
 }
 

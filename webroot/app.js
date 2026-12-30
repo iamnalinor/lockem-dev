@@ -444,7 +444,7 @@ const BLOCKLIST = new Set([
   "com.android.shell",
 ]);
 
-async function rolePackages(command, fallback) {
+async function rolePackages(command, ...fallbacks) {
   const r = await sh("timeout 15 " + command + " 2>/dev/null");
   const names =
     r.errno === 0
@@ -453,7 +453,7 @@ async function rolePackages(command, fallback) {
           .map((s) => s.split("/", 1)[0].trim())
           .filter((name) => /^[A-Za-z0-9._]{1,159}$/.test(name) && name !== "null")
       : [];
-  return names.length || !fallback ? names : rolePackages(fallback);
+  return names.length || !fallbacks.length ? names : rolePackages(...fallbacks);
 }
 
 async function protectedPackages() {
@@ -466,6 +466,7 @@ async function protectedPackages() {
     rolePackages(
       "cmd role get-role-holders --user 0 android.app.role.DIALER",
       "cmd telecom get-default-dialer",
+      "telecom get-default-dialer",
     ),
   ]);
   const roles = new Map(Array.from(BLOCKLIST, (name) => [name, "core Android"]));

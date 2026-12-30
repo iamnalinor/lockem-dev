@@ -190,7 +190,7 @@ static void test_cancel_handshake(void) {
     pid_t pid = fork();
     if (pid < 0) abort();
     if (pid == 0) {
-        usleep(100000);
+        if (!wait_for_line(REC_RESULT, "id=cancel_me\nstatus=listening")) _exit(1);
         put(CTL_DIR "/request.ui.tmp", "id=cancel_me\naction=cancel\n");
         if (rename(CTL_DIR "/request.ui.tmp", CTL_DIR "/request")) _exit(1);
         _exit(0);
