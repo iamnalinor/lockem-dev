@@ -441,71 +441,59 @@ static void test_delivery_and_detection(void) {
     next_probe = 0;
     setenv("NO_KSU", "1", 1);
     setenv("NO_INTENT", "1", 1);
+    /* Daytime delivery does not require an awake screen or invoke dumpsys power. */
     setenv("AWAKE", "Asleep", 1);
     tick_reminders(&cfg, now, 100);
-    CHECK(wait_for_line(EVENTS, "dumpsys power"));
-    for (int i = 0; i < 100 && next_probe < 300000; i++) {
+    CHECK(wait_for_line(EVENTS, "delivered"));
+    for (int i = 0; i < 100 && !history.notif_active; i++) {
         tick_reminders(&cfg, now, 200);
         usleep(10000);
     }
-    CHECK(!history.reminder_due && contains(REMINDERS_FILE, "reminder_due=0"));
-    tick_reminders(&cfg, now + 60, 61000);
-    CHECK(next_probe >= 300000 && event_count("dumpsys power") == 1);
-    CHECK(!contains(EVENTS, "cmd notification post"));
-    CHECK(!contains(EVENTS, "--notifications all"));
-    remove(EVENTS);
-    unsetenv("AWAKE");
-    tick_reminders(&cfg, now, 301000);
-    CHECK(wait_for_line(EVENTS, "delivered"));
-    for (int i = 0; i < 100 && !history.notif_active; i++) {
-        tick_reminders(&cfg, now, 302000);
-        usleep(10000);
-    }
     CHECK(history.reminder_due && history.notif_active);
-    CHECK(event_count("dumpsys power") == 1);
+    CHECK(event_count("dumpsys power") == 0);
     CHECK(contains(REMINDERS_FILE, "notif_active=1"));
     CHECK(contains(EVENTS,
                    ".ui.activity.webui.WebUIActivity;S.MOD_ID=lockem;end lockem.combo_reminder"));
     CHECK(contains(EVENTS, "-t Combo check-in lockem.combo_reminder "));
+    unsetenv("AWAKE");
     unsetenv("NO_INTENT");
     unsetenv("NO_KSU");
     remove(EVENTS);
-    tick_reminders(&cfg, now, 600000);
+    tick_reminders(&cfg, now, 299000);
     CHECK(access(EVENTS, F_OK) != 0);
     setenv("LIST", "0|com.android.shell|8842|lockem.combo_reminder|2000", 1);
-    tick_reminders(&cfg, now, 603000);
+    tick_reminders(&cfg, now, 303000);
     CHECK(wait_for_line(EVENTS, "cmd notification list"));
     usleep(30000);
-    tick_reminders(&cfg, now, 604000);
+    tick_reminders(&cfg, now, 304000);
     CHECK(history.notif_active && history.retry_count == 0);
     remove(EVENTS);
     setenv("LIST_FAIL", "1", 1);
-    tick_reminders(&cfg, now, 904000);
+    tick_reminders(&cfg, now, 604000);
     CHECK(wait_for_line(EVENTS, "lockemd --notifications visible"));
     usleep(30000);
-    tick_reminders(&cfg, now, 905000);
+    tick_reminders(&cfg, now, 605000);
     CHECK(history.notif_active && history.retry_count == 0);
     unsetenv("LIST_FAIL");
     setenv("LIST", "0|com.android.shell|2020|lockem.combo_reminder.other|2000", 1);
-    tick_reminders(&cfg, now, 1205000);
+    tick_reminders(&cfg, now, 905000);
     for (int i = 0; i < 100 && history.notif_active; i++) {
-        tick_reminders(&cfg, now, 1206000);
+        tick_reminders(&cfg, now, 906000);
         usleep(10000);
     }
-    CHECK(!history.notif_active && history.retry_count == 1 &&
-          history.retry_at == now + DAY_SECONDS);
+    CHECK(!history.notif_active && history.retry_count == 1 && history.due_at > now);
     unsetenv("LIST");
     remove(EVENTS);
     put(PAUSED_FILE, "reason=boot_escape\n");
-    long retry = 1206000 + DAY_SECONDS * 1000L;
-    tick_reminders(&cfg, history.retry_at, retry);
+    long retry = 906000 + (long)(history.due_at - now) * 1000L;
+    tick_reminders(&cfg, history.due_at, retry);
     CHECK(access(EVENTS, F_OK) != 0);
     remove(PAUSED_FILE);
     setenv("NO_CANCEL", "1", 1);
-    tick_reminders(&cfg, history.retry_at, retry + 70000);
+    tick_reminders(&cfg, history.due_at, retry + 70000);
     CHECK(wait_for_line(EVENTS, "lockemd --notifications all"));
     usleep(30000);
-    tick_reminders(&cfg, history.retry_at, retry + 71000);
+    tick_reminders(&cfg, history.due_at, retry + 71000);
     CHECK(!contains(EVENTS, "cmd notification post"));
     unsetenv("NO_CANCEL");
 
@@ -628,9 +616,9 @@ static void test_verify(void) {
     /* WebUI can catch a due retry just before the worker reposts it. */
     history.reminder_due = history.retry_count = 1;
     time_t now = time(NULL);
-    history.retry_at = now - 1;
+    history.due_at = now - 1;
     verify_request(&in, "id=later\naction=defer\n");
-    CHECK(history.retry_count == 2 && history.retry_at >= now + 3 * DAY_SECONDS);
+    CHECK(history.retry_count == 2 && history.due_at > now + 2 * DAY_SECONDS);
     verify_request(&in, "id=still-later\naction=defer\n");
     CHECK(history.retry_count == 2);
     CHECK(!is_locked() && access(LOCK_ACTION, F_OK) && access(UNLOCK_ACTION, F_OK));

@@ -183,16 +183,16 @@ While listening, Lockem grabs the keys and skips app actions and custom commands
 recipe. **Not now** dismisses the prompt for now. **Turn off reminders** saves
 only that option, preserving drafts and the locking switch.
 
-- The clock starts from the older of the two successful combo timestamps.
-  Using, saving a changed combo or matching it in practice updates its timestamp.
-  The interval is randomly chosen once per cycle. It is **7–10 days** after setup,
-  changes, a mistake or a hint and **21–30 days** after a clean two-step check-in.
-- The first reminder and all retries require an awake screen between **10:00 and
-  21:00** local time, unlocked apps and no boot-escape pause. The daemon checks
-  active reminders at most every five minutes while awake. After a dismissal it
-  waits **1 day**, then **3 days**, then **7 days**. During each wait the WebUI
-  opens Settings as usual. Rebooting does not use a retry. Dismissing the last
-  retry ends this cycle, including any mistakes or hints from that cycle.
+- Each cycle picks a random daytime moment (`due_at`, **10:00–21:00** local time)
+  **7–10 days** ahead after setup, changes, a mistake or a hint, and **21–30 days**
+  ahead after a clean check-in or after both combos are used in real life.
+- Delivery and retries require **10:00–21:00** local time, unlocked apps and no
+  boot-escape pause (no awake-screen check, so a reminder waits in your shade).
+  The daemon checks active reminders every five minutes. After a dismissal it picks
+  another random daytime moment **1 day**, **3 days**, then **7 days** later.
+  During each wait the WebUI opens Settings as usual. Rebooting does not use a
+  retry. Dismissing the last retry ends this cycle, including any mistakes or hints
+  from that cycle.
 - The daemon waits for a valid date before starting the schedule. A clock
   correction of more than a day while it is running starts a fresh 7–10 day
   interval. Normal sleep and time zone changes do not reset it.

@@ -1074,7 +1074,7 @@ async function refreshDaemon() {
   S.on = !!paused.errno;
   S.boot = !S.on && paused.stdout.trim() !== "reason=manual";
   syncSettings();
-  const { reminder_due, retry_at } = parseConfig(reminder.stdout);
+  const { reminder_due, due_at, retry_at } = parseConfig(reminder.stdout);
   const now = Math.floor(Date.now() / 1000);
   if (
     !reminder.errno &&
@@ -1084,7 +1084,7 @@ async function refreshDaemon() {
     canPractice() &&
     now >= MIN_VALID_EPOCH &&
     reminder_due === "1" &&
-    Number(retry_at || 0) <= now
+    Number(due_at || retry_at || 0) <= now
   )
     practice(true);
 }

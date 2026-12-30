@@ -111,11 +111,11 @@ switch position. The practice shortcut also leaves other edits unsaved.
   its preflight, Lockem skips posting. ROM restrictions or a service failure can
   prevent delivery, intent launch or removal. Test the notification shade on
   your device before relying on this feature.
-- The daemon stores verification times, interval, hint/mistake flags and retry
+- The daemon stores verification times, `due_at`, interval, hint/mistake flags and retry
   state in `/data/adb/lockem/reminders` (mode `0600`). While a reminder is
   active it also saves the kernel boot ID. If this ID changes or is unavailable,
   the reminder can appear again without using a retry. The daemon checks for
-  dismissal about every five minutes while awake. Android clearing the
+  dismissal about every five minutes. Android clearing the
   notification for another reason during the same boot can count as a dismissal.
   Scheduling waits for 1 January 2025 UTC or later. Clock corrections larger
   than a day while running reset the schedule, so recorded dates can change.

@@ -142,8 +142,7 @@ static void reload_config(config_t *c) {
         reminders_save(&history);
     } else if (enabled != c->opt_combo_reminders) {
         clear_combo_notice();
-        history.reminder_due = history.retry_count = 0;
-        history.retry_at = history.next_cycle = 0;
+        reminders_reset(&history, 0);
         reminders_save(&history);
     }
 }
@@ -167,7 +166,6 @@ static void startup_reminders(const config_t *c, time_t now, long elapsed) {
             reminders_reset(&history, 0);
         } else if (!c->opt_combo_reminders) {
             history.reminder_due = history.retry_count = 0;
-            history.retry_at = history.next_cycle = 0;
         }
         reminders_save(&history);
     }
@@ -193,14 +191,11 @@ static void tick_reminders(const config_t *c, time_t now, long elapsed) {
     }
     if (result == NOTIFY_POSTED) {
         history.reminder_due = history.notif_active = 1;
-        history.retry_at = 0;
         reminders_save(&history);
         next_probe = elapsed + 300000;
     } else if (result == NOTIFY_GONE && history.notif_active) {
         reminders_swiped(&history, now);
         reminders_save(&history);
-    } else if (result == NOTIFY_ASLEEP) {
-        next_probe = elapsed + 300000;
     } else if (result == NOTIFY_FAILED) {
         next_probe = elapsed + DAY_SECONDS * 1000L;
     }
@@ -225,21 +220,12 @@ static void live_key(const config_t *c, matcher_t *ml, matcher_t *mu, const rawe
     int unlock = matcher_feed(mu, ev->key, ev->dir, ev->t);
     if (!lock && !unlock) return;
     time_t now = time(NULL);
-    if (unlock) {
-        history.last_unlock_ok = now;
+    int refreshed = reminders_live(&history, !unlock, unlock, now);
+    if (unlock)
         act_unlock(c);
-    } else {
-        history.last_lock_ok = now;
+    else
         request_lock(c);
-    }
-    /* A fresh pair of live matches can move the baseline beyond a pending retry. */
-    if (history.reminder_due && history.last_lock_ok + history.interval_days * DAY_SECONDS > now &&
-        history.last_unlock_ok + history.interval_days * DAY_SECONDS > now) {
-        /* A successful lock already cancelled both tags. */
-        if (!is_locked()) clear_combo_notice();
-        history.reminder_due = history.retry_count = 0;
-        history.retry_at = 0;
-    }
+    if (refreshed && !is_locked()) clear_combo_notice();
     reminders_save(&history);
 }
 
@@ -557,7 +543,7 @@ static void handle_request(input_t *in, int *dirty) {
     } else if (!strcmp(action, "defer")) {
         clear_combo_notice();
         time_t now = time(NULL);
-        if (history.reminder_due && now >= MIN_VALID_EPOCH && history.retry_at <= now)
+        if (history.reminder_due && now >= MIN_VALID_EPOCH && history.due_at <= now)
             reminders_swiped(&history, now);
         write_rec_result(id, reminders_save(&history) ? "error" : "ok", NULL);
     } else if (!strcmp(action, "cancel")) {

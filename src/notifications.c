@@ -133,7 +133,7 @@ static const char *renderer(void) {
     return "";
 }
 
-static int can_deliver(notify_task task, int awake) {
+static int can_deliver(notify_task task) {
     if (is_locked() || stop_requested()) return 0;
     if (task == NOTIFY_BOOT) return boot_paused();
     time_t now = time(NULL);
@@ -141,28 +141,18 @@ static int can_deliver(notify_task task, int awake) {
     if (now < MIN_VALID_EPOCH || !localtime_r(&now, &tm)) return 0;
     config_t cfg;
     config_load(&cfg);
-    return reminders_eligible(cfg.opt_combo_reminders, is_locked(), boot_paused(), awake,
-                              tm.tm_hour);
+    return reminders_eligible(cfg.opt_combo_reminders, is_locked(), boot_paused(), tm.tm_hour);
 }
 
 static notify_result post_notification(notify_task task) {
     if (is_locked()) return NOTIFY_IDLE;
     int boot = task == NOTIFY_BOOT;
-    int awake = boot ? 0 : screen_awake();
-    if (!boot && awake != 1) return NOTIFY_ASLEEP;
-    time_t sampled = time(NULL);
+    if (!can_deliver(task)) return NOTIFY_IDLE;
     /* Don't post on a build that cannot remove our notifications. */
     if (cancel_tag(NOTIFY_ALL)) return NOTIFY_FAILED;
     const char *intent = renderer();
     for (;;) {
-        /* Reuse a fresh power probe across a fast preflight or intent fallback.
-           A slow Binder call can outlive the awake state. */
-        if (!boot && llabs(time(NULL) - sampled) > 1) {
-            awake = screen_awake();
-            if (awake != 1) return NOTIFY_ASLEEP;
-            sampled = time(NULL);
-        }
-        if (!can_deliver(task, awake)) return NOTIFY_IDLE;
+        if (!can_deliver(task)) return NOTIFY_IDLE;
         /* Record the attempt before sending, even if killed before the post
            returns. Only a verified cancellation removes the marker. */
         int fd = open(boot ? BOOT_PENDING : COMBO_PENDING,
@@ -201,10 +191,7 @@ int notification_start(notify_task task) {
         signal(SIGTERM, stop_worker);
         if (prctl(PR_SET_PDEATHSIG, SIGTERM) || getppid() != parent) _exit(NOTIFY_IDLE);
         log_no_rotate();
-        if (task == NOTIFY_CHECK) {
-            if (screen_awake() != 1) _exit(NOTIFY_IDLE);
-            _exit(combo_visible() == 0 ? NOTIFY_GONE : NOTIFY_IDLE);
-        }
+        if (task == NOTIFY_CHECK) _exit(combo_visible() == 0 ? NOTIFY_GONE : NOTIFY_IDLE);
         _exit(post_notification(task));
     }
     work = task;

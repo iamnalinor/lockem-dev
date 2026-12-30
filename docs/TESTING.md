@@ -314,16 +314,16 @@ the intent. Also verify the actual tap on a physical device.
    7–10 after mistakes, hints or changes, and unchanged on restart. Completion
    clears `reminder_due`, `notif_active` and retries.
 4. To advance time on an isolated emulator, stop the daemon before editing
-   `reminders`. Set both success times to 31 days ago and zero `next_cycle`,
-   `retry_count`, `retry_at`, `reminder_due` and `notif_active`. Remove the stop
-   flag and restart. Expect delivery only at 10:00 ≤ local time < 21:00 with
-   `mWakefulness=Awake`, unlocked apps and no boot escape. Check both flags become
-   1 only after posting. If asleep, expect a delay of up to five minutes after
-   waking. Tap through with KsuWebUI, then WebUI X, and check delivery without either.
-5. Swipe the reminder away, leave the screen awake for five minutes and inspect
-   `retry_at`. Repeat with each retry time moved into the past while stopped.
-   Expect +1, +3 and +7 days, then a new normal cycle after the last dismissal.
-   Repeat the screen, lock and time gates at each retry. A failed list probe
+   `reminders`. Set both success times to 31 days ago, `due_at` in the past, and
+   zero `retry_count`, `reminder_due` and `notif_active`. Remove the stop flag
+   and restart. Expect delivery at 10:00 ≤ local time < 21:00 with unlocked apps
+   and no boot escape (whether the screen is awake or asleep). Check both flags
+   become 1 only after posting. Tap through with KsuWebUI, then WebUI X, and
+   check delivery without either.
+5. Swipe the reminder away, wait five minutes and inspect `due_at`. Repeat with
+   each `due_at` moved into the past while stopped. Expect random daytime moments
+   +1, +3 and +7 days ahead, then a new normal cycle after the last dismissal.
+   Repeat the lock and daytime gates at each retry. A failed list probe
    must not count as a swipe. Check **Not now** leaves reminders enabled. Reopen
    the WebUI during each wait and verify Settings opens. Manual practice should
    still work. At the retry time the check-in should open again. Use a hint,
