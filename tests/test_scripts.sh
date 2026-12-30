@@ -232,3 +232,46 @@ echo 'PASS: CLI recovery, AFU, stop, APK pin and uninstall'
   reject --zip "$fixture/module.zip"
 )
 echo 'PASS: packaged ELF architecture, PIE, interpreter, alignment and dependencies'
+
+# Exercise the CI parsers without requiring adb, especially stale API 29 records.
+(
+  # shellcheck source=tests/android_lib.sh
+  source tests/android_lib.sh
+  dump='  Notification List:
+    NotificationRecord(0x1: pkg=com.android.shell user=UserHandle{0} id=1138 tag=lockem.smoke.foreign importance=3)
+    NotificationRecord(0x2: pkg=com.android.shell user=UserHandle{0} id=1138 tag=lockem.boot_escape importance=3)
+    NotificationRecord(0x3: pkg=com.android.shell user=UserHandle{0} id=1138 tag=lockem.combo_reminder.extra importance=3)
+    NotificationRecord(0x4: pkg=com.android.shell user=UserHandle{10} id=1138 tag=lockem.combo_reminder importance=3)
+  Enqueued Notification List:
+    NotificationRecord(0x5: pkg=com.android.shell user=UserHandle{0} id=1138 tag=lockem.combo_reminder importance=3)'
+  [[ $(active_tags 29 <<< "$dump") == $'lockem.smoke.foreign\nlockem.boot_escape\nlockem.combo_reminder.extra' ]]
+  [[ $(active_tags 35 <<< '0|com.android.shell|2020|lockem.combo_reminder|2000') == lockem.combo_reminder ]]
+  devices='add device 1: /dev/input/event2
+    KEY (0001): KEY_A KEY_B
+                KEY_VOLUMEUP* KEY_VOLUMEDOWN
+    ABS (0003): KEY_POWER
+add device 2: /dev/input/event4
+    KEY (0001): KEY_POWER'
+  [[ $(key_nodes <<< "$devices") == $'115 /dev/input/event2\n114 /dev/input/event2\n116 /dev/input/event4' ]]
+)
+echo 'PASS: Android active notification and multi-line getevent parsers'
+
+# Use the host zone database to validate the guest TZ calculation at midnight
+# and on both sides of the date line, including hours with leading zeros.
+(
+  # shellcheck source=tests/android_lib.sh
+  source tests/android_lib.sh
+  device() {
+    case $* in
+      'date -u +%H') printf '%02d\n' "$utc_hour" ;;
+      TZ=*) TZ=${1%% *}; TZ=${TZ#TZ=} date -d "@$epoch" +%H ;;
+      *) return 1 ;;
+    esac
+  }
+  for (( utc_hour=0; utc_hour<24; utc_hour++ )); do
+    epoch=$(( 1735689600 + 3600*utc_hour ))
+    tz_for_local_hour 3 >/dev/null
+    tz_for_local_hour 14 >/dev/null
+  done
+)
+echo 'PASS: reminder time zones for every UTC hour'
