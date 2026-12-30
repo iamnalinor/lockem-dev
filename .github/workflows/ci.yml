@@ -4,11 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '0 4 * * 1'
   workflow_dispatch:
+    inputs:
+      full_matrix:
+        description: Run all four Android emulator configurations
+        type: boolean
+        default: true
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -29,7 +36,9 @@ jobs:
       - name: shellcheck (sh)
         run: shellcheck -s sh customize.sh service.sh uninstall.sh action.sh system/bin/lockem
       - name: shellcheck (bash)
-        run: shellcheck -s bash build.sh pack.sh tests/run_tests.sh tests/test_scripts.sh tests/android_smoke.sh
+        run: >
+          shellcheck -s bash build.sh pack.sh tests/run_tests.sh tests/test_scripts.sh
+          tests/verify_elf.sh tests/android_lib.sh tests/android_smoke.sh
 
   test:
     runs-on: ubuntu-latest
@@ -63,25 +72,51 @@ jobs:
     runs-on: ubuntu-latest
     needs: [lint, test]
     outputs:
-      runtime_changed: ${{ steps.changes.outputs.runtime_changed }}
+      run_android: ${{ steps.changes.outputs.run_android }}
+      android_matrix: ${{ steps.changes.outputs.android_matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Check runtime paths against this PR's merge base
+      - name: Select Android coverage
         id: changes
-        if: github.event_name == 'pull_request'
+        shell: python
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FULL_MATRIX: ${{ inputs.full_matrix }}
         run: |
-          if git diff --quiet "$BASE...$HEAD_SHA" -- src/ system/ ':(top,glob)*.sh' \
-              default-config sepolicy.rule tests/android_smoke.sh .github/workflows/ci.yml; then
-            echo "runtime_changed=false" >> "$GITHUB_OUTPUT"
-          else
-            [ "$?" -eq 1 ] || exit 1
-            echo "runtime_changed=true" >> "$GITHUB_OUTPUT"
-          fi
+          import json
+          import os
+          import subprocess
+
+          def changed(*paths):
+              revs = f"{os.environ['BASE']}...{os.environ['HEAD_SHA']}"
+              diff = subprocess.run(["git", "diff", "--quiet", "--no-renames", revs, "--", *paths])
+              if diff.returncode == 1:
+                  return True
+              diff.check_returncode()
+              return False
+
+          event = os.environ["GITHUB_EVENT_NAME"]
+          run = True
+          full = event != "workflow_dispatch" or os.environ["FULL_MATRIX"] == "true"
+          if event == "pull_request":
+              full = changed(".github/workflows/ci.yml", "tests/android_*.sh", "tests/RemoveSentinel.java",
+                             "tests/verify_elf.sh", "build.sh", "pack.sh", "src/jni/")
+              run = full or changed("src/", "system/", ":(top,glob)*.sh", "default-config", "sepolicy.rule")
+
+          images = [
+              {"api": 29, "target": "default", "pagesize": 4096},
+              {"api": 34, "target": "default", "pagesize": 4096},
+              {"api": 35, "target": "default", "pagesize": 4096},
+              {"api": 35, "target": "google_apis_ps16k", "pagesize": 16384},
+          ]
+          if not full:
+              images = [i for i in images if i["target"] == "default" and i["api"] in (29, 35)]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("run_android=" + json.dumps(run), file=out)
+              print("android_matrix=" + json.dumps({"include": images}), file=out)
       - name: Build daemon (arm64-v8a + x86_64) and DEX helper
         run: bash build.sh
       - name: Package module zip
@@ -93,6 +128,7 @@ jobs:
           set -- dist/lockem-*.zip
           [ "$#" -eq 1 ] && [ -f "$1" ]
           zip_file="$1"
+          bash tests/verify_elf.sh --zip "$zip_file"
           for entry in \
             module.prop \
             customize.sh \
@@ -123,9 +159,12 @@ jobs:
 
   android-emulator:
     needs: [build]
-    if: github.event_name != 'pull_request' || needs.build.outputs.runtime_changed == 'true'
+    if: needs.build.outputs.run_android == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build.outputs.android_matrix) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -139,10 +178,13 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          EXPECT_SDK: ${{ matrix.api }}
+          EXPECT_PAGESIZE: ${{ matrix.pagesize }}
         with:
-          api-level: 35
+          api-level: ${{ matrix.api }}
           arch: x86_64
-          target: default
+          target: ${{ matrix.target }}
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
           disable-animations: true
           script: bash tests/android_smoke.sh
@@ -196,7 +238,7 @@ jobs:
 
   release:
     if: needs.release-check.outputs.release == 'true'
-    needs: [build, release-check, webui-browser]
+    needs: [build, release-check, webui-browser, android-emulator]
     runs-on: ubuntu-latest
     permissions:
       contents: write        # create the release

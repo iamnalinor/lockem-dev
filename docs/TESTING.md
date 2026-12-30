@@ -20,7 +20,7 @@ CC=clang bash tests/run_tests.sh
 TEST_SH="busybox sh" bash tests/test_scripts.sh
 ```
 
-The default run needs GCC, Bash and Node.js 18+. CI also runs the suite with Clang
+The host suite uses Linux x86_64, GCC, GNU binutils, zip/unzip, Bash and Node.js 18+. CI also runs the suite with Clang
 and repeats the installer and CLI tests under BusyBox ash. Both compilers use
 AddressSanitizer, UBSan and `-Werror`. Coverage includes
 pattern parse/serialize round-trip, the matcher (click vs hold timing, reset, parallel
@@ -53,10 +53,84 @@ npm install --prefix "$deps" --ignore-scripts playwright-core@1.66.1
 NODE_PATH="$deps/node_modules" node tests/test_webui_browser.mjs
 ```
 
-The CI-only `android-emulator` job checks the packaged module on a fresh API 35
-AOSP x86_64 emulator. It runs on pushes to `main`, manual dispatches and PRs
-that change runtime or CI paths. It uses `adb root`, temporarily hides an app
-and restores it on exit. The manual steps below are separate device tests.
+### Packaged binaries
+
+After `bash build.sh && bash pack.sh`, run either check from the repository root.
+
+```bash
+bash tests/verify_elf.sh --zip dist/lockem-*.zip
+bash tests/verify_elf.sh bin/lockemd-arm64 bin/lockemd-x86_64
+```
+
+CI extracts both executables directly from the ZIP before uploading it. GNU
+`readelf` must identify ELF64 AArch64 and x86_64 PIEs with type `DYN`, the `PIE`
+flag in `FLAGS_1`, interpreter `/system/bin/linker64` and at least 16 KB alignment
+on every load segment. Each must link `libc.so`. The only other allowed
+`DT_NEEDED` entries are `liblog.so`, `libm.so` and `libdl.so`. Host tests also
+exercise rejection paths with small synthetic ELF files.
+
+### Android emulator matrix
+
+Every emulator job extracts the same module artifact on a fresh x86_64 AVD.
+The three `default` images use 4096-byte pages. API 35 `google_apis_ps16k`
+uses 16384-byte pages. Each job checks the guest SDK and page size.
+
+| Trigger | API 29 | API 34 | API 35 | API 35, 16 KB |
+| --- | :---: | :---: | :---: | :---: |
+| Docs or WebUI-only PR | — | — | — | — |
+| Runtime PR | ✓ | — | ✓ | — |
+| CI, emulator or build PR | ✓ | ✓ | ✓ | ✓ |
+| Push to main or Monday at 04:00 UTC | ✓ | ✓ | ✓ | ✓ |
+| Manual, `full_matrix=true` (default) | ✓ | ✓ | ✓ | ✓ |
+| Manual, `full_matrix=false` | ✓ | — | ✓ | — |
+
+Runtime paths include `src/`, `system/`, top-level shell scripts, `default-config`
+and `sepolicy.rule`. Changes to the CI workflow, `tests/android_*.sh`,
+`tests/RemoveSentinel.java`, `tests/verify_elf.sh`, `build.sh`, `pack.sh` or
+`src/jni/` select all four configurations, even in a mixed PR. Each main push
+has its own concurrency group. Publishing a version bump requires the build,
+release check, Chrome job and all four emulator jobs to succeed.
+
+### CI runtime coverage
+
+`tests/android_smoke.sh` uses `adb root` and changes real package and user state.
+Run it only through the disposable emulator job. Each section reports its duration.
+
+1. Run the packaged installer in Android sh and verify ABI selection, permissions,
+   default configuration and upgrade preservation.
+2. Check WebUI package, role, user and manufacturer queries, then validate
+   LabelDump labels and PNG signatures.
+3. Post as UID 2000, probe visibility and cancel tags individually and together.
+   A separate Shell notification must survive. API 29 checks only active records
+   in the `Notification List:` section of `dumpsys notification`.
+4. Hide and disable up to two safe packages alongside a missing package. Confirm
+   the launcher, IME and dialer stay untouched. Android 10 can fall back to
+   `pm resolve-activity` and `telecom get-default-dialer` when role commands fail.
+5. Exercise Developer Options rollback, vibration completion, and shell and root
+   command ordering. API 34 and 35 require strong-auth confirmation. On API 29
+   an unsupported lockdown command must leave lock and recovery functional.
+6. Inject real evdev clicks, holds and a chord across reload and manual pause.
+   An independent `getevent` reader checks the exclusive grab and its release.
+   Check live events, draft-only recording, finish, cancel and guided practice.
+7. Hold Volume-Up during startup and verify emergency restoration, skipped
+   custom unlock, pause persistence and notification cancellation.
+8. Check screen-off locking after an awake baseline and suppression while paused.
+9. Verify daemon-local hours 03 and 14, overdue reminders, deferral, a simulated
+   swipe, cancellation on lock and suppression across a locked restart.
+10. On API 35 start both a managed and a private profile under user 0. Only
+    Private Space may stop. Earlier versions exercise the no-profile path.
+11. Verify service re-entry, restart after a crash and clean stop. Separately
+    uninstall while locked and check package, setting and data rollback.
+12. Check a continuous logcat capture with start and end markers for leaked
+    recipes and daemon diagnostics.
+
+The exit handler restores package and device state, removes test profiles and
+files, releases keys and stops background readers. A test-only DEX removes the
+unrelated notification. Cleanup failures fail the job.
+
+Keep physical button and Bluetooth behavior, LRA vibration feel, biometric
+lockdown, BFU before the first PIN unlock and real Magisk, KernelSU and KsuWebUI
+integration in the physical-device checks below.
 
 ## 1. Emulator (Track A) — functional logic
 
@@ -142,7 +216,7 @@ After reboot and the first PIN unlock, verify from a root shell: `adb shell su -
 
 `pm hide/unhide/disable/enable`, the full lock/unlock sequences, config parsing, the
 matcher against a live event stream, the temporary record grab, `am force-stop` /
-recents behavior (approximately), Private Space `am stop-user`, auto-lock by
+recents behavior (approximately), Private Space `am stop-user -f`, auto-lock by
 screen-off/timeout, and `uninstall.sh` rollback. Also confirm power/volume arrive as
 evdev events (`getevent -lp`) and are read passively.
 
@@ -298,7 +372,7 @@ smoke run, then close what the VM couldn't:
 - Resolved on-device: `pm hide` does **not** remove the app from Settings → Apps (it
   stays listed as "Disabled" and re-enablable), so lockem first uses
   `pm disable`, which removes it. Still verify real recents-card removal and Private
-  Space `am stop-user`.
+  Space `am stop-user -f`.
 - `pm disable` passes from the root daemon; the `disable-user` fallback is only hit when
   a build rejects the DISABLED state for user 0.
 - Boot-escape timing: which keys the firmware grabs on early boot, and how long the
