@@ -59,6 +59,7 @@ static void setup_fakes(void) {
         char path[512];
         snprintf(path, sizeof(path), "%s/%s", FAKEBIN, tools[i]);
         FILE *f = fopen(path, "w");
+        if (!f) abort();
         fputs(FAKE_SH, f);
         fclose(f);
         chmod(path, 0755);
@@ -379,6 +380,7 @@ static void test_buzz_does_not_delay_the_action(void) {
 /* ---- log rotation ---- */
 static void make_big_log(void) {
     FILE *f = fopen(LOG_FILE, "w");
+    if (!f) abort();
     for (int i = 0; i < 300 * 1024 / 64; i++) fprintf(f, "%063d\n", i);
     fclose(f);
 }
