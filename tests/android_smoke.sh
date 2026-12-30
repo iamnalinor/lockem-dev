@@ -75,8 +75,17 @@ role_holder() {
   fail "no package returned for $*"
 }
 
+home_ready() {
+  local h
+  h=$(role_holder 'cmd role get-role-holders --user 0 android.app.role.HOME' \
+    'pm resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME') || return 1
+  [[ $h != *sdksetup* && $h != *setupwizard* ]]
+}
+
 select_packages() {
   local home ime dialer enabled app
+  # On Google APIs AVDs, googlesdksetup holds HOME briefly after first boot before handing off.
+  wait_until home_ready
   home=$(role_holder 'cmd role get-role-holders --user 0 android.app.role.HOME' \
     'pm resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME')
   ime=$(role_holder 'settings --user 0 get secure default_input_method')
@@ -330,21 +339,22 @@ screen_autolock() {
 }
 
 seed_overdue() {
-  local now last
+  local now last due
   now=$(device date +%s)
   last=$(( now - 35*86400 ))
-  printf '%s\n' "last_lock_ok=$last" "last_unlock_ok=$last" interval_days=21 \
+  due=$(( now - 60 ))
+  printf '%s\n' "last_lock_ok=$last" "last_unlock_ok=$last" "due_at=$due" interval_days=21 \
     "reminder_due=${1:-0}" "notif_active=${1:-0}" "boot_id=$(device cat /proc/sys/kernel/random/boot_id)" |
     write_file "$data/reminders"
 }
 
 retry_scheduled() {
-  local history retry now
+  local history due now
   history=$(read_file reminders) || return 1
-  retry=$(sed -n 's/^retry_at=//p' <<< "$history")
+  due=$(sed -n 's/^due_at=//p' <<< "$history")
   now=$(device date +%s) || return 1
   grep -Fxq retry_count=1 <<< "$history" && grep -Fxq notif_active=0 <<< "$history" &&
-    [[ $retry =~ ^[0-9]+$ && $retry -gt $now ]]
+    [[ $due =~ ^[0-9]+$ && $due -gt $now ]]
 }
 
 daytime_reminder() {
