@@ -141,11 +141,7 @@ jobs:
             bin/lockemd-x86_64 \
             bin/labeldump.dex \
             system/bin/lockem \
-            webroot/index.html \
-            webroot/favicon.svg \
-            webroot/style.css \
-            webroot/strip.js \
-            webroot/app.js; do
+            webroot/*; do
             unzip -Z1 "$zip_file" | grep -Fxq "$entry" || {
               echo "::error::missing $entry in $zip_file"
               exit 1

@@ -7,9 +7,9 @@ fail() { echo "$1: $2" >&2; exit 1; }
 
 verify() {
   local file=$1 machine=$2 header segments dynamic align line lib loads=0 libc=0
-  header=$(readelf -hW "$file")
-  segments=$(readelf -lW "$file")
-  dynamic=$(readelf -dW "$file")
+  header=$(readelf -hW "$file") || fail "$file" 'readelf failed'
+  segments=$(readelf -lW "$file") || fail "$file" 'readelf failed'
+  dynamic=$(readelf -dW "$file") || fail "$file" 'readelf failed'
 
   grep -Eq '^ +Class: +ELF64$' <<< "$header" || fail "$file" 'expected ELF64'
   grep -Eq "^ +Machine: +$machine$" <<< "$header" || fail "$file" "expected $machine"

@@ -29,7 +29,9 @@ else
 fi
 # CLI + WebUI
 cp system/bin/lockem "$STAGE/system/bin/"
-cp webroot/index.html webroot/favicon.svg webroot/app.js webroot/strip.js webroot/style.css "$STAGE/webroot/"
+while IFS= read -r asset; do
+  cp "webroot/$asset" "$STAGE/webroot/"
+done < webroot.list
 
 # version drives the archive name (e.g. v0.1.0 -> dist/lockem-v0.1.0.zip)
 VERSION="$(sed -n 's/^version=//p' module.prop | head -n1)"

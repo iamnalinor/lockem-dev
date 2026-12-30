@@ -286,11 +286,15 @@ tz_for_local_hour() {
 }
 
 start_at_hour() {
-  local zone hour
-  zone=$(tz_for_local_hour "$1")
+  local zone hour attempt
   printf -v hour '%02d' "$1"
-  start_daemon "TZ=$zone"
-  log_since "$start_line" "^\[[0-9-]+ $hour:[0-9:]+\] lockemd starting"
+  for attempt in 1 2; do
+    zone=$(tz_for_local_hour "$1")
+    start_daemon "TZ=$zone"
+    if log_since "$start_line" "^\[[0-9-]+ $hour:[0-9:]+\] lockemd starting"; then return 0; fi
+    (( attempt == 1 )) || fail "daemon log hour did not match $hour"
+    stop_daemon
+  done
 }
 
 power_state() { device dumpsys power | grep -E "mWakefulness=($1)([[:space:]]|$)" >/dev/null; }

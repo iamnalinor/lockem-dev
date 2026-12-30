@@ -153,9 +153,12 @@ static void test_draft_and_cli(void) {
         put(CTL_DIR "/request", "id=web\naction=finish\n");
         _exit(0);
     }
+    long rec_start = now_ms();
     put(CTL_DIR "/request", "id=web\naction=record_lock\n");
     int dirty = 0;
     handle_request(&in, &dirty);
+    /* Release happens at ~2.2s and finish immediately terminates before the 2.5s idle timeout. */
+    CHECK(now_ms() - rec_start < 3200);
     int status;
     waitpid(pid, &status, 0);
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);

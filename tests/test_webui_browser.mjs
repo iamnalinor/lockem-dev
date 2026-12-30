@@ -6,8 +6,9 @@ import { createRequire } from "node:module";
 import { once } from "node:events";
 
 const { chromium } = createRequire(import.meta.url)("playwright-core");
+const files = readFileSync(new URL("../webroot.list", import.meta.url), "utf8").trim().split(/\s+/);
 const assets = new Map(
-  ["index.html", "favicon.svg", "style.css", "strip.js", "app.js"].map((file) => [
+  files.map((file) => [
     "/" + file,
     readFileSync(new URL("../webroot/" + file, import.meta.url)),
   ]),

@@ -229,7 +229,7 @@ record_draft() {
   start_observer
   control_tap 1
   begin_capture smoke_rec1 record_lock
-  count=$(wc -l < "$smoke_tmp/events")
+  count=$(grep -c '^0001 0073 ' "$smoke_tmp/events")
   emit_evdev_seq 115:1
   wait_until live_has smoke_rec1 KEY_VOLUMEUP:1
   mode "$data/live_events" 600
@@ -237,7 +237,7 @@ record_draft() {
   assert_stable 1 live_has smoke_rec1 KEY_VOLUMEUP:1
   emit_evdev_seq 115:0
   wait_until result_is smoke_rec1 ok
-  [[ $(wc -l < "$smoke_tmp/events") == "$count" ]]
+  [[ $(grep -c '^0001 0073 ' "$smoke_tmp/events") == "$count" ]]
   mode "$data/record_result" 600
   result=$(read_file record_result)
   grep -Fx 'lock_pattern=hold:KEY_VOLUMEUP' <<< "$result"
@@ -248,12 +248,19 @@ record_draft() {
 }
 
 capture_controls() {
+  # With hold_ms=3000 idle_ms is 3500 ms, so ok within 2 s proves finish took effect.
+  write_config hold_ms=3000
+  reload
   begin_capture smoke_fin1 record_lock
+  local started=$SECONDS
   emit_evdev_seq 114:1 114:0
   wait_until live_has smoke_fin1 KEY_VOLUMEDOWN:0
   request smoke_fin1 finish
-  wait_until result_is smoke_fin1 ok
+  WAIT_SECONDS=2 wait_until result_is smoke_fin1 ok
+  (( SECONDS - started < 3 )) || fail "finish result too late to rule out idle timeout"
   read_file record_result | grep -Fx lock_pattern=click:KEY_VOLUMEDOWN
+  write_config
+  reload
   begin_capture smoke_can1 record_lock
   request smoke_can1 cancel
   wait_until result_is smoke_can1 cancelled
