@@ -101,18 +101,19 @@ void reminders_load(reminders_t *r, int64_t now) {
     FILE *f = fopen(REMINDERS_FILE, "r");
     if (f) {
         char line[128];
-        while (fgets(line, sizeof(line), f)) {
+        int rc;
+        while ((rc = read_text_line(f, line, sizeof(line)))) {
+            if (rc < 0) continue;
             char *eq = strchr(line, '=');
             if (!eq) continue;
             *eq++ = 0;
             if (!strcmp(line, "boot_id")) {
-                eq[strcspn(eq, "\r\n")] = 0;
                 if (strlen(eq) == 36) memcpy(previous_boot, eq, sizeof(previous_boot));
                 continue;
             }
             char *end;
             int64_t v = strtoll(eq, &end, 10);
-            if (eq == end || (*end && *end != '\n') || v < 0 || v > 253402300799LL) continue;
+            if (eq == end || *end || v < 0 || v > 253402300799LL) continue;
             if (!strcmp(line, "last_lock_ok"))
                 r->last_lock_ok = v;
             else if (!strcmp(line, "last_unlock_ok"))

@@ -131,7 +131,33 @@ static void test_clock_and_boot(void) {
     remove(REMINDERS_FILE);
 }
 
+static void test_state_corpus(void) {
+    reminders_t r;
+    const int64_t now = 1800000000;
+    FILE *f = fopen(REMINDERS_FILE, "w");
+    if (!f) abort();
+    fputs("last_lock_ok=1799999999\r\nlast_unlock_ok=1800000000\r\ninterval_days=30\r\n", f);
+    fputs("interval_days=11\ninterval_days=31\nretry_count=3\nretry_count=4\nretry_count=-1\n", f);
+    fputs("retry_at=9999999999999999999999\nnext_cycle=253402300800\nused_hint=1x\n", f);
+    fprintf(f, "mistake=1%cx\n%0127dused_hint=1\nreminder_due=1", 0, 1);
+    fclose(f);
+    reminders_load(&r, now);
+    CHECK(r.last_lock_ok == now - 1 && r.last_unlock_ok == now);
+    CHECK(r.interval_days == 30 && r.retry_count == 3 && r.reminder_due);
+    CHECK(!r.retry_at && !r.next_cycle && !r.used_hint && !r.mistake);
+    remove(REMINDERS_FILE);
+    f = fopen(REMINDERS_FILE, "w");
+    if (!f) abort();
+    fputs("last_lock_ok=1799999999\nlast_unlock_ok=1800000000\nreminder_due=1\ninterval_days=", f);
+    fclose(f);
+    reminders_load(&r, now);
+    CHECK(!r.reminder_due && r.interval_days >= 7 && r.interval_days <= 10);
+    CHECK(r.last_lock_ok == now && r.last_unlock_ok == now);
+    remove(REMINDERS_FILE);
+}
+
 int main(void) {
+    RUN(test_state_corpus);
     RUN(test_baseline_and_cadence);
     RUN(test_swipes_and_gates);
     RUN(test_persistence);

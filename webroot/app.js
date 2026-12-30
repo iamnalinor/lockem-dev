@@ -792,7 +792,17 @@ function requestId() {
 // A poll can contain several transitions, including an entire click. Anchor the
 // first snapshot to the WebView clock, then use kernel deltas for every mark.
 function plot(strip, trace, lines, final = false) {
-  if (!lines.length) return;
+  // Validate before choosing the clock origin. A truncated last event would
+  // otherwise give every mark in an otherwise valid snapshot a NaN timestamp.
+  // The daemon records at most 256 events in a 21-second capture.
+  lines = lines.slice(0, 256).filter((line) => {
+    const match = /^(\d{1,5}):([A-Z_]+):[01]$/.exec(line);
+    return match && keyFor(match[2]);
+  });
+  if (!lines.length) {
+    if (final) strip.wipe();
+    return;
+  }
   if (!trace.lines.every((line, i) => line === lines[i])) {
     strip.start();
     trace.lines = [];
@@ -806,7 +816,6 @@ function plot(strip, trace, lines, final = false) {
   for (const line of lines.slice(trace.lines.length)) {
     const [ms, code, dir] = line.split(":"),
       k = keyFor(code);
-    if (!k || !/^\d+$/.test(ms) || !["0", "1"].includes(dir)) continue;
     const t = trace.origin + Number(ms) / 1000;
     if (dir === "1") {
       strip.press(k);

@@ -1,6 +1,8 @@
 #include "defs.h"
 #include <string.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <limits.h>
 #include <ctype.h>
 #include <linux/input.h>
 
@@ -90,6 +92,13 @@ static int parse_bool(const char *v) {
     return (v && (v[0] == '1'));
 }
 
+static void apply_int(int *field, const char *v) {
+    char *end;
+    errno = 0;
+    long n = strtol(v, &end, 10);
+    if (!errno && end != v && !*end && n >= INT_MIN && n <= INT_MAX) *field = (int)n;
+}
+
 /* Apply one key=value pair to the config. Shared by config_load() and the unit tests;
    unknown keys are ignored. The caller zeroes/defaults the config first. */
 void config_apply_kv(config_t *c, const char *k, const char *v) {
@@ -108,11 +117,11 @@ void config_apply_kv(config_t *c, const char *k, const char *v) {
     else if (!strcmp(k, "opt_autolock_timeout"))
         c->opt_autolock_timeout = parse_bool(v);
     else if (!strcmp(k, "autolock_timeout_min"))
-        c->autolock_timeout_min = atoi(v);
+        apply_int(&c->autolock_timeout_min, v);
     else if (!strcmp(k, "hold_ms"))
-        c->hold_ms = atoi(v);
+        apply_int(&c->hold_ms, v);
     else if (!strcmp(k, "escape_window_sec"))
-        c->escape_window_sec = atoi(v);
+        apply_int(&c->escape_window_sec, v);
     else if (!strcmp(k, "escape_key")) {
         int kc = key_from_name(v);
         if (kc >= 0) c->escape_key = kc;
@@ -151,12 +160,10 @@ int config_load(config_t *c) {
     FILE *f = fopen(CFG_FILE, "r");
     if (f) {
         char line[CONFIG_LINE_SIZE];
-        while (fgets(line, sizeof(line), f)) {
-            if (!strchr(line, '\n') && !feof(f)) {
-                int ch;
-                while ((ch = fgetc(f)) != EOF && ch != '\n') {
-                }
-                log_msg("WARNING: skipping oversized config line");
+        int rc;
+        while ((rc = read_text_line(f, line, sizeof(line)))) {
+            if (rc < 0) {
+                log_msg("WARNING: skipping oversized or binary config line");
                 continue;
             }
             char *l = trim(line);
@@ -194,12 +201,10 @@ int config_load(config_t *c) {
     FILE *pf = fopen(PKG_FILE, "r");
     if (pf) {
         char line[CONFIG_LINE_SIZE];
-        while (fgets(line, sizeof(line), pf)) {
-            if (!strchr(line, '\n') && !feof(pf)) {
-                int ch;
-                while ((ch = fgetc(pf)) != EOF && ch != '\n') {
-                }
-                log_msg("WARNING: skipping oversized package line");
+        int rc;
+        while ((rc = read_text_line(pf, line, sizeof(line)))) {
+            if (rc < 0) {
+                log_msg("WARNING: skipping oversized or binary package line");
                 continue;
             }
             char *l = trim(line);

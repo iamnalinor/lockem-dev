@@ -660,8 +660,52 @@ static void test_main_hup(void) {
     waitpid(pid, NULL, 0);
 }
 
+static void test_request_corpus(void) {
+    input_t in = {0};
+    int dirty = 0;
+    const char *bad[] = {
+        "",
+        "id=only\n",
+        "id=short\naction=can",
+        "id=space\naction= cancel",
+        "id=bad\001id\naction=cancel",
+        "id=overlong\naction=cancelled",
+        ("id=session\nsession=0123456789012345678901234567890123456789012345678901234567890123"
+         "\naction=cancel"),
+        "id=control\ta\naction=cancel",
+        "id=0123456789012345678901234567890123456789012345678901234567890123\naction=cancel"};
+    put(REC_RESULT, "unchanged");
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
+        put(CTL_DIR "/request", bad[i]);
+        handle_request(&in, &dirty);
+        CHECK(contains(REC_RESULT, "unchanged"));
+        CHECK(access(CTL_DIR "/request", F_OK) && access(LOCKEM_DIR "/request.active", F_OK));
+    }
+    FILE *f = fopen(CTL_DIR "/request", "w");
+    if (!f) abort();
+    fprintf(f, "id=binary\naction=cancel%cx\n", 0);
+    fclose(f);
+    handle_request(&in, &dirty);
+    CHECK(contains(REC_RESULT, "unchanged"));
+    f = fopen(CTL_DIR "/request", "w");
+    if (!f) abort();
+    fprintf(f, "id=long\n%0255daction=cancel\n", 1);
+    fclose(f);
+    handle_request(&in, &dirty);
+    CHECK(contains(REC_RESULT, "unchanged"));
+    put(CTL_DIR "/request", "id=ok\r\naction=cancel\r\n");
+    handle_request(&in, &dirty);
+    CHECK(contains(REC_RESULT, "id=ok\nstatus=cancelled\n"));
+    put(REC_RESULT, "unchanged");
+    put(CTL_DIR "/request", "id=ok\naction=cancel");
+    handle_request(&in, &dirty);
+    CHECK(contains(REC_RESULT, "unchanged") && !dirty);
+    remove(REC_RESULT);
+}
+
 int main(void) {
     mkdir(CTL_DIR, 0700);
+    RUN(test_request_corpus);
     RUN(test_lost_device);
     RUN(test_event_time_and_drop);
     RUN(test_draft_and_cli);

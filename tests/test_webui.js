@@ -214,7 +214,26 @@ const edit = (key, value) =>
 const has = (id) => run("S.draft.apps.includes(" + JSON.stringify(id) + ")");
 const select = (id, checked = true) => change({ dataset: { app: id }, checked });
 const rows = (group) => get("[data-group=" + group + "] [data-role=list]").innerHTML;
+function testLiveCorpus() {
+  const strip = run("strips.lock");
+  const trace = { lines: [] };
+  const broken = [
+    "", "1:KEY_POWER", "2:KEY_POWER:1:extra", "3:KEY_POWER:2", "4:KEY_POWER:1\0",
+    "5:KEY_UNKNOWN:1", "6:\tKEY_POWER:1", "-1:KEY_VOLUMEUP:1", "1e9:KEY_POWER:0",
+    "9".repeat(400) + ":KEY_POWER:1", "x:KEY_POWER:0",
+  ];
+  run("plot")(strip, trace, ["0:KEY_VOLUMEUP:1", ...broken]);
+  assert.equal(strip.marks.length, 1);
+  assert(Number.isFinite(strip.marks[0].t0));
+  run("plot")(strip, trace, ["0:KEY_VOLUMEUP:1", ...broken, "120:KEY_VOLUMEUP:0"], "idle");
+  assert.equal(strip.marks.length, 1);
+  assert(Math.abs(strip.marks[0].t1 - strip.marks[0].t0 - 0.12) < 1e-6);
+  strip.start();
+  run("plot")(strip, trace, broken, "idle");
+  assert(!strip.on && !strip.marks.length);
+}
 async function main() {
+  testLiveCorpus();
   assert(html.indexOf('src="strip.js"') < html.indexOf('src="app.js"'));
   assert.equal((html.match(/maxlength="511"/g) || []).length, 2);
   fail = "/config";

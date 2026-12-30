@@ -432,6 +432,12 @@ static void test_profile_isolation(void) {
     const char *invalid[] = {
         "",
         "garbage",
+        "Users:\n  UserInfo{99999999999999999999:X:1} parent=0 "
+        "type=android.os.usertype.profile.PRIVATE",
+        "Users:\n  UserInfo{12:X:1 parent=0 type=android.os.usertype.profile.PRIVATE",
+        "Users:\n  UserInfo{12:X:1} parent=0 type=android.os.usertype.profile.PRIVA",
+        "Users:\n  UserInfo{12:X:1} parent=0\001 type=android.os.usertype.profile.PRIVATE",
+        "Users:\n  UserInfo{012:X:1} parent=0 type=android.os.usertype.profile.PRIVATE",
         "  UserInfo{10:X:1} parentId=0\n Type: android.os.usertype.profile.PRIVATE",
         "Users:\n  UserInfo{10:Private Work:1} parentId=0\n    Type: "
         "android.os.usertype.profile.MANAGED\n"
@@ -451,7 +457,9 @@ static void test_profile_isolation(void) {
         act_lock(&c);
         CHECK(!strstr(calls(), "stop-user"));
     }
-    const char *valid[] = {"Users:\n  UserInfo{12:Profile:1}\n    Type: "
+    const char *valid[] = {"Users:\r\n\tUserInfo{12:X:1}\r\n\tParent\t=\t0\tType : "
+                           "android.os.usertype.profile.PRIVATE",
+                           "Users:\n  UserInfo{12:Profile:1}\n    Type: "
                            "android.os.usertype.profile.PRIVATE  \n    profileGroupId=0",
                            "Users:\n  UserInfo{12:X:1} serialNo=12 parentId=0 "
                            "type=android.os.usertype.profile.PRIVATE running",

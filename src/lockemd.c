@@ -281,6 +281,36 @@ static void write_rec_result(const char *id, const char *status, const char *det
     publish_capture(id, status, details, NULL, 0);
 }
 
+/* The main loop and the in-flight capture must interpret a request identically.
+   In particular, never truncate distinct session IDs into the same ID. */
+typedef struct {
+    char id[64], session[64], action[32];
+} request_t;
+
+static int read_request(FILE *f, request_t *req) {
+    char line[256];
+    int rc;
+    while ((rc = read_text_line(f, line, sizeof(line)))) {
+        if (rc < 0) return 0;
+        for (const unsigned char *p = (const unsigned char *)line; *p; p++)
+            if (*p < 32 || *p == 127) return 0;
+        char *value = strchr(line, '=');
+        if (!value) continue;
+        *value++ = 0;
+        if (!strcmp(line, "id")) {
+            if (strlen(value) >= sizeof(req->id)) return 0;
+            strcpy(req->id, value);
+        } else if (!strcmp(line, "session")) {
+            if (strlen(value) >= sizeof(req->session)) return 0;
+            strcpy(req->session, value);
+        } else if (!strcmp(line, "action")) {
+            if (strlen(value) >= sizeof(req->action)) return 0;
+            strcpy(req->action, value);
+        }
+    }
+    return !ferror(f) && req->action[0];
+}
+
 /* Stop recording settles completed presses. Backgrounding, locking or
    cancelling a practice attempt must discard the in-flight capture instead. */
 enum capture_command { CAP_CONTINUE, CAP_CANCEL, CAP_FINISH };
@@ -297,20 +327,13 @@ static enum capture_command capture_control(int cfd, const char *id) {
     }
     if (!saw_request) return CAP_CONTINUE;
 
-    char path[300];
-    snprintf(path, sizeof(path), "%s/request", CTL_DIR);
-    FILE *f = fopen(path, "r");
+    FILE *f = fopen(CTL_DIR "/request", "r");
     if (!f) return CAP_CONTINUE;
-    char line[256], action[32] = "", rid[64] = "";
-    while (fgets(line, sizeof(line), f)) {
-        char *nl = strchr(line, '\n');
-        if (nl) *nl = 0;
-        if (!strncmp(line, "action=", 7))
-            strncpy(action, line + 7, sizeof(action) - 1);
-        else if (!strncmp(line, "id=", 3))
-            strncpy(rid, line + 3, sizeof(rid) - 1);
-    }
+    request_t req = {0};
+    int ok = read_request(f, &req);
     fclose(f);
+    if (!ok) return CAP_CONTINUE;
+    const char *rid = req.id, *action = req.action;
     if (id && *id && !strcmp(id, rid) && !strcmp(action, "finish")) return CAP_FINISH;
     if (strcmp(action, "cancel") != 0) return CAP_CONTINUE;
     if (id && id[0] && rid[0] && strcmp(id, rid) != 0) return CAP_CONTINUE; /* different session */
@@ -512,21 +535,11 @@ static void handle_request(input_t *in, int *dirty) {
     remove(path);
     if (!f) return;
 
-    char id[64] = "", action[32] = "", session[64] = "", line[256];
-    while (fgets(line, sizeof(line), f)) {
-        char *nl = strchr(line, '\n');
-        if (nl) *nl = 0;
-        if (!strncmp(line, "id=", 3)) {
-            strncpy(id, line + 3, sizeof(id) - 1);
-        } else if (!strncmp(line, "session=", 8)) {
-            strncpy(session, line + 8, sizeof(session) - 1);
-        } else if (!strncmp(line, "action=", 7)) {
-            strncpy(action, line + 7, sizeof(action) - 1);
-        }
-    }
+    request_t req = {0};
+    int ok = read_request(f, &req);
     fclose(f);
-
-    if (!action[0]) return;
+    if (!ok) return;
+    const char *id = req.id, *action = req.action, *session = req.session;
     if (id[0] && strcmp(id, last_id) == 0) return; /* dedup repeats */
     if (id[0]) {
         strncpy(last_id, id, sizeof(last_id) - 1);

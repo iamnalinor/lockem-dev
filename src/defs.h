@@ -88,6 +88,9 @@ int pattern_to_string(const pattern_t *p, char *out, size_t outsz);
 extern volatile sig_atomic_t g_stop;
 int stop_requested(void);
 
+/* util.c: 1 for a line, 0 at EOF, -1 for an oversized or binary line. */
+int read_text_line(FILE *f, char *line, size_t size);
+
 /* log (util.c) */
 void log_init(void);
 void log_msg(const char *fmt, ...);
