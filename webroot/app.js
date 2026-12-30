@@ -595,7 +595,12 @@ function syncApps() {
   for (const el of $$("[data-group]")) {
     const g = el.dataset.group;
     const matches = apps
-      .filter((a) => a.group === g && (!q || (a.label + " " + a.id).toLowerCase().includes(q)))
+      .filter(
+        (a) =>
+          a.group === g &&
+          (!a.why || S.draft.apps.includes(a.id)) &&
+          (!q || (a.label + " " + a.id).toLowerCase().includes(q)),
+      )
       .sort((a, b) => first(a) - first(b) || a.label.localeCompare(b.label));
     el.hidden = !packagesReady || !matches.length || (g === "system" && !ui.system);
     if (el.hidden) {

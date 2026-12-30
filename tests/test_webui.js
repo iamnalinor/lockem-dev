@@ -160,6 +160,10 @@ const context = vm.createContext({
         output = [
           "app.one",
           "app.two",
+          "app.three",
+          "app.four",
+          "app.five",
+          "app.six",
           "app.home",
           "app.home2",
           "app.ime",
@@ -287,18 +291,18 @@ async function main() {
     assert.equal(get("#app").dataset.chassis, l === "auto" ? "split" : l);
     assert(!run("dirty()"));
   }
-  assert.match(rows("apps"), /Show 3 more/);
+  assert.match(rows("apps"), /Show 2 more/);
   assert.match(rows("apps"), /data-app="app.hidden" checked/);
   get("#app").events.input({ target: { id: "search", value: "vpn" } });
   assert.match(rows("apps"), /app.vpn/);
   assert.doesNotMatch(rows("apps"), /Show .* more/);
   run("ui.query='';ui.open.apps=true;syncApps()");
   for (const name of ["app.home", "app.home2", "app.ime", "app.dialer", "com.android.settings"]) {
-    assert.match(rows("apps"), new RegExp('data-app="' + name + '"[^>]*disabled'));
+    assert.doesNotMatch(rows("apps"), new RegExp('data-app="' + name + '"'));
     select(name);
     assert(!has(name));
   }
-  assert.match(rows("apps"), /protected/);
+  assert.doesNotMatch(rows("apps"), /protected/);
   select("com.topjohnwu.magisk");
   assert(!has("com.topjohnwu.magisk"));
   const pkgSource = fs.readFileSync(path.join(__dirname, "../src/pkgname.c"), "utf8");
@@ -311,16 +315,19 @@ async function main() {
   diskList = "app.two\n";
   await click("refreshApps");
   assert(has("app.two") && !has("app.hidden"));
-  assert.match(rows("apps"), /data-app="app.fallback"[^>]*disabled/);
-  assert.match(rows("apps"), /data-app="app.home"[^>]*disabled/);
+  assert.doesNotMatch(rows("apps"), /data-app="app.fallback"/);
+  assert.doesNotMatch(rows("apps"), /data-app="app.home"/);
   fail = "cmd ";
   await click("refreshApps");
-  assert.match(rows("apps"), /data-app="app.one"[^>]*disabled/);
+  assert.doesNotMatch(rows("apps"), /data-app="app.one"/);
   fail = null;
   diskList = "app.hidden\napp.ime\n";
   await click("refreshApps");
   assert.match(rows("apps"), /data-remove-app="app.ime"/);
+  assert.match(rows("apps"), /protected/);
   select("app.ime", false);
+  run("syncApps()");
+  assert.doesNotMatch(rows("apps"), /data-app="app.ime"/);
   select("app.one");
   await click("refreshApps");
   assert(has("app.one") && !has("app.ime"));
