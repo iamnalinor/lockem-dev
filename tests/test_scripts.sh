@@ -192,3 +192,43 @@ grep -q '^settings put global development_settings_enabled 1' "$CALLS"
 test ! -d "$data"
 if grep -E '^pm .*bad|^pm .*#' "$CALLS"; then exit 1; fi
 echo 'PASS: CLI recovery, AFU, stop, APK pin and uninstall'
+
+# Use real GNU readelf on minimal, never-executed PIEs. Only e_machine differs
+# between the two fixtures, so swapping them exercises the per-entry ABI check.
+(
+  fixture=$tmp/elf
+  mkdir -p "$fixture/bin"
+  arm=$fixture/bin/lockemd-arm64
+  x86=$fixture/bin/lockemd-x86_64
+  printf 'void _start(void) {}\n' > "$fixture/main.c"
+  for lib in libc.so libstdc++.so; do
+    gcc -nostdlib -shared -Wl,-soname,"$lib" "$fixture/main.c" -o "$fixture/$lib"
+  done
+  pie() {
+    gcc -nostdlib -pie -Wl,--no-as-needed,-z,max-page-size=16384,--dynamic-linker=/system/bin/linker64 \
+      "$fixture/main.c" "$@" -o "$x86"
+  }
+  reject() {
+    if bash tests/verify_elf.sh "$@" > "$fixture/log" 2>&1; then
+      echo "unexpected ELF acceptance: $*" >&2
+      exit 1
+    fi
+  }
+  pie "$fixture/libc.so"
+  cp "$x86" "$arm"
+  printf '\267\000' | dd of="$arm" bs=1 seek=18 conv=notrunc status=none
+  bash tests/verify_elf.sh "$arm" "$x86"
+  (cd "$fixture" && zip -q module.zip bin/*)
+  bash tests/verify_elf.sh --zip "$fixture/module.zip"
+  reject "$x86" "$arm"
+  reject "$arm" "$fixture/libc.so"
+  for flag in -no-pie -Wl,--no-dynamic-linker -Wl,-z,max-page-size=4096 "$fixture/libstdc++.so"; do
+    pie "$fixture/libc.so" "$flag"
+    reject "$arm" "$x86"
+  done
+  pie
+  reject "$arm" "$x86"
+  (cd "$fixture" && zip -q module.zip bin/lockemd-x86_64)
+  reject --zip "$fixture/module.zip"
+)
+echo 'PASS: packaged ELF architecture, PIE, interpreter, alignment and dependencies'
