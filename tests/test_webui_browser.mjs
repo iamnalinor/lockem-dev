@@ -7,14 +7,20 @@ import { once } from "node:events";
 
 const { chromium } = createRequire(import.meta.url)("playwright-core");
 const assets = new Map(
-  ["index.html", "style.css", "strip.js", "app.js"].map((file) => [
+  ["index.html", "favicon.svg", "style.css", "strip.js", "app.js"].map((file) => [
     "/" + file,
     readFileSync(new URL("../webroot/" + file, import.meta.url)),
   ]),
 );
 const server = createServer(({ url }, res) => {
   if (assets.has(url)) {
-    const mime = url.endsWith(".js") ? "text/javascript" : url.endsWith(".css") ? "text/css" : "text/html";
+    const mime = url.endsWith(".js")
+      ? "text/javascript"
+      : url.endsWith(".css")
+        ? "text/css"
+        : url.endsWith(".svg")
+          ? "image/svg+xml"
+          : "text/html";
     res.writeHead(200, { "Content-Type": mime + "; charset=utf-8" }).end(assets.get(url));
   } else if (url === "/favicon.ico" || url.startsWith("/icons/")) {
     res.writeHead(204).end(); // exercise the letter fallback

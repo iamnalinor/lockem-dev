@@ -142,6 +142,7 @@ jobs:
             bin/labeldump.dex \
             system/bin/lockem \
             webroot/index.html \
+            webroot/favicon.svg \
             webroot/style.css \
             webroot/strip.js \
             webroot/app.js; do
