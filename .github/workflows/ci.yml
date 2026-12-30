@@ -4,7 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -39,15 +42,38 @@ jobs:
     needs: [lint, test]
     steps:
       - uses: actions/checkout@v4
-      - name: Set up NDK
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r26d
-          add-to-path: true
-      - name: Build daemon (arm64-v8a + x86_64)
+      - name: Build daemon (arm64-v8a + x86_64) and DEX helper
         run: bash build.sh
       - name: Package module zip
         run: bash pack.sh
+      - name: Verify module zip
+        run: |
+          set -eu
+          test -s bin/labeldump.dex
+          set -- dist/lockem-*.zip
+          [ "$#" -eq 1 ] && [ -f "$1" ]
+          zip_file="$1"
+          for entry in \
+            module.prop \
+            customize.sh \
+            service.sh \
+            uninstall.sh \
+            action.sh \
+            sepolicy.rule \
+            default-config \
+            bin/lockemd-arm64 \
+            bin/lockemd-x86_64 \
+            bin/labeldump.dex \
+            system/bin/lockem \
+            webroot/index.html \
+            webroot/style.css \
+            webroot/strip.js \
+            webroot/app.js; do
+            unzip -Z1 "$zip_file" | grep -Fxq "$entry" || {
+              echo "::error::missing $entry in $zip_file"
+              exit 1
+            }
+          done
       - name: Upload module artifact
         uses: actions/upload-artifact@v4
         with:
