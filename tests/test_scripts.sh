@@ -4,14 +4,69 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# Resolve before installing the mock busybox used by action.sh.
+read -ra test_sh <<< "${TEST_SH:-sh}"
+test_sh[0]=$(command -v "${test_sh[0]}")
+echo "- testing scripts with ${test_sh[*]}"
 export PATH="$tmp/bin:$PATH" CALLS="$tmp/calls"
 data="$tmp/data"
 export TEST_DATA="$data"
 mkdir -p "$tmp/bin" "$data"
-for script in system/bin/lockem uninstall.sh action.sh service.sh; do
+for script in customize.sh system/bin/lockem uninstall.sh action.sh service.sh; do
+  # BusyBox ash can prefer its own applets over PATH, even for pkill.
+  copy="$tmp/${script##*/}"
+  for name in timeout wc busybox ls sleep pgrep pkill; do
+    printf '%s() { "%s/bin/%s" "$@"; }\n' "$name" "$tmp" "$name" >> "$copy"
+  done
   sed -e "s|/data/adb/lockem|$data|g" -e "s|/data/adb/modules/lockem/bin/lockemd|$tmp/bin/notify|g" \
-    "$script" > "$tmp/${script##*/}"
+    "$script" >> "$copy"
 done
+# Supply the installer API, but perform real moves, copies and chmods.
+cat > "$tmp/install" <<'SH'
+ui_print() { echo "$*"; }
+abort() { echo "$*"; exit 1; }
+set_perm() { chmod "$4" "$1"; }
+. "$1"
+SH
+export MODPATH="$tmp/module"
+for abi in arm64-v8a x86_64 unsupported; do
+  mkdir -p "$MODPATH/bin" "$MODPATH/system/bin"
+  cp default-config action.sh "$MODPATH/"
+  cp system/bin/lockem "$MODPATH/system/bin/"
+  chmod 0644 "$MODPATH/system/bin/lockem"
+  echo arm64-v8a > "$MODPATH/bin/lockemd-arm64"
+  echo x86_64 > "$MODPATH/bin/lockemd-x86_64"
+  echo helper > "$MODPATH/bin/labeldump.dex"
+  if [ "$abi" = unsupported ]; then
+    if ABI="$abi" "${test_sh[@]}" "$tmp/install" "$tmp/customize.sh" > "$tmp/report"; then exit 1; fi
+    grep -q 'Unsupported ABI' "$tmp/report"
+    test ! -e "$MODPATH/bin/lockemd"
+    break
+  fi
+  ABI="$abi" "${test_sh[@]}" "$tmp/install" "$tmp/customize.sh" > "$tmp/report"
+  test "$(cat "$MODPATH/bin/lockemd")" = "$abi"
+  test ! -e "$MODPATH/bin/lockemd-arm64"
+  test ! -e "$MODPATH/bin/lockemd-x86_64"
+  for exe in bin/lockemd system/bin/lockem; do
+    test "$(stat -c %a "$MODPATH/$exe")" = 755
+  done
+  test "$(cat "$MODPATH/bin/labeldump.dex")" = helper
+  test "$(stat -c %a "$MODPATH/bin/labeldump.dex")" = 644
+  test -d "$data/ctl"
+  test -f "$data/packages.list"
+  if [ "$abi" = arm64-v8a ]; then
+    cmp default-config "$data/config"
+    echo hold_ms=725 > "$data/config"
+    echo app.keep > "$data/packages.list"
+  else
+    grep -Fxq hold_ms=725 "$data/config"
+    grep -Fxq app.keep "$data/packages.list"
+    test -f "$data/locked"
+  fi
+  rm -rf "$MODPATH"
+done
+echo 'PASS: installer ABI, permissions, DEX and upgrade'
+
 cat > "$tmp/bin/fake" <<'SH'
 #!/bin/sh
 name=${0##*/}
@@ -42,28 +97,28 @@ done
 printf ' #comment\r\nbad;name\n\t app.first  \r\n app.last\t' > "$data/packages.list"
 echo devopts_prev=1 > "$data/state"
 touch "$data/locked"
-if FAIL_PM=1 FAIL_STATE=1 sh "$tmp/lockem" unlock > "$tmp/report"; then exit 1; fi
+if FAIL_PM=1 FAIL_STATE=1 "${test_sh[@]}" "$tmp/lockem" unlock > "$tmp/report"; then exit 1; fi
 grep -q 'FAILED unlock: app.first' "$tmp/report"
 grep -q 'unlocked: app.last' "$tmp/report"
 grep -q 'FAILED restore Developer Options' "$tmp/report"
 test -f "$data/state"
 test -e "$data/locked"
 : > "$CALLS"
-sh "$tmp/lockem" unlock > "$tmp/report"
+"${test_sh[@]}" "$tmp/lockem" unlock > "$tmp/report"
 test ! -e "$data/locked"
 test ! -e "$data/unlocking"
 grep -Fxq "timeout 10 $tmp/bin/notify --notifications all" "$CALLS"
 grep -q '^notify --notifications all$' "$CALLS"
 test ! -e "$data/state"
 grep -q 'unlock complete' "$tmp/report"
-FAIL_USER=1 sh "$tmp/lockem" unlock > "$tmp/report"
+FAIL_USER=1 "${test_sh[@]}" "$tmp/lockem" unlock > "$tmp/report"
 grep -q '^pm enable app.first$' "$CALLS"
 grep -q '^unlocked: app.first$' "$tmp/report"
-FAIL_PLAIN=1 sh "$tmp/lockem" unlock > "$tmp/report"
-if FAIL_USER=1 FAIL_PLAIN=1 sh "$tmp/lockem" unlock > "$tmp/report"; then exit 1; fi
+FAIL_PLAIN=1 "${test_sh[@]}" "$tmp/lockem" unlock > "$tmp/report"
+if FAIL_USER=1 FAIL_PLAIN=1 "${test_sh[@]}" "$tmp/lockem" unlock > "$tmp/report"; then exit 1; fi
 grep -q '^FAILED unlock: app.last$' "$tmp/report"
 echo devopts_prev=null > "$data/state"
-sh "$tmp/lockem" unlock >/dev/null
+"${test_sh[@]}" "$tmp/lockem" unlock >/dev/null
 test ! -e "$data/state"
 grep -q '^settings delete global development_settings_enabled' "$CALLS"
 
@@ -74,7 +129,7 @@ test -f "$CALLS.afu" && echo started >> "$CALLS"
 touch "$TEST_DATA/disable"
 SH
 chmod +x "$tmp/bin/lockemd"
-sh "$tmp/service.sh"
+"${test_sh[@]}" "$tmp/service.sh"
 for _ in {1..100}; do
   grep -q "disable flag set" "$data/lockem.log" 2>/dev/null && break
   /bin/sleep .02
@@ -83,14 +138,14 @@ grep -q "disable flag set" "$data/lockem.log"
 test "$(grep -c '^started$' "$CALLS")" = 1
 rm -f "$data/disable"
 touch "$CALLS.running" "$data/paused"
-if sh "$tmp/lockem" lock; then exit 1; fi
+if "${test_sh[@]}" "$tmp/lockem" lock; then exit 1; fi
 rm -f "$CALLS.running"
-sh "$tmp/lockem" stop
+"${test_sh[@]}" "$tmp/lockem" stop
 test -f "$data/disable"
 
 for fail in '' 1; do
   : > "$CALLS"
-  FAIL_DOWNLOAD="$fail" sh "$tmp/action.sh"
+  FAIL_DOWNLOAD="$fail" "${test_sh[@]}" "$tmp/action.sh"
   grep -q '^am start -a android.intent.action.VIEW .*KsuWebUIStandalone/releases/latest' "$CALLS"
   grep -q '^timeout 60 busybox wget ' "$CALLS"
   if grep -q 'pm install ' "$CALLS" || compgen -G "$data/webui.*"; then exit 1; fi
@@ -99,7 +154,7 @@ done
 : > "$CALLS"
 hash=$(printf 'test APK' | sha256sum)
 sed -i "s/^SHA256=.*/SHA256=${hash%% *}/" "$tmp/action.sh"
-sh "$tmp/action.sh"
+"${test_sh[@]}" "$tmp/action.sh"
 grep -q '^timeout 60 busybox wget ' "$CALLS"
 grep -q '^timeout 60 pm install ' "$CALLS"
 grep -q '^pm install -r -S 8$' "$CALLS"
@@ -107,23 +162,23 @@ test "$(cat "$CALLS.installed")" = 'test APK'
 grep -q '^am start -n .*WebUIActivity' "$CALLS"
 
 echo devopts_prev=1 > "$data/state"
-if FAIL_PM=1 sh "$tmp/uninstall.sh"; then exit 1; fi
+if FAIL_PM=1 "${test_sh[@]}" "$tmp/uninstall.sh"; then exit 1; fi
 test -f "$data/packages.list"
 test -f "$data/state"
-if FAIL_STATE=1 sh "$tmp/uninstall.sh"; then exit 1; fi
+if FAIL_STATE=1 "${test_sh[@]}" "$tmp/uninstall.sh"; then exit 1; fi
 test -f "$data/state"
 mv "$tmp/bin/pm" "$tmp/bin/pm.off"
-if sh "$tmp/uninstall.sh"; then exit 1; fi
+if "${test_sh[@]}" "$tmp/uninstall.sh"; then exit 1; fi
 test -f "$data/packages.list"
 mv "$tmp/bin/pm.off" "$tmp/bin/pm"
-if FAIL_USER=1 FAIL_PLAIN=1 sh "$tmp/uninstall.sh"; then exit 1; fi
+if FAIL_USER=1 FAIL_PLAIN=1 "${test_sh[@]}" "$tmp/uninstall.sh"; then exit 1; fi
 touch "$CALLS.running"
-if sh "$tmp/uninstall.sh"; then exit 1; fi
+if "${test_sh[@]}" "$tmp/uninstall.sh"; then exit 1; fi
 test -f "$data/packages.list"
 rm "$CALLS.running"
 : > "$CALLS"
 touch "$data/locked"
-FAIL_USER=1 sh "$tmp/uninstall.sh"
+FAIL_USER=1 "${test_sh[@]}" "$tmp/uninstall.sh"
 grep -Fxq "timeout 10 $tmp/bin/notify --notifications all" "$CALLS"
 grep -q '^notify --notifications all$' "$CALLS"
 test ! -e "$data/locked"
@@ -132,7 +187,7 @@ grep -q '^pm enable app.last$' "$CALLS"
 test ! -d "$data"
 mkdir "$data"
 echo devopts_prev=1 > "$data/state"
-sh "$tmp/uninstall.sh"
+"${test_sh[@]}" "$tmp/uninstall.sh"
 grep -q '^settings put global development_settings_enabled 1' "$CALLS"
 test ! -d "$data"
 if grep -E '^pm .*bad|^pm .*#' "$CALLS"; then exit 1; fi

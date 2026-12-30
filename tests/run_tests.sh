@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Build and run the host unit tests with ASan + UBSan. Pure host build (gcc),
+# Build and run the host unit tests with ASan + UBSan. Pure host build (gcc or clang),
 # no NDK/device needed — this is what the CI `test` job runs.
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../src"
 CC="${CC:-gcc}"
-CFLAGS="-std=c11 -D_GNU_SOURCE -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+CFLAGS="-std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all"
 
 echo "- compiler: $($CC --version | head -n1)"
 

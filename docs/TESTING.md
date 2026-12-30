@@ -16,9 +16,13 @@ Root and access to evdev are required. ROM support for individual commands varie
 
 ```bash
 bash tests/run_tests.sh
+CC=clang bash tests/run_tests.sh
+TEST_SH="busybox sh" bash tests/test_scripts.sh
 ```
 
-Requires GCC, Bash and Node.js 18+. Compiles the daemon sources with gcc and AddressSanitizer/UBSan and runs the suite:
+The default run needs GCC, Bash and Node.js 18+. CI also runs the suite with Clang
+and repeats the installer and CLI tests under BusyBox ash. Both compilers use
+AddressSanitizer, UBSan and `-Werror`. Coverage includes
 pattern parse/serialize round-trip, the matcher (click vs hold timing, reset, parallel
 press/unpress), the recording normalizer, config parsing, package-name gates, the
 main loop's auto-lock bookkeeping (`autolock.c`: screen-probe rate limit, screen-off /
@@ -37,6 +41,22 @@ to repeat just the WebUI checks. The host tests also cover the earlier timestamp
 baseline, random intervals, delivery gates, capped retries, notification commands,
 a lock racing a slow post, practice with real matcher timing, the switch and
 preserving drafts. They mock the Android notification service and grab ioctl.
+
+### Browser and Android smoke tests
+
+With Chrome installed (or `CHROME_BIN` pointing to Chromium), run the browser job
+from the repository root. The bridge supplies test data and the browser uses the icon fallback.
+
+```bash
+deps=$(mktemp -d)
+npm install --prefix "$deps" --ignore-scripts playwright-core@1.66.1
+NODE_PATH="$deps/node_modules" node tests/test_webui_browser.mjs
+```
+
+The CI-only `android-emulator` job checks the packaged module on a fresh API 35
+AOSP x86_64 emulator. It runs on pushes to `main`, manual dispatches and PRs
+that change runtime or CI paths. It uses `adb root`, temporarily hides an app
+and restores it on exit. The manual steps below are separate device tests.
 
 ## 1. Emulator (Track A) — functional logic
 
