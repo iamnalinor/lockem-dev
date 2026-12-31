@@ -7,7 +7,7 @@
 # boot-combo escape check at startup.
 #
 # Kill-switch: `touch /data/adb/lockem/disable` makes this exit and the supervisor
-# stop (checked at boot and between restarts). Magisk's own
+# stop (also checked by the live daemon). Magisk's own
 # `/data/adb/modules/lockem/disable` disables the whole module one level up.
 
 MODDIR=${0%/*}
@@ -20,14 +20,18 @@ until [ "$(getprop sys.boot_completed)" = "1" ]; do
   sleep 2
 done
 
-# /data must be decrypted (BFU: nothing to do until first unlock)
+# Give the user the full escape window after the first credential unlock.
+until [ "$(getprop sys.user.0.ce_available)" = "true" ] || [ -n "$(ls -A /sdcard/Android 2>/dev/null)" ]; do
+  [ -f "$LDIR/disable" ] && exit 0
+  sleep 2
+done
 [ -d "$LDIR" ] || exit 0
 
 # kill-switch honored at boot
 [ -f "$LDIR/disable" ] && exit 0
 
 # already running? (re-exec guard)
-if pgrep -f "$DAEMON" >/dev/null 2>&1; then
+if pgrep -f "^$DAEMON$" >/dev/null 2>&1; then
   exit 0
 fi
 

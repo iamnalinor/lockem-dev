@@ -13,52 +13,49 @@
 #include <signal.h>
 #include <sys/inotify.h>
 
-static volatile int g_stop = 0;
 static void on_sig(int s) {
     (void)s;
     g_stop = 1;
 }
 
 /* ---- config pattern write-back ---- */
-static void config_write_kv(const char *key, const char *val) {
+static int config_write_kv(const char *key, const char *val) {
+    const char *tmp = CFG_FILE ".daemon.tmp";
     FILE *f = fopen(CFG_FILE, "r");
-    char *lines[512];
-    int n = 0, replaced = 0;
+    if (!f && errno != ENOENT) return -1;
+    FILE *w = fopen(tmp, "w");
+    if (!w) {
+        if (f) fclose(f);
+        return -1;
+    }
+    char line[CONFIG_LINE_SIZE];
     size_t klen = strlen(key);
+    int failed = 0, newline = 1;
     if (f) {
-        char buf[1024];
-        while (n < 512 && fgets(buf, sizeof(buf), f)) {
-            if (strncmp(buf, key, klen) == 0 && buf[klen] == '=') {
-                char tmp[1024];
-                snprintf(tmp, sizeof(tmp), "%s=%s\n", key, val);
-                lines[n++] = strdup(tmp);
-                replaced = 1;
-            } else {
-                lines[n++] = strdup(buf);
+        while (fgets(line, sizeof(line), f)) {
+            if (!strchr(line, '\n') && !feof(f)) {
+                failed = 1;
+                break;
             }
+            if (!strncmp(line, key, klen) && line[klen] == '=') continue;
+            if (fputs(line, w) == EOF) failed = 1;
+            newline = strchr(line, '\n') != NULL;
         }
-        fclose(f);
+        if (ferror(f)) failed = 1;
+        if (fclose(f)) failed = 1;
     }
-    if (!replaced && n < 512) {
-        char tmp[1024];
-        snprintf(tmp, sizeof(tmp), "%s=%s\n", key, val);
-        lines[n++] = strdup(tmp);
-    }
-    /* write to a temp file and rename, so a crash mid-write can't truncate config */
-    FILE *w = fopen(CFG_FILE ".tmp", "w");
-    if (w) {
-        for (int i = 0; i < n; i++) fputs(lines[i], w);
-        fclose(w);
-        rename(CFG_FILE ".tmp", CFG_FILE);
-    }
-    for (int i = 0; i < n; i++) free(lines[i]);
+    if (fprintf(w, "%s%s=%s\n", newline ? "" : "\n", key, val) < 0) failed = 1;
+    if (fclose(w)) failed = 1;
+    if (!failed && rename(tmp, CFG_FILE) == 0) return 0;
+    remove(tmp);
+    return -1;
 }
 
 /* ---- boot-combo escape ---- */
 static int boot_escape(input_t *in, const config_t *c) {
     long deadline = now_ms() + (long)c->escape_window_sec * 1000L;
     int consec = 0;
-    while (now_ms() < deadline && !g_stop) {
+    while (now_ms() < deadline && !stop_requested()) {
         if (input_key_down(in, c->escape_key)) {
             if (++consec >= 3) return 1; /* ~held, not a stray blip */
         } else {
@@ -67,6 +64,26 @@ static int boot_escape(input_t *in, const config_t *c) {
         usleep(200 * 1000);
     }
     return 0;
+}
+
+static void emergency_recovery(const config_t *cfg) {
+    int fd = open(PAUSED_FILE, O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd < 0)
+        log_msg("ERROR: cannot persist pause, stopping after recovery");
+    else
+        close(fd);
+    log_msg("boot-escape: paused, restoring packages and Developer Options");
+    act_unlock_emergency(cfg);
+    if (fd < 0) g_stop = 1;
+}
+
+static void request_lock(const config_t *cfg) {
+    if (stop_requested()) return;
+    if (access(PAUSED_FILE, F_OK) == 0) {
+        log_msg("paused: ignored lock request");
+        return;
+    }
+    act_lock(cfg);
 }
 
 /* ---- record mode ---- */
@@ -81,8 +98,10 @@ static void write_rec_result(const char *id, const char *status, const char *kv_
     if (id && id[0]) fprintf(rf, "id=%s\n", id);
     fprintf(rf, "status=%s\n", status);
     if (kv_line && kv_line[0]) fprintf(rf, "%s\n", kv_line);
-    fclose(rf);
-    rename(REC_RESULT ".tmp", REC_RESULT);
+    if (fclose(rf) || rename(REC_RESULT ".tmp", REC_RESULT)) {
+        remove(REC_RESULT ".tmp");
+        log_msg("record: failed to publish result");
+    }
 }
 
 /* Called when the ctl inotify fd is readable during a record grab: drain the pending
@@ -123,6 +142,8 @@ static int record_cancel_requested(int cfd, const char *id) {
    Grabs input and captures a pattern, while also watching the ctl inotify fd so an
    `action=cancel` request can abort the grab mid-recording (the WebUI "Stop" button). */
 static void do_record(input_t *in, const char *action, const char *id) {
+    config_t tmp;
+    config_load(&tmp);
     log_msg("record: start (%s) — grabbing input", action);
     input_grab(in, 1);
 
@@ -136,70 +157,64 @@ static void do_record(input_t *in, const char *action, const char *id) {
     int n = 0;
     int cancelled = 0;
 
-    /* wait up to 15s for the first press, then end after 1.5s of inactivity */
-    long deadline = now_ms() + 15000;
+    int idle_ms = tmp.hold_ms + 500;
+    if (idle_ms < 1500) idle_ms = 1500;
+    int held = 0;
+    unsigned char down[KEYSPACE] = {0};
+    long start = now_ms();
+    long deadline = start + 15000;
+    const long hard_stop = start + 21000; /* bound even a stuck key or a noisy fd */
     struct pollfd pfd[MAX_INPUT_FDS + 1];
 
-    while (n < MAX_REC_EVENTS && !g_stop) {
-        int np = 0;
-        for (int i = 0; i < in->nfds; i++) {
-            pfd[np].fd = in->fds[i];
-            pfd[np].events = POLLIN;
-            pfd[np].revents = 0;
-            np++;
-        }
-        int ctl_idx = -1;
-        if (cfd >= 0) {
-            pfd[np].fd = cfd;
-            pfd[np].events = POLLIN;
-            pfd[np].revents = 0;
-            ctl_idx = np;
-            np++;
-        }
-
-        int to = (int)(deadline - now_ms());
-        if (to < 0) to = 0;
-        int r = poll(pfd, np, to);
+    while (n < MAX_REC_EVENTS && !stop_requested()) {
+        long now = now_ms();
+        if (now >= deadline) break;
+        input_retry(in, 1);
+        int np = in->nfds;
+        for (int i = 0; i < np; i++) pfd[i] = (struct pollfd){in->fds[i], POLLIN, 0};
+        if (cfd >= 0) pfd[np++] = (struct pollfd){cfd, POLLIN, 0};
+        int to = (int)(deadline - now);
+        int r = poll(pfd, np, to < 500 ? to : 500);
         if (r < 0) {
             if (errno == EINTR) continue;
+            cancelled = 1;
             break;
         }
-        if (r == 0) break; /* first-press or inactivity timeout */
-
-        if (ctl_idx >= 0 && (pfd[ctl_idx].revents & POLLIN)) {
-            if (record_cancel_requested(cfd, id)) {
-                cancelled = 1;
-                break;
+        if (cfd >= 0 && (pfd[np - 1].revents & POLLIN) && record_cancel_requested(cfd, id)) {
+            cancelled = 1;
+            break;
+        }
+        for (int i = in->nfds - 1; i >= 0 && n < MAX_REC_EVENTS; i--) {
+            rawev_t ev;
+            int result = input_read_event(in, i, pfd[i].revents, &ev);
+            if (result == INPUT_LOST) {
+                /* A missing release would turn a partial capture into a different combo. */
+                if (n) {
+                    n = held = 0;
+                    memset(down, 0, sizeof(down));
+                    deadline = hard_stop;
+                }
+                if (!in->nfds) cancelled = 1;
+            } else if (result == INPUT_KEY && down[ev.key] != ev.dir) {
+                down[ev.key] = ev.dir;
+                held += ev.dir ? 1 : -1;
+                evs[n++] = ev;
+                deadline = held ? hard_stop : now_ms() + idle_ms;
+                if (deadline > hard_stop) deadline = hard_stop;
             }
         }
-
-        int got = 0;
-        for (int i = 0; i < in->nfds; i++) {
-            if (!(pfd[i].revents & POLLIN)) continue;
-            int key, dir;
-            if (input_read_event(in->fds[i], &key, &dir)) {
-                evs[n].key = key;
-                evs[n].dir = dir;
-                evs[n].t = now_ms();
-                n++;
-                got = 1;
-                if (n >= MAX_REC_EVENTS) break;
-            }
-        }
-        if (got) deadline = now_ms() + 1500; /* reset inactivity window after each event */
+        if (cancelled) break;
     }
 
     input_grab(in, 0);
     if (cfd >= 0) close(cfd);
 
-    if (cancelled) {
+    if (cancelled || held || stop_requested()) {
         write_rec_result(id, "cancelled", NULL);
         log_msg("record: cancelled (%s) -> kept previous pattern", action);
         return;
     }
 
-    config_t tmp;
-    config_load(&tmp);
     pattern_t pat;
     pattern_record_normalize(evs, n, tmp.hold_ms, &pat);
 
@@ -213,11 +228,27 @@ static void do_record(input_t *in, const char *action, const char *id) {
         return;
     }
 
-    char s[512];
+    char s[PATTERN_SIZE];
     pattern_to_string(&pat, s, sizeof(s));
-    config_write_kv(key_name_cfg, s);
+    if (!id || !id[0]) {
+        /* Re-read after the grab in case settings changed during recording. */
+        config_load(&tmp);
+        const pattern_t *other = !strcmp(action, "record_lock") ? &tmp.unlock_pat : &tmp.lock_pat;
+        char opposite[PATTERN_SIZE];
+        pattern_to_string(other, opposite, sizeof(opposite));
+        if (!strcmp(s, opposite)) {
+            log_msg("record: Lock and Unlock combos must differ");
+            write_rec_result(id, "error", NULL);
+            return;
+        }
+        if (config_write_kv(key_name_cfg, s)) {
+            log_msg("record: config write failed");
+            write_rec_result(id, "error", NULL);
+            return;
+        }
+    }
 
-    char kv[600];
+    char kv[CONFIG_LINE_SIZE];
     snprintf(kv, sizeof(kv), "%s=%s", key_name_cfg, s);
     write_rec_result(id, "ok", kv);
 
@@ -255,16 +286,17 @@ static void handle_request(input_t *in, int *dirty) {
 
     if (!strcmp(action, "record_lock") || !strcmp(action, "record_unlock")) {
         do_record(in, action, id[0] ? id : NULL);
-        *dirty = 1;
+        if (!id[0]) *dirty = 1;
     }
     /* action=cancel arriving outside a grab is a no-op (handled inline in do_record). */
 }
 
 /* ---- ctl handling ---- */
 static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *ml, matcher_t *mu,
-                                 int *dirty) {
+                                 autolock_t *al) {
+    int dirty = 0, lock_now = 0;
     char buf[4096];
-    for (;;) {
+    while (!stop_requested()) {
         ssize_t len = read(ifd, buf, sizeof(buf));
         if (len <= 0) break;
         for (char *p = buf; p < buf + len;) {
@@ -273,23 +305,23 @@ static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *m
                 const char *nm = e->name;
                 int handled = 1;
                 if (!strcmp(nm, "reload")) {
-                    *dirty = 1;
+                    dirty = 1;
                 } else if (!strcmp(nm, "lock_now")) {
-                    act_lock(c);
+                    lock_now = 1;
                 } else if (!strcmp(nm, "request")) {
                     /* WebUI record handshake: content carries id + action */
-                    handle_request(in, dirty);
+                    handle_request(in, &dirty);
                 } else if (!strcmp(nm, "record_lock")) {
                     do_record(in, "record_lock", NULL);
-                    *dirty = 1;
+                    dirty = 1;
                 } else if (!strcmp(nm, "record_unlock")) {
                     do_record(in, "record_unlock", NULL);
-                    *dirty = 1;
+                    dirty = 1;
                 } else {
                     handled = 0;
                 }
                 /* Consume (delete) only recognized signal files. Never remove an
-                   unrecognized name — in particular the WebUI's `request.tmp`, which
+                   unrecognized name — in particular the WebUI's `request.ui.tmp`, which
                    gets an IN_CLOSE_WRITE before its `mv` into place: deleting it here
                    would race the rename and silently break recording. */
                 if (handled) {
@@ -301,26 +333,15 @@ static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *m
             p += sizeof(struct inotify_event) + e->len;
         }
     }
-    if (*dirty) {
+    if (dirty) {
         config_load(c);
         matcher_init(ml, &c->lock_pat, c->hold_ms);
         matcher_init(mu, &c->unlock_pat, c->hold_ms);
-        *dirty = 0;
+        autolock_init(al);
         log_msg("config reloaded (%d pkgs)", c->npkgs);
     }
-}
-
-/* ---- auto-lock housekeeping (best-effort; refine on device) ---- */
-static int screen_awake(void) {
-    char out[64];
-    FILE *p = popen("dumpsys power 2>/dev/null | grep -o 'mWakefulness=[A-Za-z]*' | head -n1", "r");
-    out[0] = 0;
-    if (p) {
-        if (fgets(out, sizeof(out), p)) {
-        }
-        pclose(p);
-    }
-    return strstr(out, "Awake") != NULL;
+    /* A batch can contain both requests, in either order. */
+    if (lock_now) request_lock(c);
 }
 
 int main(void) {
@@ -336,17 +357,11 @@ int main(void) {
     log_msg("config: %d pkgs, hold_ms=%d", cfg.npkgs, cfg.hold_ms);
 
     input_t in;
-    if (input_open(&in) <= 0) {
-        log_msg("ERROR: no input devices with power/volume keys found");
-        return 1;
+    while (input_open(&in) <= 0) {
+        if (stop_requested()) return 0;
+        sleep(1);
     }
     log_msg("opened %d input device(s)", in.nfds);
-
-    /* boot-combo escape */
-    if (boot_escape(&in, &cfg)) {
-        log_msg("boot-escape: %s held -> unlocking all", key_name(cfg.escape_key));
-        act_unlock(&cfg);
-    }
 
     int ifd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     /* IN_CLOSE_WRITE catches `: > ctl/<name>` (CLI name-signals); IN_MOVED_TO catches the
@@ -355,16 +370,25 @@ int main(void) {
        (e.g. a stray 15s record grab that overwrote a good pattern). */
     if (ifd >= 0) inotify_add_watch(ifd, CTL_DIR, IN_MOVED_TO | IN_CLOSE_WRITE);
 
+    /* Watch before the escape window so Save & apply during startup isn't lost. */
+    if (boot_escape(&in, &cfg)) {
+        emergency_recovery(&cfg);
+        /* Discard the escape press so it cannot also trigger an unlock command. */
+        input_close(&in);
+        input_open(&in);
+    }
+    if (access(PAUSED_FILE, F_OK) == 0) log_msg("paused until Resume or Save & apply");
+
     matcher_t ml, mu;
     matcher_init(&ml, &cfg.lock_pat, cfg.hold_ms);
     matcher_init(&mu, &cfg.unlock_pat, cfg.hold_ms);
 
-    int dirty = 0;
     autolock_t al;
     autolock_init(&al);
 
     struct pollfd pfd[MAX_INPUT_FDS + 1];
-    while (!g_stop) {
+    while (!stop_requested()) {
+        input_retry(&in, 0);
         int np = 0;
         for (int i = 0; i < in.nfds; i++) {
             pfd[np].fd = in.fds[i];
@@ -382,42 +406,45 @@ int main(void) {
         }
 
         /* with auto-lock on, wake in time for the next (rate-limited) screen probe */
-        int r = poll(pfd, np, autolock_poll_timeout(&al, &cfg, now_ms(), 5000));
+        int r = poll(pfd, np, autolock_poll_timeout(&al, &cfg, boottime_ms(), 1000));
         if (r < 0) {
             if (errno == EINTR) continue;
             break;
         }
 
-        long t = now_ms();
-
+        if (stop_requested()) break;
         if (r > 0) {
-            for (int i = 0; i < in.nfds; i++) {
-                if (!(pfd[i].revents & POLLIN)) continue;
-                int key, dir;
-                if (input_read_event(in.fds[i], &key, &dir)) {
-                    if (matcher_feed(&ml, key, dir, t)) {
+            for (int i = in.nfds - 1; i >= 0; i--) {
+                rawev_t ev;
+                int result = input_read_event(&in, i, pfd[i].revents, &ev);
+                if (result == INPUT_LOST) {
+                    matcher_init(&ml, &cfg.lock_pat, cfg.hold_ms);
+                    matcher_init(&mu, &cfg.unlock_pat, cfg.hold_ms);
+                } else if (result == INPUT_KEY) {
+                    if (matcher_feed(&ml, ev.key, ev.dir, ev.t)) {
                         log_msg("lock pattern matched");
-                        act_lock(&cfg);
-                    }
-                    if (matcher_feed(&mu, key, dir, t)) {
+                        request_lock(&cfg);
+                    } else if (matcher_feed(&mu, ev.key, ev.dir, ev.t)) {
                         log_msg("unlock pattern matched");
                         act_unlock(&cfg);
                     }
                 }
             }
             if (ifd_idx >= 0 && (pfd[ifd_idx].revents & POLLIN)) {
-                drain_ctl_and_handle(ifd, &in, &cfg, &ml, &mu, &dirty);
+                drain_ctl_and_handle(ifd, &in, &cfg, &ml, &mu, &al);
             }
         }
 
         /* auto-lock housekeeping. screen_awake() spawns `dumpsys power` (~100+ ms) and
            the loop wakes on every key down/up, so it's rate-limited (autolock.c):
            otherwise each press of a combo pays that cost before the next is read. */
-        if (autolock_probe_due(&al, &cfg, t)) {
-            int why = autolock_step(&al, &cfg, screen_awake(), t);
+        if (autolock_probe_due(&al, &cfg, boottime_ms())) {
+            int awake = screen_awake();
+            long t = boottime_ms();
+            int why = autolock_step(&al, &cfg, awake, t);
             if (why != AUTOLOCK_NONE) {
                 log_msg("auto-lock: %s", why == AUTOLOCK_SCREENOFF ? "screen off" : "timeout");
-                act_lock(&cfg);
+                request_lock(&cfg);
             }
         }
     }

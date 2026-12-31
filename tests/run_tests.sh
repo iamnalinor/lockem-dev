@@ -18,13 +18,22 @@ build_and_run() {
   "$out"
 }
 
-build_and_run "$HERE/run_pattern" "$HERE/test_pattern.c" "$SRC/pattern.c" "$SRC/config.c"
+ACT_DIR="$(mktemp -d)"
+trap 'rm -rf "$ACT_DIR"' EXIT
+
+build_and_run "$HERE/run_pattern" "$HERE/test_pattern.c" "$SRC/pattern.c" "$SRC/config.c" "$SRC/util.c"
 build_and_run "$HERE/run_pkgname" "$HERE/test_pkgname.c" "$SRC/pkgname.c"
-build_and_run "$HERE/run_config" "$HERE/test_config.c" "$SRC/config.c"
+build_and_run "$HERE/run_config" "-DLOCKEM_DIR=\"$ACT_DIR\"" "$HERE/test_config.c" "$SRC/config.c" "$SRC/util.c"
 build_and_run "$HERE/run_autolock" "$HERE/test_autolock.c" "$SRC/autolock.c"
 
 # actions.c against fake pm/am/settings/cmd/su in a throwaway LOCKEM_DIR
-ACT_DIR="$(mktemp -d)"
-trap 'rm -rf "$ACT_DIR"' EXIT
 build_and_run "$HERE/run_actions" "-DLOCKEM_DIR=\"$ACT_DIR\"" "$HERE/test_actions.c" \
   "$SRC/actions.c" "$SRC/util.c" "$SRC/pkgname.c"
+
+build_and_run "$HERE/run_daemon" "-DLOCKEM_DIR=\"$ACT_DIR\"" "$HERE/test_daemon.c" \
+  "$SRC/input.c" "$SRC/config.c" "$SRC/pattern.c" "$SRC/actions.c" "$SRC/autolock.c" \
+  "$SRC/pkgname.c" "$SRC/util.c" -Wl,--wrap=ioctl,--wrap=rename
+
+bash "$HERE/test_scripts.sh"
+node --check "$HERE/../webroot/app.js"
+node "$HERE/test_webui.js"

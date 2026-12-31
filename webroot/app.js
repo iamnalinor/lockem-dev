@@ -6,11 +6,10 @@
 
    App labels + icons come from a small helper (bin/labeldump.dex) run via
    app_process (the mechanism pm/am use) — a plain shell can't call PackageManager.
-   Icons are rendered to a root-only cache and read back as base64 (the WebView,
-   running as an app uid, cannot read /data/adb directly). If the helper is absent
-   or fails, the list falls back to package names with no icons. */
+   Without the helper, the list falls back to package names. */
 
 const DIR = "/data/adb/lockem";
+const PAUSED = DIR + "/paused";
 const CFG = DIR + "/config";
 const PKG = DIR + "/packages.list";
 const CTL = DIR + "/ctl";
@@ -54,7 +53,7 @@ function sh(cmd) {
       const cb = "__lockem_cb_" + cbSeq++;
       window[cb] = (errno, stdout, stderr) => {
         delete window[cb];
-        resolve({ errno: Number(errno) || 0, stdout: stdout || "", stderr: stderr || "" });
+        resolve({ errno: Number(errno), stdout: stdout || "", stderr: stderr || "" });
       };
       try {
         ksu.exec(cmd, "{}", cb);
@@ -84,7 +83,7 @@ async function writeFile(path, content) {
   // base64 payload is [A-Za-z0-9+/=] only, safe to pass unquoted.
   // Write to a temp file and rename, so a crash mid-write can't truncate the
   // real file (a half-written packages.list would silently drop apps on unlock).
-  const tmp = path + ".tmp";
+  const tmp = path + ".ui.tmp";
   const r = await sh(
     "echo " + b64(content) + " | base64 -d > " + shq(tmp) + " && mv -f " + shq(tmp) + " " + shq(path)
   );
@@ -102,23 +101,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---- unsaved-changes tracking ------------------------------------------- */
 let dirty = false;
+let revision = 0;
+let configReady = false;
+let packagesReady = false;
+let saving = false;
+
+function updateSaveBar() {
+  $("#unsaved").hidden = !dirty;
+  $("#save").disabled = !dirty || saving || !configReady || !packagesReady || recording;
+  $("#save").textContent = saving ? "Saving…" : "Save & apply";
+}
 function markDirty() {
-  if (dirty) return;
+  revision++;
   dirty = true;
-  const b = $("#save");
-  if (b) b.disabled = false;
-  const u = $("#unsaved");
-  if (u) u.hidden = false;
-  const s = $("#savestatus");
-  if (s) s.textContent = "";
+  updateSaveBar();
 }
-function markClean() {
-  dirty = false;
-  const b = $("#save");
-  if (b) b.disabled = true;
-  const u = $("#unsaved");
-  if (u) u.hidden = true;
-}
+window.addEventListener("beforeunload", (event) => {
+  if (!dirty) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 
 /* ---- recipe model ------------------------------------------------------- */
 // a recipe is an array of { type, key }
@@ -156,7 +158,9 @@ function renderRecipe(kind) {
     const span = document.createElement("span");
     span.className = "tok";
     span.textContent = (KEY_LABEL[t.key] || t.key) + " " + t.type;
-    const x = document.createElement("b");
+    const x = document.createElement("button");
+    x.type = "button";
+    x.setAttribute("aria-label", "Remove " + span.textContent);
     x.textContent = "×";
     x.title = "remove";
     x.addEventListener("click", () => {
@@ -221,6 +225,11 @@ function initSegmented() {
 
 async function loadConfig() {
   const r = await sh("cat " + shq(CFG) + " 2>/dev/null");
+  if (r.errno !== 0) {
+    $("#config-error").hidden = !HAS_BRIDGE;
+    return;
+  }
+  configReady = true;
   const cfg = {};
   r.stdout.split("\n").forEach((line) => {
     line = line.trim();
@@ -236,6 +245,8 @@ async function loadConfig() {
   NUM_OPTS.forEach((k) => {
     const el = $("#" + k);
     if (el && cfg[k] != null && cfg[k] !== "") el.value = cfg[k];
+    if (el && k === "autolock_timeout_min") el.value = Math.max(1, Math.min(1440, Number(el.value) || 1));
+    if (el && k === "escape_window_sec") el.value = Math.max(2, Math.min(30, Number(el.value) || 2));
   });
   if (cfg.escape_key && $("#escape_key")) $("#escape_key").value = cfg.escape_key;
   if ($("#lock_cmd")) $("#lock_cmd").value = cfg.lock_cmd || "";
@@ -273,6 +284,9 @@ function buildConfig() {
 
 /* ---- packages ----------------------------------------------------------- */
 let showSystem = false;
+let draftSelected = null;
+let loadSequence = 0;
+const systemPackages = new Set();
 
 // Resolve the (possibly repackaged/hidden) Magisk manager package name so we can
 // group it under Magisk-related even when it has a random id.
@@ -312,45 +326,90 @@ async function resolveLabels(names) {
   return labels;
 }
 
+// Kept in sync with src/pkgname.c by tests/test_webui.js. The daemon checks
+// roles again when locking because the user can change defaults at any time.
+const BLOCKLIST = new Set([
+  "android", "com.android.systemui", "com.android.settings", "com.android.launcher3",
+  "com.google.android.apps.nexuslauncher", "com.google.android.gms", "com.android.phone",
+  "com.android.shell",
+]);
+
+async function rolePackages(command, fallback) {
+  const r = await sh("timeout 15 " + command + " 2>/dev/null");
+  const names = r.errno === 0 ? r.stdout.split(/[,\r\n]/)
+    .map((s) => s.split("/", 1)[0].trim())
+    .filter((name) => /^[A-Za-z0-9._]{1,159}$/.test(name) && name !== "null") : [];
+  return names.length || !fallback ? names : rolePackages(fallback);
+}
+
+async function protectedPackages() {
+  const [home, keyboard, dialer] = await Promise.all([
+    rolePackages("cmd role get-role-holders --user 0 android.app.role.HOME",
+      "pm resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME"),
+    rolePackages("settings --user 0 get secure default_input_method"),
+    rolePackages("cmd role get-role-holders --user 0 android.app.role.DIALER", "cmd telecom get-default-dialer"),
+  ]);
+  const roles = new Map(Array.from(BLOCKLIST, (name) => [name, "System"]));
+  home.forEach((name) => roles.set(name, "Launcher"));
+  keyboard.forEach((name) => roles.set(name, "Keyboard"));
+  dialer.forEach((name) => roles.set(name, "Dialer"));
+  return roles;
+}
+
 async function loadPackages() {
   const box = $("#pkglist");
-  box.textContent = "loading…";
-  const [inst, selected, sys, hidden] = await Promise.all([
-    sh("pm list packages -3 2>/dev/null | sed 's/^package://' | sort"),
+  const sequence = ++loadSequence;
+  packagesReady = false;
+  updateSaveBar();
+  box.textContent = "Loading apps…";
+  const [inst, selected, sys, hidden, protectedApps] = await Promise.all([
+    sh("timeout 15 pm list packages -3 --user 0 2>/dev/null"),
     sh("cat " + shq(PKG) + " 2>/dev/null"),
     showSystem
-      ? sh("pm list packages -s 2>/dev/null | sed 's/^package://' | sort")
-      : Promise.resolve({ stdout: "" }),
+      ? sh("timeout 15 pm list packages -s --user 0 2>/dev/null")
+      : Promise.resolve({ errno: 0, stdout: "" }),
     magiskHiddenPkg(),
+    protectedPackages(),
   ]);
+  if (sequence !== loadSequence) return;
+  if ([inst, selected, sys].some((r) => r.errno !== 0)) {
+    box.textContent = "Couldn’t load apps. Refresh the list before saving.";
+    return;
+  }
 
-  const sel = new Set(
-    selected.stdout.split("\n").map((s) => s.trim()).filter((s) => s && s[0] !== "#")
-  );
+  if (draftSelected === null || !dirty) {
+    draftSelected = new Set(
+      selected.stdout.split("\n").map((s) => s.trim()).filter((s) => s && s[0] !== "#")
+    );
+  }
   const magiskSet = new Set(MAGISK_PKGS);
   if (hidden) magiskSet.add(hidden);
 
-  // name -> isSystem
-  const all = new Map();
-  inst.stdout.split("\n").map((s) => s.trim()).filter(Boolean).forEach((n) => all.set(n, false));
-  sys.stdout.split("\n").map((s) => s.trim()).filter(Boolean).forEach((n) => {
-    if (!all.has(n)) all.set(n, true);
+  // Parse here so a successful sort/sed cannot hide a pm failure.
+  const packages = (r) => r.stdout.split("\n")
+    .map((s) => s.trim().replace(/^package:/, "")).filter((s) => /^[A-Za-z0-9._]+$/.test(s));
+  const all = new Set(packages(inst));
+  packages(sys).forEach((name) => {
+    systemPackages.add(name);
+    all.add(name);
   });
-  // keep any selected package even if pm didn't list it (e.g. already hidden)
-  sel.forEach((n) => {
-    if (!all.has(n)) all.set(n, false);
-  });
-  if (hidden && !all.has(hidden)) all.set(hidden, false);
+  // Keep checked packages even when already hidden or filtered out.
+  draftSelected.forEach((name) => all.add(name));
+  if (hidden) all.add(hidden);
 
   const names = Array.from(all.keys()).sort();
 
   // real labels (best-effort; icons are rendered to webroot and loaded by URL below)
   const labels = await resolveLabels(names);
 
+  if (sequence !== loadSequence) return;
+  packagesReady = true;
+  updateSaveBar();
   state.pkgs = names.map((name) => ({
     name,
-    checked: sel.has(name),
-    system: all.get(name),
+    checked: draftSelected.has(name),
+    protection: protectedApps.get(name),
+    system: systemPackages.has(name),
     magisk: magiskSet.has(name),
     label: labels[name] || "",
   }));
@@ -367,29 +426,34 @@ function sortName(p) {
 }
 
 function pkgRow(p) {
-  const row = document.createElement("label");
+  const row = document.createElement(p.protection ? "div" : "label");
   row.className = "pkg" + (p.system ? " sys" : "");
 
   const cb = document.createElement("input");
   cb.type = "checkbox";
   cb.checked = p.checked;
+  cb.disabled = Boolean(p.protection);
   cb.addEventListener("change", () => {
-    if (cb.checked && p.magisk) {
-      let ok = true;
+    if (p.protection) {
+      cb.checked = p.checked;
+      return;
+    }
+    if (cb.checked && (p.system || p.magisk)) {
+      let ok = false;
       try {
-        ok = confirm(
-          'Lock Magisk-related app "' + p.name + '"?\n\n' +
-            "Hiding your root manager / WebUI host is risky: you may lose the config UI " +
-            "and new su prompts until you unlock."
-        );
+        ok = confirm(p.magisk
+          ? 'Hide "' + p.name + '"?\n\nYou may lose the WebUI and new root prompts until you unlock.'
+          : 'Hide system app "' + p.name + '"?\n\nDisabling a system app can interrupt essential phone functions.');
       } catch (e) {
-        ok = true; // host without confirm() — the section warning already stands
+        ok = false;
       }
       if (!ok) {
         cb.checked = false;
         return;
       }
     }
+    if (cb.checked) draftSelected.add(p.name);
+    else draftSelected.delete(p.name);
     p.checked = cb.checked;
     markDirty();
   });
@@ -425,10 +489,31 @@ function pkgRow(p) {
   row.appendChild(cb);
   row.appendChild(icon);
   row.appendChild(text);
+  if (p.protection) {
+    cb.setAttribute("aria-label", main.textContent + ", protected");
+    const note = document.createElement("span");
+    note.className = "pkg-protected";
+    note.textContent = "Protected · " + p.protection;
+    text.appendChild(note);
+    // Keep an older selection recoverable until explicitly removed.
+    if (p.checked) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", () => {
+        draftSelected.delete(p.name);
+        p.checked = false;
+        markDirty();
+        renderPackages();
+      });
+      row.appendChild(remove);
+    }
+  }
   return row;
 }
 
 function renderPackages() {
+  if (!packagesReady) return;
   const box = $("#pkglist");
   const filter = $("#pkg-filter").value.trim().toLowerCase();
   box.innerHTML = "";
@@ -472,17 +557,33 @@ function renderPackages() {
   if (!total) box.textContent = state.pkgs.length ? "no matches" : "no apps found";
 }
 
-function selectedPackages() {
-  return state.pkgs.filter((p) => p.checked).map((p) => p.name);
+function hasPrivateSpace(dump) {
+  let users = false, profile = false, owner = false, privateType = false;
+  for (const raw of dump.split(/[\r\n]+/)) {
+    let line = raw.trim();
+    if (!line) continue;
+    if (!users) {
+      users = line === "Users:";
+      continue;
+    }
+    if (!/^[ \t]/.test(raw)) break;
+    if (line.startsWith("UserInfo{")) {
+      profile = /^UserInfo\{[1-9]\d{0,8}:.*\}/.test(line);
+      owner = privateType = false;
+      line = line.slice(line.lastIndexOf("}") + 1);
+    }
+    if (!profile) continue;
+    if (/(?:^|\s)(?:parentId|parent|profileGroupId|profile group)\s*[:=]\s*0(?:\s|$)/i.test(line)) owner = true;
+    const type = line.match(/(?:^|\s)type\s*[:=]\s*(\S+)/i);
+    if (type && type[1] === "android.os.usertype.profile.PRIVATE") privateType = true;
+    if (owner && privateType) return true;
+  }
+  return false;
 }
 
-// Hide the "Lock Private Space" option on devices with no Private Space profile.
 async function hidePrivateSpaceIfAbsent() {
-  const row = $("#row_private_space");
-  if (!row) return;
-  const r = await sh("pm list users 2>/dev/null");
-  // use display (not the `hidden` attr): `label { display:block }` overrides [hidden]
-  row.style.display = /[Pp]rivate/.test(r.stdout) ? "" : "none";
+  const r = await sh("timeout 15 dumpsys user 2>/dev/null");
+  $("#row_private_space").hidden = r.errno !== 0 || !hasPrivateSpace(r.stdout);
 }
 
 /* ---- recording (request/response handshake with the daemon) ------------- */
@@ -495,6 +596,7 @@ async function record(kind) {
     return;
   }
   recording = true;
+  updateSaveBar();
   const btn = $('.rec[data-kind="' + kind + '"]');
   const status = $("#recstatus-" + kind);
   const origLabel = btn.textContent;
@@ -513,6 +615,7 @@ async function record(kind) {
     btn.setAttribute("aria-pressed", "false");
     btn.textContent = origLabel;
     recording = false;
+    updateSaveBar();
     recordId = null;
     status.textContent = "couldn't start recording — write failed";
     return;
@@ -532,11 +635,13 @@ async function record(kind) {
     pattern = pm ? pm[1].trim() : "";
     break;
   }
+  if (resStatus === null) await stopRecord();
   await sh("rm -f " + shq(RESULT));
 
   btn.setAttribute("aria-pressed", "false");
   btn.textContent = origLabel;
   recording = false;
+  updateSaveBar();
   recordId = null;
 
   if (resStatus === null) {
@@ -552,10 +657,14 @@ async function record(kind) {
     status.textContent = "nothing recorded — kept previous";
     return;
   }
+  if (resStatus !== "ok" || !pattern) {
+    status.textContent = "Recording failed. Previous combo kept.";
+    return;
+  }
   state[kind] = parseRecipe(pattern);
   renderRecipe(kind);
   markDirty();
-  status.textContent = state[kind].length ? "captured" : "nothing recorded";
+  status.textContent = "Recorded as a draft";
 }
 
 // Stop an in-progress recording: send a cancel request for the active id. The
@@ -609,8 +718,8 @@ async function debugLock() {
     toast("No root bridge.");
     return;
   }
-  await sh("lockem lock");
-  toast("Lock signalled.");
+  const r = await sh("lockem lock");
+  toast(r.errno === 0 ? "Lock requested." : "Couldn’t request lock. Check daemon status.");
   refreshDaemon();
 }
 async function debugUnlock() {
@@ -618,45 +727,71 @@ async function debugUnlock() {
     toast("No root bridge.");
     return;
   }
-  await sh("lockem unlock"); // self-contained; works even if the daemon is down
-  toast("Unlocked all packages.");
+  const r = await sh("lockem unlock");
+  toast(r.errno === 0 ? "Unlocked all packages." : "Unlock incomplete. Check the log and retry.");
 }
 
 /* ---- status + save ------------------------------------------------------ */
 async function refreshDaemon() {
   const el = $("#daemon");
-  const r = await sh("pgrep -f " + shq(DAEMON) + " >/dev/null 2>&1 && echo up || echo down");
+  const r = await sh("pgrep -f " + shq("^" + DAEMON + "$") + " >/dev/null 2>&1 && echo up || echo down");
+  const paused = await sh("test -f " + shq(PAUSED));
+  $("#paused").hidden = paused.errno !== 0;
+  $("#dbg-lock").disabled = paused.errno === 0;
   const up = r.stdout.trim() === "up";
   el.textContent = "daemon: " + (up ? "running" : "not running");
   el.className = "badge " + (up ? "ok" : "bad");
 }
 
-async function save() {
-  if (!HAS_BRIDGE) {
-    toast("No root bridge — cannot save.");
-    return;
-  }
-  // Combos are the whole feature — never save an empty one (it would silently
-  // disable locking/unlocking).
-  if (!state.lock.length || !state.unlock.length) {
-    toast("Both Lock and Unlock combos are required — record or build them first.");
-    return;
-  }
-  const status = $("#savestatus");
-  status.textContent = "saving…";
+async function resume() {
+  // Signal before clearing the pause. A failed write must leave recovery active.
+  const r = await sh("mkdir -p " + shq(CTL) + " && : > " + shq(CTL + "/reload") +
+    " && rm -f " + shq(PAUSED));
+  if (r.errno !== 0) return false;
+  $("#paused").hidden = true;
+  $("#dbg-lock").disabled = false;
+  return true;
+}
 
-  const pkgText = selectedPackages().join("\n") + "\n";
-  const okCfg = await writeFile(CFG, buildConfig());
-  const okPkg = await writeFile(PKG, pkgText);
-  if (!okCfg || !okPkg) {
-    status.textContent = "save failed (permissions?)";
-    toast("Save failed — check root permissions.");
-    return;
+async function save() {
+  if (!HAS_BRIDGE) return toast("No root bridge. Cannot save.");
+  if (!configReady || !packagesReady) return toast("Load settings and apps before saving.");
+  if (saving || recording) return;
+  if (!state.lock.length || !state.unlock.length) return toast("Set both combos first.");
+  if (state.lock.length > 32 || state.unlock.length > 32) return toast("Each combo can have up to 32 actions.");
+  if (recipeToString(state.lock) === recipeToString(state.unlock)) {
+    return toast("Choose different Lock and Unlock combos.");
   }
-  await sh("mkdir -p " + shq(CTL) + " && : > " + shq(CTL + "/reload"));
-  markClean();
-  status.textContent = ""; // the toast is the confirmation
-  toast("Saved and applied.");
+  for (const kind of ["lock", "unlock"]) {
+    if (new TextEncoder().encode($("#" + kind + "_cmd").value).length > 511) {
+      return toast("The " + kind + " command exceeds 511 UTF-8 bytes.");
+    }
+  }
+  for (const id of NUM_OPTS) {
+    const field = $("#" + id);
+    if (field.checkValidity && (!field.value || !field.checkValidity())) {
+      const advanced = field.closest("details");
+      if (advanced) advanced.open = true;
+      field.focus();
+      return toast("Enter a value between " + field.min + " and " + field.max + ".");
+    }
+  }
+  if (draftSelected.size > 256) return toast("Select up to 256 apps.");
+  const version = revision;
+  saving = true;
+  updateSaveBar();
+  try {
+    const pkgText = Array.from(draftSelected).join("\n") + "\n";
+    if (!await writeFile(CFG, buildConfig()) || !await writeFile(PKG, pkgText)) {
+      return toast("Save incomplete. Check root permissions and retry.");
+    }
+    if (!await resume()) return toast("Saved to disk, but failed to signal daemon. Retry Save & apply.");
+    if (revision === version) dirty = false;
+    toast(dirty ? "Saved. Newer edits are still drafts." : "Saved and reload requested.");
+  } finally {
+    saving = false;
+    updateSaveBar();
+  }
 }
 
 /* ---- init --------------------------------------------------------------- */
@@ -672,10 +807,21 @@ async function init() {
   $("#refresh-pkgs").addEventListener("click", async () => {
     // explicit refresh also drops the icon cache so updated-app icons re-render
     if (HAS_BRIDGE) await sh("rm -rf " + shq(ICON_WEBDIR));
-    loadPackages();
+    await loadPackages();
   });
   $("#pkg-filter").addEventListener("input", renderPackages);
   $("#save").addEventListener("click", save);
+  $("#resume").addEventListener("click", async () => {
+    toast(await resume() ? "Locking resumed." : "Couldn’t resume. Check root permissions.");
+  });
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      document.body.style.setProperty("--bar-height", $("#unsaved").offsetHeight + "px");
+    }).observe($("#unsaved"));
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshDaemon();
+  });
 
   const sysToggle = $("#show-system");
   if (sysToggle)
@@ -690,7 +836,7 @@ async function init() {
     if (el) el.addEventListener("change", markDirty);
   });
   // text command inputs: also mark dirty on each keystroke
-  ["lock_cmd", "unlock_cmd"].forEach((id) => {
+  NUM_OPTS.concat(["lock_cmd", "unlock_cmd"]).forEach((id) => {
     const el = $("#" + id);
     if (el) el.addEventListener("input", markDirty);
   });
@@ -707,10 +853,9 @@ async function init() {
 
   refreshDaemon();
   await loadConfig();
-  await hidePrivateSpaceIfAbsent();
-  await loadPackages();
+  await Promise.all([hidePrivateSpaceIfAbsent(), loadPackages()]);
   loadLog();
-  markClean(); // freshly loaded state is clean
+  updateSaveBar();
 }
 
 document.addEventListener("DOMContentLoaded", init);

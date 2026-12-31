@@ -12,6 +12,12 @@
     <span id="daemon" class="badge">daemon: …</span>
   </header>
 
+  <section id="paused" hidden aria-labelledby="paused-title">
+    <h2 id="paused-title">Lockem paused after boot escape</h2>
+    <p>Locking is off. Resume with your saved settings or save your changes to start locking again.</p>
+    <button id="resume" type="button">Resume lockem</button>
+  </section>
+  <p class="warn" id="config-error" role="alert" hidden>Couldn’t read settings. Reopen the WebUI before saving.</p>
   <p class="note" id="bridge-warn" hidden>
     No root WebUI bridge detected (<code>ksu.exec</code>). Open this page from your
     root manager's WebUI (KsuWebUI / KernelSU / MMRL), not a plain browser.
@@ -19,14 +25,13 @@
 
   <section>
     <h2>Combos</h2>
-    <p class="hint">A combo is an ordered recipe of button actions. Record it by
-      pressing the buttons, or build it by hand below (no button presses needed).</p>
+    <p class="hint">Record a button sequence or build one by hand. New combos stay in draft until you save.</p>
 
     <div class="combo" data-kind="lock">
       <h3>Lock combo <small>(hides + disables apps)</small></h3>
       <div class="recipe" id="recipe-lock">—</div>
       <div class="row">
-        <button type="button" class="rec" data-kind="lock">Record (press buttons)</button>
+        <button type="button" class="rec" data-kind="lock">Record combo</button>
         <span class="rec-status" id="recstatus-lock"></span>
       </div>
       <details class="builder">
@@ -53,7 +58,7 @@
       <h3>Unlock combo <small>(restores apps)</small></h3>
       <div class="recipe" id="recipe-unlock">—</div>
       <div class="row">
-        <button type="button" class="rec" data-kind="unlock">Record (press buttons)</button>
+        <button type="button" class="rec" data-kind="unlock">Record combo</button>
         <span class="rec-status" id="recstatus-unlock"></span>
       </div>
       <details class="builder">
@@ -88,8 +93,7 @@
 
   <section>
     <h2>Apps to hide</h2>
-    <p class="hint">Checked apps are hidden + disabled on the lock combo and restored on
-      the unlock combo.</p>
+    <p class="hint">Unlock restores every checked app. <b>Unlock first before removing apps from the list.</b></p>
     <div class="row">
       <button id="refresh-pkgs" type="button" class="iconbtn" aria-label="Refresh list"
         title="Refresh list">↻</button>
@@ -112,7 +116,7 @@
     <label class="inline">Inactivity timeout (min):
       <input type="number" id="autolock_timeout_min" min="1" max="1440" value="5"></label>
     <label class="inline">Hold threshold (ms):
-      <input type="number" id="hold_ms" min="100" max="3000" step="50" value="500"></label>
+      <input type="number" id="hold_ms" min="100" max="3000" step="1" value="500"></label>
 
     <details class="builder">
       <summary>Advanced</summary>
@@ -120,7 +124,7 @@
       <p class="hint">Optional shell commands. The lock command runs after the built-in
         actions; the unlock command runs before them.</p>
       <label>On lock <small>(optional)</small>
-        <input type="text" id="lock_cmd" class="cmd-input" placeholder="e.g. input keyevent 26"
+        <input type="text" id="lock_cmd" class="cmd-input" maxlength="511" placeholder="e.g. input keyevent 26"
           autocomplete="off" spellcheck="false"></label>
       <div class="inline">Run as:
         <span class="segmented" id="lock_cmd_user" data-value="shell" role="group"
@@ -133,7 +137,7 @@
         what the command does.</p>
 
       <label>On unlock <small>(optional)</small>
-        <input type="text" id="unlock_cmd" class="cmd-input" placeholder=""
+        <input type="text" id="unlock_cmd" class="cmd-input" maxlength="511" placeholder=""
           autocomplete="off" spellcheck="false"></label>
       <div class="inline">Run as:
         <span class="segmented" id="unlock_cmd_user" data-value="shell" role="group"
@@ -153,9 +157,7 @@
         </select></label>
       <label class="inline">Boot-escape window (sec):
         <input type="number" id="escape_window_sec" min="2" max="30" value="6"></label>
-      <p class="hint">Hold the boot-escape key while the daemon starts (just after you
-        unlock the lock screen on boot) to unlock everything — recovery if you forget
-        the combo.</p>
+      <p class="hint">Hold this key just after the first PIN unlock after reboot. Lockem restores apps and Developer Options, skips the unlock command and pauses locking.</p>
     </details>
   </section>
 
@@ -168,13 +170,17 @@
     <pre id="logview" class="logview">—</pre>
   </section>
 
-  <div class="actions">
-    <button id="save" type="button" class="primary">Save &amp; apply</button>
-    <span id="unsaved" hidden>• unsaved changes</span>
-    <span id="savestatus"></span>
-  </div>
+  <footer id="unsaved" hidden>
+    <div class="actions">
+      <div role="status">
+        <strong>Unsaved changes</strong>
+        <span>Draft until you save</span>
+      </div>
+      <button id="save" type="button" class="primary" disabled>Save &amp; apply</button>
+    </div>
+  </footer>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <script src="app.js"></script>
 </body>

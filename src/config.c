@@ -36,7 +36,7 @@ static char *trim(char *s) {
 int pattern_parse(const char *s, pattern_t *p) {
     p->n = 0;
     if (!s) return 0;
-    char buf[512];
+    char buf[PATTERN_SIZE];
     strncpy(buf, s, sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = 0;
 
@@ -143,8 +143,15 @@ int config_load(config_t *c) {
 
     FILE *f = fopen(CFG_FILE, "r");
     if (f) {
-        char line[1024];
+        char line[CONFIG_LINE_SIZE];
         while (fgets(line, sizeof(line), f)) {
+            if (!strchr(line, '\n') && !feof(f)) {
+                int ch;
+                while ((ch = fgetc(f)) != EOF && ch != '\n') {
+                }
+                log_msg("WARNING: skipping oversized config line");
+                continue;
+            }
             char *l = trim(line);
             if (!*l || *l == '#') continue;
             char *eq = strchr(l, '=');
@@ -152,20 +159,53 @@ int config_load(config_t *c) {
             *eq = 0;
             char *k = trim(l);
             char *v = trim(eq + 1);
+            if ((!strcmp(k, "lock_cmd") || !strcmp(k, "unlock_cmd")) &&
+                strlen(v) >= sizeof(c->lock_cmd)) {
+                log_msg("WARNING: ignoring overlong %s (511 byte limit)", k);
+                continue;
+            }
+            if (!strcmp(k, "lock_pattern") || !strcmp(k, "unlock_pattern")) {
+                int count = 1;
+                for (const char *p = v; *p; p++)
+                    if (*p == ',' && p[1]) count++;
+                if (strlen(v) >= PATTERN_SIZE || count > MAX_TOKENS)
+                    log_msg("WARNING: %s exceeds pattern limits and may be truncated", k);
+            }
             config_apply_kv(c, k, v);
         }
         fclose(f);
     }
     if (c->hold_ms <= 0) c->hold_ms = 500;
 
+    if (c->autolock_timeout_min < 1) c->autolock_timeout_min = 1;
+    if (c->autolock_timeout_min > 1440) c->autolock_timeout_min = 1440;
+    if (c->hold_ms > 3000) c->hold_ms = 3000;
+    if (c->escape_window_sec < 2) c->escape_window_sec = 2;
+    if (c->escape_window_sec > 30) c->escape_window_sec = 30;
+
     /* packages */
     FILE *pf = fopen(PKG_FILE, "r");
     if (pf) {
-        char line[256];
-        while (fgets(line, sizeof(line), pf) && c->npkgs < MAX_PKGS) {
+        char line[CONFIG_LINE_SIZE];
+        while (fgets(line, sizeof(line), pf)) {
+            if (!strchr(line, '\n') && !feof(pf)) {
+                int ch;
+                while ((ch = fgetc(pf)) != EOF && ch != '\n') {
+                }
+                log_msg("WARNING: skipping oversized package line");
+                continue;
+            }
             char *l = trim(line);
             if (!*l || *l == '#') continue;
-            strncpy(c->pkgs[c->npkgs], l, sizeof(c->pkgs[0]) - 1);
+            if (c->npkgs >= MAX_PKGS) {
+                log_msg("WARNING: package limit (%d) exceeded", MAX_PKGS);
+                break;
+            }
+            if (strlen(l) >= sizeof(c->pkgs[0])) {
+                log_msg("WARNING: ignoring overlong package name");
+                continue;
+            }
+            strcpy(c->pkgs[c->npkgs], l);
             c->npkgs++;
         }
         fclose(pf);

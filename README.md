@@ -5,11 +5,17 @@ hardware-button combo**, and restores them on an unlock combo. The daemon is
 portable C that uses only stock `pm` / `cmd` / `am` and reads evdev generically, so
 it is meant to run on any rooted Android device, across root managers.
 
-> **Compatibility.** lockem targets rooted Android generally (arm64 and x86_64).
+## Compatibility
+
+The minimum is **Android 8.0 (API 26)** on arm64 or x86_64, the binary target in `src/jni/Application.mk`.
+**Android 10+ (API 29)** is recommended for `cmd role` and `cmd lock_settings`.
+Private Space requires **Android 15+ (API 35)** and a supported user 0 profile.
+Root and access to evdev are required. ROM support for individual commands varies.
+
 > So far it has been **tested on a Pixel 9a running Android 17** (physical device) and
 > on a **rooted Android emulator (Google APIs, 16 KB pages)** for the functional logic —
 > other devices and Android versions *should* work but are unverified. A few behaviors are
-> inherently device-dependent (see [docs/RISKS.md](docs/RISKS.md) §3 and
+> inherently device-dependent (see [docs/RISKS.md](docs/RISKS.md) and
 > [docs/TESTING.md](docs/TESTING.md)): biometric lockdown, recents-card removal,
 > Private Space, vibration path, and which keys the firmware grabs on early boot.
 > Reports and PRs from other devices are welcome.
@@ -53,16 +59,19 @@ Power and Volume buttons and acts when it sees a combo:
 
 What keeps it safe to run:
 
-- **It can't boot-loop your phone** — lock is never re-applied automatically at startup,
-  so a bad state can't trap you out.
+- Startup does not reapply a lock. The first valid screen probe establishes a baseline.
+  Failed probes are ignored. Sleep time counts toward the timeout, including suspend.
+  A timeout that expires during suspend can trigger a lock on wake.
 - **It only listens** to your buttons in normal use (it takes them over only while you're
   recording a combo), so it can't get stuck intercepting your presses; if the service
   crashes, the feature just stops until the next restart.
-- **It refuses to hide core system apps** (Android system, Settings, your launcher,
-  Phone, Google Play services).
+- A fixed blocklist protects core packages. On each lock, the daemon also checks the
+  active launcher, keyboard and default dialer. If a role is unavailable it logs a
+  warning and continues with the remaining protections. VPN apps are selectable.
+  The WebUI requires confirmation for system apps and root managers.
 
 > Under the hood: lock runs `pm disable` (falling back to `pm disable-user`) + `pm hide` +
-> `am force-stop` per app; unlock runs `pm unhide` + `pm enable`. Hidden state lives in
+> `am force-stop --user 0` per app; unlock runs `pm unhide` + `pm enable`. Hidden state lives in
 > `package-restrictions.xml` and persists across reboots on its own. More detail is in
 > [docs/RISKS.md](docs/RISKS.md) and [docs/TESTING.md](docs/TESTING.md).
 
@@ -96,7 +105,11 @@ the click-vs-hold threshold. The 4 s reset window is a fixed constant.
 4. Open the **WebUI**: tap the module's **Action** button in your root manager. Magisk
    and APatch don't render a module's WebUI themselves, so `action.sh` hands off to a
    standalone renderer (KsuWebUI / WebUI X), installing **KsuWebUI** if none is present.
-   Then pick apps and record both combos.
+   Auto-install uses [KsuWebUI Standalone v1.0-59](https://github.com/KOWX712/KsuWebUIStandalone/releases/tag/v1.0-59).
+   `action.sh` checks the downloaded APK against SHA-256
+   `fc41e78215c18b21bfa0a675952137ffc52f9844f929bc80070a0f163f637034`
+   before installation. If download, verification or installation fails, it removes
+   the temporary APK and opens Releases for manual installation.
 
 The installer lays out `/data/adb/lockem/` (config, `packages.list`, `ctl/`), picks the
 right-ABI daemon for your device, and never clobbers an existing config on upgrade.
@@ -126,22 +139,37 @@ proves where the zip came from, not a cryptographic signature of the installer i
 
 ### WebUI
 Pick the apps to hide, record the lock/unlock combos (or build them by hand without
-pressing anything), toggle options, then **Save & apply**.
+pressing anything), toggle options, then **Save & apply**. Record only changes the
+draft. Refresh reads the saved list when there are no edits. Refresh and Show system
+apps preserve unsaved checks. **Protected** rows explain which system apps and active
+roles lockem skips. A previously selected app that becomes protected stays listed
+for recovery until you explicitly remove it. Use distinct combos of
+up to 32 actions, at most 256 packages and up to 511 UTF-8 bytes per custom command.
+
+**Unlock first before removing apps from the list.** `packages.list` is the only
+source for recovery. Unlock unhides and enables every listed package, even those
+disabled before lock. Removing a hidden app leaves it outside recovery until you
+add it back. If a package read fails, refresh the list before saving.
 
 ### CLI (`lockem`, on PATH in any root shell)
 
 ```
 lockem unlock                 # restore ALL packages — self-contained, no daemon needed
 lockem lock                   # signal the daemon to lock now
+lockem stop                   # stop daemon and prevent restarts until re-enabled
 lockem reload                 # re-read config
 lockem status                 # daemon up? which packages?
 lockem log [N]                # tail the daemon log (default 200 lines)
-lockem record-lock-combo      # enter record mode (lock)
-lockem record-unlock-combo    # enter record mode (unlock)
+lockem record-lock-combo      # record and save directly to config (lock)
+lockem record-unlock-combo    # record and save directly to config (unlock)
 ```
 
 `lockem unlock` runs `pm unhide`/`pm enable` directly and does **not** need the daemon,
-so it recovers from `adb su`, recovery, or a GSI.
+but Android package services must be available. It skips custom commands, prints
+failed packages and exits nonzero on incomplete recovery. Saved Developer Options
+are restored even after disabling that option. Failed restores retain `state` for retry.
+Check `lockem log` for details. Package names, combos and command output stay in
+`/data/adb/lockem/lockem.log` (directory mode `0700`) without mirroring to logcat.
 
 ## Options
 
@@ -163,9 +191,22 @@ just after you unlock the lock screen on boot) → `adb shell su -c 'lockem unlo
 `lockem unlock` from any root shell → external root over `/data`. Full detail and the
 threat model are in **[docs/RISKS.md](docs/RISKS.md)**.
 
+**Boot escape (`boot_escape`).** After boot completes the service waits for user 0’s
+first credential unlock (AFU). Hold Volume-Up as you enter the PIN and keep holding
+during daemon startup. The default window is six seconds, clamped to 2–30 seconds.
+Emergency recovery skips `unlock_cmd`, restores the list and saved Developer Options,
+and creates `/data/adb/lockem/paused`. Lock combos, automatic locking and `lockem lock`
+stay paused across restarts until **Resume lockem** or **Save & apply** in the WebUI.
+
+**Emergency stop.** `lockem stop` sets `/data/adb/lockem/disable` and waits for exit.
+Creating that file directly also stops a running daemon within five seconds and
+prevents supervisor restarts. Stop leaves hidden apps hidden. Run `lockem unlock`
+to restore them. To start again, remove the `disable` file and reboot.
+
 Removing the module runs `uninstall.sh` (best-effort unhide+enable of all packages +
 restore Developer Options). The reliable rollback is to run `lockem unlock` on a live
-system **before** removing the module.
+system **before** removing the module. An incomplete uninstall keeps the recovery
+files in `/data/adb/lockem/`.
 
 ## Build
 
@@ -177,7 +218,7 @@ bash build.sh    # -> bin/lockemd-arm64, bin/lockemd-x86_64
 bash pack.sh     # -> dist/lockem-<version>.zip
 ```
 
-Host unit tests (no device/NDK needed):
+Host tests (GCC, Bash and Node.js 18+, no device/NDK needed):
 
 ```bash
 bash tests/run_tests.sh   # gcc + AddressSanitizer/UBSan
