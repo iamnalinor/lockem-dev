@@ -98,10 +98,12 @@ void log_no_rotate(void);
 
 /* actions.c */
 int run_command(const char *cmd, const char *label, char *out, size_t size);
+int run_command_cleanup(const char *cmd, char *out, size_t size, long *stop_deadline_ms,
+                        int grace_ms);
 int drop_to_shell(void);
 int run_as_shell(const char *cmd, char *out, size_t size);
 void verify_buzz(void);
-void act_lock(const config_t *c);
+int act_lock(const config_t *c);
 void act_unlock(const config_t *c);
 void act_unlock_emergency(const config_t *c);
 int screen_awake(void);

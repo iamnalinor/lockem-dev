@@ -25,9 +25,9 @@ and repeats the installer and CLI tests under BusyBox ash. Both compilers use
 AddressSanitizer, UBSan and `-Werror`. Coverage includes
 pattern parse/serialize round-trip, the matcher (click vs hold timing, reset, parallel
 press/unpress), the recording normalizer, config parsing, package-name gates, the
-main loop's auto-lock bookkeeping (`autolock.c`: screen-probe rate limit, screen-off /
-timeout decisions), and the lock/unlock actions (`test_actions.c`). The actions run
-for real against fake `pm`/`am`/`settings`/`cmd`/`su` scripts on `PATH` that record
+main loop's auto-lock bookkeeping (Power release, slow probes, exact timeout
+and backoff after an unknown reading), and the lock/unlock actions (`test_actions.c`).
+The actions run against fake `pm`/`am`/`settings`/`cmd`/`su` scripts on `PATH` that record
 every call, in a throwaway `LOCKEM_DIR`, so the tests check the exact command lines,
 their order, the double buzz (waveform + oneshot fallback, not blocking the action)
 and that the buzz child never rotates the daemon's log. This is also the CI `test` job.
@@ -39,8 +39,10 @@ uses a fake root bridge. Run `node --check webroot/strip.js`,
 `node --check webroot/app.js` and `node tests/test_webui.js`
 to repeat just the WebUI checks. The host tests also cover the earlier timestamp
 baseline, random intervals, delivery gates, capped retries, notification commands,
-a lock racing a slow post, practice with real matcher timing, the switch and
-preserving drafts. They mock the Android notification service and grab ioctl.
+worker completion before practice or lock, a slow post interrupted by lock,
+the shared three-second shutdown budget, duplicate lock suppression, partial
+CLI recovery, re-enabling before clock sync, practice timing and draft preservation.
+They mock the Android notification service and grab ioctl.
 
 ### Browser and Android smoke tests
 
@@ -114,9 +116,13 @@ Run it only through the disposable emulator job. Each section reports its durati
    Check live events, draft-only recording, finish, cancel and guided practice.
 7. Hold Volume-Up during startup and verify emergency restoration, skipped
    custom unlock, pause persistence and notification cancellation.
-8. Check screen-off locking after an awake baseline and suppression while paused.
-9. Verify daemon-local hours 03 and 14, overdue reminders, deferral, a simulated
-   swipe, cancellation on lock and suppression across a locked restart.
+8. After an awake baseline, inject evdev Power and require sleep, a new auto-lock
+   log entry and hidden packages within six seconds total. Restart and exercise
+   the 15-second fallback with keyevent 223. Repeat Power while paused and
+   verify the apps remain available for 17 seconds.
+9. Verify daemon-local hours 03 and 14, immediate scheduling after delivery,
+   deferral, dismissal across restart, cancellation on lock and suppression
+   across a locked restart.
 10. On API 35 start both a managed and a private profile under user 0. Only
     Private Space may stop. Earlier versions exercise the no-profile path.
 11. Verify service re-entry, restart after a crash and clean stop. Separately
@@ -276,7 +282,10 @@ Settings → Apps → See all on A17.
     five seconds, no supervisor restart, then remove `disable` and reboot between runs.
 17. Test initial dark screen, failed power probe, actual screen-off and waking after
     the configured sleep timeout. Suspend time must count. Disable and re-enable
-    autolock while asleep. The next valid probe must establish a new baseline.
+    auto-lock while asleep. The next valid probe must establish a new baseline.
+    Bind Lock to a Power click. Confirm one custom lock command runs when the
+    same click turns off the screen. Unlock via CLI, wake, then turn the screen
+    off without the combo and confirm auto-lock runs again.
 18. With no renderer installed, verify `action.sh` installs only KsuWebUI Standalone
     v1.0-59 after SHA-256 verification. Check browser fallback on corrupted download.
 19. Inspect both WebUI themes around 390 px wide. Confirm the bottom draft bar clears
@@ -311,38 +320,39 @@ the intent. Also verify the actual tap on a physical device.
 3. Inspect `/data/adb/lockem/reminders` (mode `0600` in a `0700` directory).
    Check each live match, changed combo and practice match updates the appropriate
    Unix timestamp. Confirm `interval_days` is 21–30 after clean completion,
-   7–10 after mistakes, hints or changes, and unchanged on restart. Completion
-   clears `reminder_due`, `notif_active` and retries.
+   7–10 after assisted completion or changes, and unchanged on restart. Completion
+   clears `reminder_due`, retry count and hint/mistake flags.
 4. To advance time on an isolated emulator, stop the daemon before editing
    `reminders`. Set both success times to 31 days ago, `due_at` in the past, and
-   zero `retry_count`, `reminder_due` and `notif_active`. Remove the stop flag
-   and restart. Expect delivery at 10:00 ≤ local time < 21:00 with unlocked apps
-   and no boot escape (whether the screen is awake or asleep). Check both flags
-   become 1 only after posting. Tap through with KsuWebUI, then WebUI X, and
-   check delivery without either.
-5. Swipe the reminder away, wait five minutes and inspect `due_at`. Repeat with
-   each `due_at` moved into the past while stopped. Expect random daytime moments
-   +1, +3 and +7 days ahead, then a new normal cycle after the last dismissal.
-   Repeat the lock and daytime gates at each retry. A failed list probe
-   must not count as a swipe. Check **Not now** leaves reminders enabled. Reopen
-   the WebUI during each wait and verify Settings opens. Manual practice should
-   still work. At the retry time the check-in should open again. Use a hint,
-   dismiss the last retry and complete a clean check-in in the new cycle.
-   Expect a 21–30 day interval.
-6. With a visible reminder, lock and immediately inspect the shade and
+   zero `retry_count`, `reminder_due`, `disabled`, `mistake` and `used_hint`.
+   Remove the stop flag and restart. Expect delivery at 10:00 ≤ local time < 21:00
+   with unlocked apps and no boot escape, whether the screen is awake or asleep.
+   Check `reminder_due=1`, `retry_count=1` and a future `due_at` immediately after
+   posting. Tap through with KsuWebUI, then WebUI X, and check delivery without either.
+5. Swipe the reminder away. Expect Check-in on opening the WebUI even with a
+   future deadline. **Not now** should clear the prompt and leave the scheduled
+   retry unchanged. If already overdue, it should advance one slot. Move each
+   `due_at` into the past while stopped. Expect daytime deadlines +1, +3 and
+   +7 days from the respective posts. The fourth post opens Check-in, resets
+   retries, hints and mistakes, and schedules a full cycle. A new hint must
+   leave that deadline intact until completion. Finish with a hint for 7–10
+   days, then complete a clean check-in for 21–30 days.
+6. With a visible reminder, wait for the lock to complete and inspect the shade and
    `cmd notification list`. Neither `lockem.combo_reminder` nor
    `lockem.boot_escape` should remain. Other Shell tags should survive.
-   Reboot while locked and confirm no delivery. Verify successful `lockem unlock`
-   and uninstall clear the marker and both tags. On Android 10, which lacks
-   `cmd notification list`, inspect the shade or use the module binary with
-   `--notifications visible` to check the reminder. This probe prints only yes/no.
+   On Android 10, which lacks `cmd notification list`, inspect the shade or the
+   active records in `dumpsys notification`. Confirm `reminder_due=0` with the
+   same retry deadline. Reboot while locked and confirm no delivery. Verify
+   successful `lockem unlock` and uninstall clear the marker and both tags.
 7. Disable in **Options → Combo check-in reminders** and save. Repeat using
    **Turn off reminders** during practice. Check `opt_combo_reminders=0`,
    cancellation, no more deliveries, and that the one-tap path preserves the
    switch and unrelated drafts. Verify manual practice remains available.
-8. Reboot with a reminder visible. Verify the next eligible delivery keeps
-   `retry_count` unchanged and updates `boot_id`. Restart only the daemon with
-   a visible reminder and verify the existing notification is retained.
+   Verify `disabled=1` survives restart. Re-enable, including while editing
+   one combo, and confirm a new 7–10 day wait with the other success unchanged.
+8. Reboot with a reminder visible. Verify the prompt, retry count and deadline
+   survive, with no immediate repost. Restart only the daemon with a visible
+   reminder and verify the existing notification is retained.
 9. In host tests simulate a clock before 2025 and check there is no new history
    file until time is valid. Simulate forward and backward clock corrections
    over 24 hours and check the new deadline is 7–10 days away. Advance both
@@ -366,7 +376,8 @@ smoke run, then close what the VM couldn't:
 - **Vibration:** confirm a tight double buzz and check the log for `vibrate: ok via '…'`
   (the chain tries a single `cmd vibrator_manager synced -f waveform -a …` first, then
   falls back to two `oneshot` pulses).
-- **Lockdown:** `opt_lockdown` runs `cmd lock_settings require-strong-auth
+- **Lockdown:** Verify a fresh install has `opt_lockdown=0` and an upgrade keeps
+  an explicit `opt_lockdown=1`. When enabled, Lockem runs `cmd lock_settings require-strong-auth
   STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN`; verify the next unlock is forced to
   PIN/pattern (biometrics rejected) and that an already-off screen is not woken.
 - Resolved on-device: `pm hide` does **not** remove the app from Settings → Apps (it

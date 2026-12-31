@@ -20,6 +20,8 @@
 static const char *FAKE_SH =
     "#!/bin/sh\n"
     "n=$(basename \"$0\")\n"
+    "if [ \"$n $1\" = 'pm disable' ] && [ -f " LOCKED_FILE " ]; then echo marker-present >> " CALLS
+    "; fi\n"
     /* The detached buzz and foreground commands can log concurrently. */
     "line=$n; for a in \"$@\"; do line=\"$line|$a\"; done; printf '%s\\n' \"$line\" >> " CALLS "\n"
     "if [ -n \"$FAKE_FAIL\" ]; then case \"$n $*\" in \"$FAKE_FAIL\"*) exit 7;; esac; fi\n"
@@ -76,6 +78,7 @@ static void clear_calls(void) {
 
 static void reset(void) {
     clear_calls();
+    remove(LOCKED_FILE);
     remove(STATE_FILE);
     unsetenv("FAKE_CMD_REJECT");
     unsetenv("FAKE_CMD_SLEEP");
@@ -151,8 +154,9 @@ static void test_lock_hides_and_stops_each_pkg(void) {
     config_t c = base_cfg();
     add_pkg(&c, "com.a");
     add_pkg(&c, "com.b");
-    act_lock(&c);
-    CHECK(pos("cmd|notification|list") == 0);
+    CHECK(act_lock(&c) == 0);
+    CHECK(count("marker-present") == 2 && pos("marker-present") < pos("pm|disable|com.a"));
+    CHECK(pos("cmd|notification|list") > pos("am|force-stop|--user|0|com.b"));
     CHECK(pos("lockemd|--notifications|all") < 0);
     CHECK(access(LOCKED_FILE, F_OK) == 0);
     CHECK(pos("pm|disable|com.a") >= 0);
@@ -175,7 +179,8 @@ static void test_notification_barrier(void) {
            "0|com.android.shell|1|lockem.combo_reminder.extra|2000",
            1);
     act_lock(&c);
-    CHECK(pos("cmd|notification|list") == 0 && pos("lockemd|--notifications|all") < 0);
+    CHECK(pos("cmd|notification|list") > pos("pm|hide|com.a") &&
+          pos("lockemd|--notifications|all") < 0);
     const char *cases[] = {"0|com.android.shell|19|lockem.combo_reminder|2000",
                            "0|com.android.shell|87654|lockem.boot_escape|2000",
                            "unrecognized output", "0|com.android.shell|bad|other|2000", NULL};
@@ -187,7 +192,8 @@ static void test_notification_barrier(void) {
             setenv("FAKE_FAIL", "cmd notification list", 1);
         act_lock(&c);
         CHECK(pos("lockemd|--notifications|all") > 0);
-        CHECK(pos("cancel-verified") > 0 && pos("cancel-verified") < pos("pm|disable|com.a"));
+        CHECK(pos("cancel-verified") > 0 &&
+              pos("cancel-verified") > pos("am|force-stop|--user|0|com.a"));
     }
 
     /* Even an empty list is inconclusive after a post whose cancellation failed. */
@@ -197,14 +203,29 @@ static void test_notification_barrier(void) {
     fclose(marker);
     setenv("FAKE_FAIL", "lockemd", 1);
     act_lock(&c);
-    CHECK(pos("lockemd|--notifications|all") == 0 && !access(LOCKEM_DIR "/combo_notice", F_OK));
+    CHECK(pos("lockemd|--notifications|all") > pos("pm|hide|com.a") &&
+          !access(LOCKEM_DIR "/combo_notice", F_OK));
     reset();
     setenv("FAKE_CANCEL_SLEEP", "0.5", 1);
     c.opt_vibrate = 1;
     act_lock(&c);
     CHECK(pos("cmd-done") >= 0 && pos("cmd-done") < pos("cancel-verified"));
-    CHECK(pos("cancel-verified") < pos("pm|disable|com.a"));
+    CHECK(pos("cancel-verified") > pos("am|force-stop|--user|0|com.a"));
     CHECK(access(LOCKEM_DIR "/combo_notice", F_OK));
+}
+
+static void test_marker_failure(void) {
+    reset();
+    config_t c = base_cfg();
+    add_pkg(&c, "com.a");
+    strcpy(c.lock_cmd, "settings put custom lock");
+    CHECK(!symlink(STATE_FILE, LOCKED_FILE));
+    setenv("FAKE_LIST", "unknown", 1);
+    CHECK(act_lock(&c) == -1);
+    CHECK(pos("cancel-verified") > pos("cmd|notification|list"));
+    CHECK(!strstr(calls(), "com.a") && !strstr(calls(), "custom"));
+    CHECK(access(STATE_FILE, F_OK) != 0);
+    remove(LOCKED_FILE);
 }
 
 static void test_lock_skips_invalid_and_blocked_pkgs(void) {
@@ -288,10 +309,29 @@ static void test_custom_lock_cmd_runs_after_builtins(void) {
     add_pkg(&c, "com.a");
     strcpy(c.lock_cmd, "settings put custom lock");
     c.lock_cmd_as_root = 1;
-    act_lock(&c);
-    long custom = pos("settings|put|custom|lock");
-    CHECK(custom >= 0);
-    CHECK(custom > pos("am|force-stop|--user|0|com.a"));
+    c.opt_disable_devopts = c.opt_private_space = c.opt_lockdown = 1;
+    setenv("FAKE_USERS",
+           "Users:\n  UserInfo{11:X:1} parent=0 type=android.os.usertype.profile.PRIVATE", 1);
+    setenv("FAKE_LIST", "0|com.android.shell|19|lockem.combo_reminder|2000", 1);
+    CHECK(act_lock(&c) == 0);
+    const char *order[] = {
+        "marker-present",
+        "pm|disable|com.a",
+        "pm|hide|com.a",
+        "am|force-stop|--user|0|com.a",
+        "settings|put|global|development_settings_enabled|0",
+        "am|stop-user|-f|11",
+        "cmd|lock_settings|require-strong-auth|STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN",
+        "cmd|notification|list",
+        "lockemd|--notifications|all",
+        "cancel-verified",
+        "settings|put|custom|lock"};
+    long previous = -1;
+    for (size_t i = 0; i < sizeof(order) / sizeof(*order); i++) {
+        long current = pos(order[i]);
+        CHECK(current > previous);
+        previous = current;
+    }
 }
 
 static void test_custom_unlock_cmd_runs_before_builtins(void) {
@@ -578,7 +618,7 @@ static void test_failed_pm(void) {
     config_t c = base_cfg();
     add_pkg(&c, "com.broken");
     setenv("FAKE_FAIL", "pm", 1);
-    act_lock(&c);
+    CHECK(act_lock(&c) == -1);
     act_unlock(&c);
     CHECK(file_has(LOG_FILE, "FAILED lock: com.broken"));
     CHECK(file_has(LOG_FILE, "FAILED unlock: com.broken"));
@@ -637,6 +677,7 @@ int main(void) {
     RUN(test_profile_isolation);
     RUN(test_lock_hides_and_stops_each_pkg);
     RUN(test_notification_barrier);
+    RUN(test_marker_failure);
     RUN(test_lock_skips_invalid_and_blocked_pkgs);
     RUN(test_unlock_restores_each_pkg);
     RUN(test_lockdown_and_private_space);

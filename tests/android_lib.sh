@@ -273,7 +273,6 @@ helper() {
   local output
   output=$(device "$daemon" --notifications "$1" 2>&1) || { fail "$output"; return 1; }
   [[ $output != *SecurityException* ]] || return 1
-  if [[ $1 == visible ]]; then grep -Fx "$2" <<< "$output"; fi
 }
 
 tz_for_local_hour() {

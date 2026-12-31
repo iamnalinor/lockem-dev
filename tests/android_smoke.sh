@@ -57,11 +57,13 @@ environment_and_install() {
   device mkdir -p "$mod"
   install_module
   device "cmp $mod/default-config $data/config && test ! -s $data/packages.list"
-  write_config
+  device grep -Fx opt_lockdown=0 "$data/config"
+  write_config opt_lockdown=1
   write_packages com.lockem.nonexistent.smoke
   device "cd $data && sha256sum config packages.list > upgrade.sha"
   install_module
   device "cd $data && sha256sum -c upgrade.sha && test -f locked && rm locked upgrade.sha"
+  device grep -Fx opt_lockdown=1 "$data/config"
 }
 
 # Query the framework directly, independently of the daemon's role cache.
@@ -132,20 +134,16 @@ shell_notifications() {
   post "$boot"
   post "$combo"
   wait_until tags_match 1 1
-  helper visible yes
   helper boot
   wait_until tags_match 0 1
-  helper visible yes
   post "$boot"
   wait_until tags_match 1 1
   helper combo
   wait_until tags_match 1 0
-  helper visible no
   post "$combo"
   wait_until tags_match 1 1
   helper all
   wait_until tags_match 0 0
-  helper visible no
 }
 
 package_protection() {
@@ -159,7 +157,6 @@ package_protection() {
   wait_until tags_match 1 1
   cli_lock "${apps[@]}"
   wait_until tags_match 0 0
-  helper visible no
   for app in "${roles[@]}"; do
     [[ $(package_state "$app") == "${original[$app]}" ]]
     device grep -F "'skip invalid or protected pkg: $app'" "$log"
@@ -325,11 +322,31 @@ boot_escape() {
 
 paused_asleep() { power_state 'Asleep|Dozing' && unlocked "$pkg"; }
 
+power_locked() {
+  power_state 'Asleep|Dozing' && log_since "$1" 'auto-lock: screen off' && locked "$pkg"
+}
+
 screen_autolock() {
+  local started offset
   write_config opt_autolock_screenoff=1
   wake
   start_daemon
-  assert_stable 4 power_state Awake
+  discover_input_devs
+  assert_stable 2 power_state Awake
+  unlocked "$pkg"
+  offset=$(log_offset)
+  started=$SECONDS
+  emit_evdev_seq 116:1 116:0
+  WAIT_SECONDS=$((started + 8 - SECONDS)) wait_until power_locked "$offset"
+  (( SECONDS - started <= 8 )) || fail 'Power lock exceeded eight seconds'
+  wake
+  cli_unlock "$pkg"
+  stop_daemon
+
+  # KEYCODE_SLEEP bypasses evdev. Only the periodic probe can see this transition.
+  start_daemon
+  discover_input_devs
+  assert_stable 2 power_state Awake
   unlocked "$pkg"
   screen_off
   wait_until log_since "$start_line" 'auto-lock: screen off'
@@ -338,8 +355,9 @@ screen_autolock() {
   cli_unlock "$pkg"
   device "echo reason=manual > $data/paused"
   reload
-  screen_off
-  assert_stable 8 paused_asleep
+  emit_evdev_seq 116:1 116:0
+  wait_until power_state 'Asleep|Dozing'
+  assert_stable 17 paused_asleep
   wake
   device rm "$data/paused"
   stop_daemon
@@ -351,7 +369,7 @@ seed_overdue() {
   last=$(( now - 35*86400 ))
   due=$(( now - 60 ))
   printf '%s\n' "last_lock_ok=$last" "last_unlock_ok=$last" "due_at=$due" interval_days=21 \
-    "reminder_due=${1:-0}" "notif_active=${1:-0}" "boot_id=$(device cat /proc/sys/kernel/random/boot_id)" |
+    reminder_due=0 retry_count=0 used_hint=0 mistake=0 disabled=0 |
     write_file "$data/reminders"
 }
 
@@ -360,7 +378,7 @@ retry_scheduled() {
   history=$(read_file reminders) || return 1
   due=$(sed -n 's/^due_at=//p' <<< "$history")
   now=$(device date +%s) || return 1
-  grep -Fxq retry_count=1 <<< "$history" && grep -Fxq notif_active=0 <<< "$history" &&
+  grep -Fxq retry_count=1 <<< "$history" && grep -Fxq "reminder_due=$1" <<< "$history" &&
     [[ $due =~ ^[0-9]+$ && $due -gt $now ]]
 }
 
@@ -368,8 +386,7 @@ daytime_reminder() {
   seed_overdue
   start_at_hour 14
   wait_until tags_match 0 1
-  wait_until device grep -Fx notif_active=1 "$data/reminders"
-  helper visible yes
+  wait_until retry_scheduled 1
 }
 
 reminders() {
@@ -378,30 +395,29 @@ reminders() {
   seed_overdue
   start_at_hour 3
   assert_stable 4 tags_match 0 0
-  helper visible no
   stop_daemon
 
   daytime_reminder
   request smoke_defer defer
   wait_until result_is smoke_defer ok
   wait_until tags_match 0 0
-  retry_scheduled
+  retry_scheduled 0
   stop_daemon
 
-  # Simulate a swipe while stopped. Startup probes the persisted notification
-  # from this boot immediately, avoiding the normal five-minute poll interval.
-  post "$combo"
-  wait_until tags_match 0 1
-  seed_overdue 1
+  # Dismissing a post while stopped changes neither the next slot nor Check-in.
+  daytime_reminder
+  stop_daemon
   helper combo
   wait_until tags_match 0 0
   start_at_hour 14
-  wait_until retry_scheduled
+  retry_scheduled 1
+  tags_match 0 0
   stop_daemon
 
   daytime_reminder
   cli_lock "$pkg"
   tags_match 0 0
+  retry_scheduled 0
   stop_daemon
   seed_overdue
   start_at_hour 14

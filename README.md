@@ -64,9 +64,12 @@ Power and Volume buttons and acts when it sees a combo:
 
 What keeps it safe to run:
 
-- Startup does not reapply a lock. The first valid screen probe establishes a baseline.
-  Failed probes are ignored. Sleep time counts toward the timeout, including suspend.
-  A timeout that expires during suspend can trigger a lock on wake.
+- Both auto-lock options start off. With either enabled, the first valid screen
+  reading establishes a baseline. Lockem checks again every 15 seconds, about
+  500 ms after a Power release, and at the sleep timeout. A short screen-off
+  period between checks can go unnoticed. A timeout during suspend can lock
+  apps on wake. A successful Power combo lock skips the duplicate auto-lock
+  and custom command while the same lock is still in effect.
 - **It only listens** to your buttons in normal use (it takes them over only while you're
   recording or practicing a combo), so it can't get stuck intercepting your presses; if the service
   crashes, the feature just stops until the next restart.
@@ -173,7 +176,7 @@ Power otherwise. You can also change the layout under the practice strip.
 ### Combo check-in
 
 After saving both combos, open **Combos → Practice combos** anytime or open the
-WebUI when a reminder is due.
+WebUI after a reminder arrives.
 Tap **Start**, wait for the yellow strip, then enter the saved Lock combo.
 A green strip confirms the match. Tap **Continue to unlock combo** and enter
 Unlock. A red strip shows your own attempt. Tap **Try again** to repeat it.
@@ -184,22 +187,26 @@ recipe. **Not now** dismisses the prompt for now. **Turn off reminders** saves
 only that option, preserving drafts and the locking switch.
 
 - Each cycle picks a random daytime moment (`due_at`, **10:00–21:00** local time)
-  **7–10 days** ahead after setup, changes, a mistake or a hint, and **21–30 days**
-  ahead after a clean check-in or after both combos are used in real life.
+  **7–10 days** ahead after setup or re-enabling reminders. A changed combo or
+  a check-in completed with a mistake or hint uses the short interval too.
+  A clean check-in or using both combos in real life can extend it to **21–30 days**.
 - Delivery and retries require **10:00–21:00** local time, unlocked apps and no
   boot-escape pause (no awake-screen check, so a reminder waits in your shade).
-  The daemon checks active reminders every five minutes. After a dismissal it picks
-  another random daytime moment **1 day**, **3 days**, then **7 days** later.
-  During each wait the WebUI opens Settings as usual. Rebooting does not use a
-  retry. Dismissing the last retry ends this cycle, including any mistakes or hints
-  from that cycle.
+  Each successful post schedules the next attempt, first **1 day**, then **3 days**,
+  then **7 days** later. The fourth post starts a full cycle without recording
+  a successful practice. A hint or mistake leaves a pending retry in place.
+- Swiping away a reminder or rebooting leaves the schedule intact. The WebUI
+  still opens Check-in, even after the fourth post. Tap **Not now** to return
+  to Settings and dismiss the notification. If a repeat is already due, this
+  skips that slot. Locking or boot escape also clears the prompt.
 - The daemon waits for a valid date before starting the schedule. A clock
   correction of more than a day while it is running starts a fresh 7–10 day
   interval. Normal sleep and time zone changes do not reset it.
-- Each lock cancels both Lockem notifications before hiding apps. The persistent
-  lock marker suppresses posts until restoration succeeds. After upgrading from a
-  version without this marker and with a saved app list, unlock once to establish
-  that the apps are available.
+- Lockem stops pending posts before hiding apps. It then applies the selected
+  system options and cancels both notifications before running the custom lock
+  command. The lock marker suppresses posts until restoration succeeds.
+  After upgrading from a version without this marker and with a saved app list,
+  unlock once to establish that the apps are available.
 - On supported builds, tapping a notification opens the installed KsuWebUI or
   WebUI X renderer. If neither is installed or the intent fails, open the module
   manually. Android versions below 10 and builds without notification removal
@@ -232,7 +239,7 @@ Check `lockem log` for details. Package names and command output stay in
 | `opt_combo_reminders` | Daytime practice reminders via Shell, on by default |
 | `opt_vibrate` | Double buzz on lock/unlock and one short pulse per practice match |
 | `opt_private_space` | Lock Private Space (`am stop-user`) on lock |
-| `opt_lockdown` | Best-effort lockdown / lock screen on lock |
+| `opt_lockdown` | Require PIN or pattern on next unlock where supported. Off on new installs, unchanged on upgrade |
 | `opt_disable_devopts` | Hide Developer Options on lock (**adb stays on** — recovery preserved) |
 | `opt_autolock_screenoff` | Auto-lock when the screen turns off |
 | `opt_autolock_timeout` | Auto-lock after N minutes of inactivity |

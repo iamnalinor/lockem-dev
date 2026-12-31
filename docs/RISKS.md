@@ -43,9 +43,9 @@ adversary.
   risks of a rooted, bootloader-unlocked phone.
 - **Your combo and hidden list are plaintext.** See section 1. Don't treat lockem
   as a vault.
-- **Lockdown on lock** (optional): forces the next unlock to require your
-  PIN/pattern and blocks fingerprint/face until you enter it. That's the point of
-  it — but it means you must know your PIN to get back in.
+- **Lockdown on lock** is off on new installs. Upgrades keep your choice.
+  When enabled on supported devices, it blocks fingerprint and face unlock
+  until you enter your PIN or pattern. Make sure you know it before enabling.
 - **Custom command** (optional): a shell command *you* supply that runs on
   lock/unlock. It runs exactly as written, with no safety checks. If you set it to
   run as **root**, a bad command can **brick the device or break boot** — only use
@@ -66,8 +66,12 @@ The launcher, current keyboard and default dialer are protected when Android ret
 their identities. Missing roles produce warnings and leave the fixed blocklist in
 effect. VPN apps remain selectable. Force-stop targets user 0. Only an explicit
 `android.os.usertype.profile.PRIVATE` profile belonging to user 0 is stopped.
-Unknown power readings never count as screen-off. A sleep timeout includes suspend
-and may fire on wake. The root-only directory (`0700`) holds the full log, including
+With auto-lock enabled, Lockem checks power every 15 seconds, about 500 ms
+after Power is released, and at the sleep timeout. It can miss a short sleep
+between readings. An unknown reading at the deadline delays the next regular
+check by 15 seconds. The timeout includes suspend and may fire on wake.
+
+The root-only directory (`0700`) holds the full log, including
 packages and custom command output. The daemon does not mirror it to logcat.
 Recording and practice do not log recipes or button traces. During a WebUI
 capture the daemon writes relative button times to `live_events` and deletes
@@ -94,10 +98,13 @@ switch position. The practice shortcut also leaves other edits unsaved.
   `paused` records `reason=manual` or `reason=boot_escape`. Legacy empty files
   count as boot escape. Boot escape pauses reminders and has its own recovery
   notice until locking resumes. An awake screen can still show the keyguard.
-- Lockem stops any pending post and cancels its two Shell tags before locking.
-  The vibration starts immediately. Removal can delay hiding apps on a busy
-  device. The helper has a 10-second timeout. If removal fails, Lockem logs
-  the failure and continues locking.
+- Lockem stops pending posts and creates the lock marker before hiding apps.
+  Existing notifications can remain visible during package and system changes.
+  Lockem attempts removal before the custom command, even if hiding fails.
+  Failure to create the marker aborts hiding but still triggers cleanup.
+  The helper normally has a 10-second timeout. Once the daemon detects a stop,
+  listing and cancellation share three seconds. Failed removal is logged and
+  pending markers are retained for another attempt.
   `locked` survives reboot. Unsuccessful package restoration retains suppression.
   Legacy installations with a saved list start suppressed until a successful unlock.
   Android or another notification listener may retain copies after cancellation.
@@ -111,12 +118,14 @@ switch position. The practice shortcut also leaves other edits unsaved.
   its preflight, Lockem skips posting. ROM restrictions or a service failure can
   prevent delivery, intent launch or removal. Test the notification shade on
   your device before relying on this feature.
-- The daemon stores verification times, `due_at`, interval, hint/mistake flags and retry
-  state in `/data/adb/lockem/reminders` (mode `0600`). While a reminder is
-  active it also saves the kernel boot ID. If this ID changes or is unavailable,
-  the reminder can appear again without using a retry. The daemon checks for
-  dismissal about every five minutes. Android clearing the
-  notification for another reason during the same boot can count as a dismissal.
+- The daemon stores verification times, `due_at`, interval, hint/mistake flags,
+  prompt, retry count and disabled state in `/data/adb/lockem/reminders` (mode
+  `0600`). Confirmed posts schedule repeats. Swiping or rebooting leaves the
+  Check-in prompt active until you tap **Not now**, finish practice, refresh
+  the cycle through live use, disable reminders, lock or use boot escape.
+  Re-enabling starts a 7–10 day wait if the daemon saw the disabled setting.
+  A full off/on sequence while stopped can go unnoticed. Before clock sync,
+  a pending enable can also be lost if the daemon restarts before recording it.
   Scheduling waits for 1 January 2025 UTC or later. Clock corrections larger
   than a day while running reset the schedule, so recorded dates can change.
 - Practice uses the saved recipes and hold threshold. Wait for the listening

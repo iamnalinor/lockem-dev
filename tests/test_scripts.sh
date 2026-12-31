@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Run the shipped sh scripts with private paths and deterministic Android commands.
+# The harness uses Bash arrays. Direct ash invocation exercises the same BusyBox path as CI.
+if [ -z "${BASH_VERSION:-}" ]; then
+  TEST_SH="${TEST_SH:-busybox sh}" exec bash "$0" "$@"
+fi
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -56,9 +60,11 @@ for abi in arm64-v8a x86_64 unsupported; do
   test -f "$data/packages.list"
   if [ "$abi" = arm64-v8a ]; then
     cmp default-config "$data/config"
-    echo hold_ms=725 > "$data/config"
+    grep -Fxq opt_lockdown=0 "$data/config"
+    printf '%s\n' hold_ms=725 opt_lockdown=1 > "$data/config"
     echo app.keep > "$data/packages.list"
   else
+    grep -Fxq opt_lockdown=1 "$data/config"
     grep -Fxq hold_ms=725 "$data/config"
     grep -Fxq app.keep "$data/packages.list"
     test -f "$data/locked"

@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <errno.h>
 #include <signal.h>
+#include <linux/input.h>
 #include <sys/inotify.h>
 #include <time.h>
 #include <sys/stat.h>
@@ -78,13 +79,40 @@ static long next_probe;
 static int64_t boot_epoch;
 static int boot_notice;
 
+static int pending_enable;
+static int locked_clean;
+static dev_t locked_dev;
+static ino_t locked_ino;
+
+static int is_paused(void) {
+    return !access(PAUSED_FILE, F_OK) || errno != ENOENT;
+}
+
+static int still_locked_clean(void) {
+    struct stat st;
+    return locked_clean && access(UNLOCKING_FILE, F_OK) != 0 && errno == ENOENT &&
+           !stat(LOCKED_FILE, &st) && st.st_dev == locked_dev && st.st_ino == locked_ino;
+}
+
+/* Account for a finished post before applying a newer user action. */
+static void reap_notify(notify_task which, time_t now, long elapsed, int stop) {
+    notify_result result = stop ? notification_stop(which) : notification_poll();
+    if (result == NOTIFY_POSTED && now >= MIN_VALID_EPOCH) {
+        reminders_delivered(&history, now);
+        reminders_save(&history);
+    } else if (result == NOTIFY_FAILED) {
+        next_probe = elapsed + DAY_SECONDS * 1000L;
+    }
+}
+
 static void clear_combo_notice(void) {
-    notifications_cancel(NOTIFY_COMBO);
-    history.notif_active = 0;
     next_probe = 0;
+    reap_notify(NOTIFY_COMBO, time(NULL), boottime_ms(), 1);
+    notifications_cancel(NOTIFY_COMBO);
 }
 
 static void emergency_recovery(const config_t *cfg) {
+    locked_clean = 0;
     const char *tmp = PAUSED_FILE ".tmp";
     int fd = open(tmp, O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
     int ok = fd >= 0 && dprintf(fd, "reason=boot_escape\n") > 0;
@@ -96,6 +124,7 @@ static void emergency_recovery(const config_t *cfg) {
     }
     log_msg("boot-escape: paused, restoring packages and Developer Options");
     clear_combo_notice();
+    history.reminder_due = 0;
     reminders_save(&history);
     act_unlock_emergency(cfg);
     if (!ok)
@@ -114,37 +143,76 @@ static void clear_live_events(void) {
 static void request_lock(const config_t *cfg) {
     clear_live_events();
     if (stop_requested()) return;
-    if (!access(PAUSED_FILE, F_OK) || errno != ENOENT) {
+    if (is_paused()) {
         log_msg("paused: ignored lock request");
         return;
     }
-    act_lock(cfg);
-    if (history.notif_active) {
-        history.notif_active = 0;
+    reap_notify(NOTIFY_ALL, time(NULL), boottime_ms(), 1);
+    if (history.reminder_due) {
+        history.reminder_due = 0;
         reminders_save(&history);
     }
+    struct stat st;
+    locked_clean = !act_lock(cfg) && !stat(LOCKED_FILE, &st);
+    if (locked_clean) {
+        locked_dev = st.st_dev;
+        locked_ino = st.st_ino;
+    }
+}
+
+static void auto_lock(const config_t *cfg, int why) {
+    if (why == AUTOLOCK_NONE || still_locked_clean()) return;
+    log_msg("auto-lock: %s", why == AUTOLOCK_SCREENOFF ? "screen off" : "timeout");
+    request_lock(cfg);
 }
 
 static int changed(const pattern_t *a, const pattern_t *b) {
     return a->n != b->n || memcmp(a->toks, b->toks, a->n * sizeof(token_t));
 }
 
+static void enable_reminders(time_t now) {
+    history.disabled = 1;
+    reminders_set_disabled(&history, 0, now);
+    if (now >= MIN_VALID_EPOCH) pending_enable = 0;
+}
+
 static void reload_config(config_t *c) {
+    locked_clean = 0;
     pattern_t lock = c->lock_pat, unlock = c->unlock_pat;
     int threshold = c->hold_ms;
     int enabled = c->opt_combo_reminders;
     config_load(c);
     int l = changed(&lock, &c->lock_pat), u = changed(&unlock, &c->unlock_pat);
     if (l || u || threshold != c->hold_ms) checked_lock[0] = 0;
-    if (l || u) {
-        clear_combo_notice();
-        reminders_changed(&history, l, u, time(NULL));
-        reminders_save(&history);
-    } else if (enabled != c->opt_combo_reminders) {
-        clear_combo_notice();
-        reminders_reset(&history, 0);
-        reminders_save(&history);
+    if (!boot_epoch) {
+        /* The first valid tick must load the saved successes before rescheduling. */
+        if (!c->opt_combo_reminders)
+            pending_enable = 0;
+        else if (!enabled)
+            pending_enable = 1;
+        return;
     }
+    int restart = c->opt_combo_reminders && (!enabled || history.disabled || pending_enable);
+    if (!l && !u && enabled == c->opt_combo_reminders && !restart) return;
+    clear_combo_notice();
+    time_t now = time(NULL);
+    if (now < MIN_VALID_EPOCH) boot_epoch = 0;
+    if (now >= MIN_VALID_EPOCH && (!c->opt_combo_reminders || restart)) {
+        if (l) history.last_lock_ok = now;
+        if (u) history.last_unlock_ok = now;
+    }
+    if (!c->opt_combo_reminders) {
+        reminders_set_disabled(&history, 1, now);
+        pending_enable = 0;
+    } else if (now < MIN_VALID_EPOCH) {
+        if (!enabled) pending_enable = 1;
+        return;
+    } else if (restart) {
+        enable_reminders(now);
+    } else {
+        reminders_changed(&history, l, u, now);
+    }
+    reminders_save(&history);
 }
 
 /* A stopped daemon misses inotify signals. Merge only WebUI edits newer than
@@ -157,22 +225,25 @@ static void startup_reminders(const config_t *c, time_t now, long elapsed) {
     int lock = c->lock_saved_at > history.last_lock_ok && c->lock_saved_at <= now;
     int unlock = c->unlock_saved_at > history.last_unlock_ok && c->unlock_saved_at <= now;
     int locked = is_locked();
-    if (locked || !c->opt_combo_reminders || lock || unlock || boot_notice) {
-        notifications_cancel(locked ? NOTIFY_ALL : NOTIFY_COMBO);
-        history.notif_active = 0;
-        if (lock || unlock) {
-            if (lock) history.last_lock_ok = c->lock_saved_at;
-            if (unlock) history.last_unlock_ok = c->unlock_saved_at;
-            reminders_reset(&history, 0);
-        } else if (!c->opt_combo_reminders) {
-            history.reminder_due = history.retry_count = 0;
-        }
-        reminders_save(&history);
+    int restart = history.disabled || pending_enable;
+    if (!locked && !boot_notice && c->opt_combo_reminders && !restart && !lock && !unlock) return;
+    notifications_cancel(locked ? NOTIFY_ALL : NOTIFY_COMBO);
+    if (lock) history.last_lock_ok = c->lock_saved_at;
+    if (unlock) history.last_unlock_ok = c->unlock_saved_at;
+    if (!c->opt_combo_reminders) {
+        reminders_set_disabled(&history, 1, now);
+        pending_enable = 0;
+    } else {
+        if (restart)
+            enable_reminders(now);
+        else if (lock || unlock)
+            reminders_changed(&history, 0, 0, now);
+        if (locked || boot_notice) history.reminder_due = 0;
     }
+    reminders_save(&history);
 }
 
 static void tick_reminders(const config_t *c, time_t now, long elapsed) {
-    notify_result result = notification_poll();
     if (now < MIN_VALID_EPOCH) {
         boot_epoch = 0;
         return;
@@ -184,31 +255,20 @@ static void tick_reminders(const config_t *c, time_t now, long elapsed) {
         /* RTC corrections can be large even above the floor. Suspend advances
            CLOCK_BOOTTIME too, so genuine time asleep does not restart a cycle. */
         boot_epoch = now - elapsed / 1000;
-        clear_combo_notice();
+        /* Discard any result from the old timeline. */
+        notification_stop(NOTIFY_COMBO);
+        notifications_cancel(NOTIFY_COMBO);
+        next_probe = 0;
         reminders_changed(&history, 1, 1, now);
         reminders_save(&history);
         return;
     }
-    if (result == NOTIFY_POSTED) {
-        history.reminder_due = history.notif_active = 1;
-        reminders_save(&history);
-        next_probe = elapsed + 300000;
-    } else if (result == NOTIFY_GONE && history.notif_active) {
-        reminders_swiped(&history, now);
-        reminders_save(&history);
-    } else if (result == NOTIFY_FAILED) {
-        next_probe = elapsed + DAY_SECONDS * 1000L;
-    }
+    reap_notify(NOTIFY_ALL, now, elapsed, 0);
     if (elapsed < next_probe) return;
     next_probe = elapsed + 60000;
     if (!c->opt_combo_reminders || !c->lock_pat.n || !c->unlock_pat.n || is_locked() ||
         boot_paused())
         return;
-    if (history.notif_active) {
-        notification_start(NOTIFY_CHECK);
-        next_probe = elapsed + 300000;
-        return;
-    }
     if (now < reminders_due_at(&history)) return;
     struct tm tm;
     if (!localtime_r(&now, &tm) || tm.tm_hour < 10 || tm.tm_hour >= 21) return;
@@ -220,10 +280,12 @@ static void live_key(const config_t *c, matcher_t *ml, matcher_t *mu, const rawe
     int unlock = matcher_feed(mu, ev->key, ev->dir, ev->t);
     if (!lock && !unlock) return;
     time_t now = time(NULL);
+    reap_notify(NOTIFY_COMBO, now, boottime_ms(), 1);
     int refreshed = reminders_live(&history, !unlock, unlock, now);
-    if (unlock)
+    if (unlock) {
+        locked_clean = 0;
         act_unlock(c);
-    else
+    } else
         request_lock(c);
     if (refreshed && !is_locked()) clear_combo_notice();
     reminders_save(&history);
@@ -416,7 +478,7 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
                 if (id && *id) publish_capture(id, NULL, NULL, evs, n);
                 if (verify && !matched) {
                     matched = matcher_feed(&matcher, ev.key, ev.dir, ev.t);
-                    if (matched && n != matcher.nexp) reminders_assisted(&history, 0);
+                    if (matched && n != matcher.nexp) reminders_assisted(&history, 0, time(NULL));
                 }
                 deadline = held ? hard_stop : now_ms() + idle_ms;
                 if (deadline > hard_stop) deadline = hard_stop;
@@ -441,7 +503,7 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
             return;
         }
         if (!matched) {
-            reminders_assisted(&history, 0);
+            reminders_assisted(&history, 0, time(NULL));
             reminders_save(&history);
             publish_capture(id, "mismatch", NULL, evs, n);
             return;
@@ -536,15 +598,19 @@ static void handle_request(input_t *in, int *dirty) {
         do_record(in, action, id[0] ? id : NULL);
         if (!id[0]) *dirty = 1;
     } else if (!strcmp(action, "verify_lock") || !strcmp(action, "verify_unlock")) {
+        reap_notify(NOTIFY_COMBO, time(NULL), boottime_ms(), 1);
         do_capture(in, action, id, session);
     } else if (!strcmp(action, "hint")) {
-        reminders_assisted(&history, 1);
+        time_t now = time(NULL);
+        reap_notify(NOTIFY_COMBO, now, boottime_ms(), 1);
+        reminders_assisted(&history, 1, now);
         write_rec_result(id, reminders_save(&history) ? "error" : "ok", NULL);
     } else if (!strcmp(action, "defer")) {
         clear_combo_notice();
         time_t now = time(NULL);
         if (history.reminder_due && now >= MIN_VALID_EPOCH && history.due_at <= now)
-            reminders_swiped(&history, now);
+            reminders_delivered(&history, now);
+        history.reminder_due = 0;
         write_rec_result(id, reminders_save(&history) ? "error" : "ok", NULL);
     } else if (!strcmp(action, "cancel")) {
         write_rec_result(id, "cancelled", NULL);
@@ -597,6 +663,7 @@ static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *m
     }
     if (dirty) {
         reload_config(c);
+        if (!boot_epoch) tick_reminders(c, time(NULL), boottime_ms());
         matcher_init(ml, &c->lock_pat, c->hold_ms);
         matcher_init(mu, &c->unlock_pat, c->hold_ms);
         autolock_init(al);
@@ -645,7 +712,7 @@ int main(int argc, char **argv) {
         input_close(&in);
         input_open(&in);
     }
-    if (access(PAUSED_FILE, F_OK) == 0) log_msg("locking off until enabled in the WebUI");
+    if (is_paused()) log_msg("locking off until enabled in the WebUI");
 
     matcher_t ml, mu;
     matcher_init(&ml, &cfg.lock_pat, cfg.hold_ms);
@@ -680,7 +747,7 @@ int main(int argc, char **argv) {
         }
 
         /* with auto-lock on, wake in time for the next (rate-limited) screen probe */
-        int paused = !access(PAUSED_FILE, F_OK) || errno != ENOENT;
+        int paused = is_paused();
         if (paused) autolock_init(&al);
         int timeout = paused ? 1000 : autolock_poll_timeout(&al, &cfg, boottime_ms(), 1000);
         int r = poll(pfd, np, timeout);
@@ -699,6 +766,8 @@ int main(int argc, char **argv) {
                     matcher_init(&mu, &cfg.unlock_pat, cfg.hold_ms);
                 } else if (result == INPUT_KEY) {
                     live_key(&cfg, &ml, &mu, &ev);
+                    if (ev.key == KEY_POWER && !ev.dir && !is_paused())
+                        autolock_hint_power(&al, &cfg, boottime_ms());
                 }
             }
             if (ifd_idx >= 0 && (pfd[ifd_idx].revents & POLLIN)) {
@@ -709,19 +778,17 @@ int main(int argc, char **argv) {
         /* auto-lock housekeeping. screen_awake() spawns `dumpsys power` (~100+ ms) and
            the loop wakes on every key down/up, so it's rate-limited (autolock.c):
            otherwise each press of a combo pays that cost before the next is read. */
+        paused = is_paused();
         if (!paused && autolock_probe_due(&al, &cfg, boottime_ms())) {
+            long t0 = boottime_ms();
             int awake = screen_awake();
-            long t = boottime_ms();
-            int why = autolock_step(&al, &cfg, awake, t);
-            if (why != AUTOLOCK_NONE) {
-                log_msg("auto-lock: %s", why == AUTOLOCK_SCREENOFF ? "screen off" : "timeout");
-                request_lock(&cfg);
-            }
+            long t1 = boottime_ms();
+            auto_lock(&cfg, autolock_step(&al, &cfg, awake, t0, t1));
         }
     }
 
     clear_live_events();
-    notification_stop();
+    reap_notify(NOTIFY_ALL, time(NULL), boottime_ms(), 1);
     log_msg("lockemd stopping");
     if (ifd >= 0) close(ifd);
     input_close(&in);

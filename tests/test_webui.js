@@ -71,7 +71,6 @@ let fail = null,
   paused = "boot_escape",
   due = false,
   dueAt = 0,
-  legacyRetryAt = 0,
   maker = "Google",
   brand = "Oppo",
   clock = 0;
@@ -122,12 +121,7 @@ const context = vm.createContext({
           else errno = 1;
         }
         if (cmd.includes("/reminders"))
-          output =
-            "reminder_due=" +
-            Number(due) +
-            "\n" +
-            (legacyRetryAt ? "retry_at=" + legacyRetryAt : "due_at=" + dueAt) +
-            "\n";
+          output = "reminder_due=" + Number(due) + "\ndue_at=" + dueAt + "\n";
         if (cmd.includes("/config")) output = diskConfig;
         if (cmd.includes("packages.list")) output = diskList;
         if (cmd.includes("/record_result")) {
@@ -420,15 +414,12 @@ async function main() {
   await run("refreshDaemon()");
   assert(!run("ck"));
   run("Date.now=realNow");
-  dueAt = Math.floor(Date.now() / 1000) + 86400;
-  await run("refreshDaemon()");
-  assert(!run("ck"));
-  dueAt = 0;
-  legacyRetryAt = Math.floor(Date.now() / 1000) + 86400;
-  await run("refreshDaemon()");
-  assert(!run("ck"));
-  legacyRetryAt = 0;
+  due = false;
   dueAt = Math.floor(Date.now() / 1000) - 60;
+  await run("refreshDaemon()");
+  assert(!run("ck"));
+  due = true;
+  dueAt = Math.floor(Date.now() / 1000) + 86400;
   await run("refreshDaemon()");
   assert(get("#settings").hidden && !get("#checkin").hidden && get("#ckRecipe").hidden);
   response = "matched";
@@ -499,7 +490,7 @@ async function main() {
   for (const kind of ["lock", "unlock"]) {
     diskConfig = savedConfig.replace(new RegExp("^" + kind + "_pattern=.*$", "m"), kind + "_pattern=");
     run("dismissed=false");
-    dueAt = legacyRetryAt = 0;
+    dueAt = 0;
     await run("init()");
     assert(get("#practice").disabled);
     await click("practice");

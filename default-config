@@ -6,7 +6,7 @@ opt_vibrate=1
 # Daytime practice reminders via Android Shell. Turn off here or in the WebUI.
 opt_combo_reminders=1
 opt_private_space=1
-opt_lockdown=1
+opt_lockdown=0
 opt_disable_devopts=1
 opt_autolock_screenoff=0
 opt_autolock_timeout=0

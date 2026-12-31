@@ -33,13 +33,13 @@ static void test_baseline_and_cadence(void) {
     check_daytime_window(base + 1234, reminders_due_at(&r), 7, 10);
     unsigned short_intervals = 0, long_intervals = 0, hours_seen = 0;
     for (int i = 0; i < 128; i++) {
-        r.reminder_due = r.notif_active = r.retry_count = 1;
+        r.reminder_due = r.retry_count = 1;
         reminders_complete(&r);
         CHECK(r.interval_days >= 21 && r.interval_days <= 30);
         check_daytime_window(base + 1234, r.due_at, 21, 30);
         long_intervals |= 1U << r.interval_days;
         hours_seen |= 1U << local_hour(r.due_at);
-        CHECK(!r.notif_active && !r.reminder_due && !r.retry_count);
+        CHECK(!r.reminder_due && !r.retry_count);
         r.mistake = i % 2;
         r.used_hint = !r.mistake;
         reminders_complete(&r);
@@ -67,111 +67,113 @@ static void test_live_refresh(void) {
     check_daytime_window(t0 + 5 * DAY_SECONDS, r.due_at, 21, 30);
     /* Requesting a hint before due shortens due_at to the 7-10 day window. */
     int64_t long_due = r.due_at;
-    reminders_assisted(&r, 1);
+    reminders_assisted(&r, 1, t0 + 5 * DAY_SECONDS);
     CHECK(r.interval_days >= 7 && r.interval_days <= 10);
     CHECK(r.due_at < long_due);
     check_daytime_window(t0 + 5 * DAY_SECONDS, r.due_at, 7, 10);
 }
 
-static int file_contains(const char *path, const char *needle) {
-    char buf[1024];
-    FILE *f = fopen(path, "r");
-    if (!f) return 0;
-    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    buf[n] = 0;
-    fclose(f);
-    return strstr(buf, needle) != NULL;
-}
-
-static void test_legacy_migration(void) {
-    reminders_t r, again;
-    const int64_t now = 1800000000LL;
-    const int64_t base = now - 2 * DAY_SECONDS;
-
-    /* 1) next_cycle sooner than baseline + interval_days must keep max(). */
-    FILE *f = fopen(REMINDERS_FILE, "w");
-    if (!f) abort();
-    fprintf(f, "last_lock_ok=%lld\nlast_unlock_ok=%lld\ninterval_days=28\nnext_cycle=%lld\n",
-            (long long)base, (long long)base, (long long)(now + 3 * DAY_SECONDS));
-    fclose(f);
+static void test_disabled_and_stale_baseline(void) {
+    reminders_t r = {0};
+    const int64_t now = 1800000000, old = now - 60 * DAY_SECONDS;
+    reminders_changed(&r, 1, 1, old);
+    r.reminder_due = r.retry_count = r.used_hint = r.mistake = 1;
+    reminders_set_disabled(&r, 1, now);
+    CHECK(r.disabled && !r.reminder_due && !r.retry_count && !r.used_hint && !r.mistake);
+    reminders_reschedule(&r, 1, old);
+    CHECK(r.disabled && r.last_lock_ok == old && r.last_unlock_ok == old);
+    reminders_complete(&r);
+    CHECK(r.disabled);
+    CHECK(reminders_live(&r, 1, 1, now) && r.disabled);
+    reminders_set_disabled(&r, 0, 0);
+    CHECK(r.disabled);
+    CHECK(!reminders_save(&r));
     reminders_load(&r, now);
-    check_daytime_window(base, r.due_at, 28, 28);
-    CHECK(r.due_at > now + 20 * DAY_SECONDS);
-    CHECK(file_contains(REMINDERS_FILE, "due_at=") &&
-          !file_contains(REMINDERS_FILE, "next_cycle="));
-    reminders_load(&again, now);
-    CHECK(again.due_at == r.due_at);
-
-    /* 2) next_cycle later than baseline + interval_days wins. */
-    const int64_t far_next = now + 29 * DAY_SECONDS;
-    f = fopen(REMINDERS_FILE, "w");
-    if (!f) abort();
-    fprintf(f, "last_lock_ok=%lld\nlast_unlock_ok=%lld\ninterval_days=21\nnext_cycle=%lld\n",
-            (long long)(now - 10 * DAY_SECONDS), (long long)(now - 10 * DAY_SECONDS),
-            (long long)far_next);
-    fclose(f);
-    reminders_load(&r, now);
-    CHECK(r.due_at == far_next);
-
-    /* 3) retry_at takes precedence over both baseline + interval and next_cycle. */
-    const int64_t retry = now + 2 * DAY_SECONDS;
-    f = fopen(REMINDERS_FILE, "w");
-    if (!f) abort();
-    fprintf(f,
-            "last_lock_ok=%lld\nlast_unlock_ok=%lld\ninterval_days=28\nretry_at=%lld\n"
-            "next_cycle=%lld\nreminder_due=1\nretry_count=1\n",
-            (long long)base, (long long)base, (long long)retry, (long long)far_next);
-    fclose(f);
-    reminders_load(&r, now);
-    CHECK(r.due_at == retry && r.reminder_due && r.retry_count == 1);
-    CHECK(file_contains(REMINDERS_FILE, "due_at=") && !file_contains(REMINDERS_FILE, "retry_at="));
-
-    /* 4) Neither retry_at nor next_cycle: pick once and persist across restarts. */
-    f = fopen(REMINDERS_FILE, "w");
-    if (!f) abort();
-    fprintf(f, "last_lock_ok=%lld\nlast_unlock_ok=%lld\ninterval_days=25\n", (long long)base,
-            (long long)base);
-    fclose(f);
-    reminders_load(&r, now);
-    check_daytime_window(base, r.due_at, 25, 25);
-    CHECK(file_contains(REMINDERS_FILE, "due_at="));
-    reminders_load(&again, now);
-    CHECK(again.due_at == r.due_at);
+    CHECK(r.disabled);
+    reminders_set_disabled(&r, 0, now + 40 * DAY_SECONDS);
+    CHECK(!r.disabled && r.last_lock_ok == now && r.last_unlock_ok == now);
+    check_daytime_window(now + 40 * DAY_SECONDS, r.due_at, 7, 10);
+    int64_t due = r.due_at;
+    reminders_set_disabled(&r, 0, now + 41 * DAY_SECONDS);
+    CHECK(r.due_at == due);
+    r.last_lock_ok = old;
+    CHECK(!reminders_live(&r, 1, 0, now + 42 * DAY_SECONDS));
+    CHECK(r.due_at == due);
+    reminders_changed(&r, 1, 0, now + 42 * DAY_SECONDS);
+    check_daytime_window(now + 42 * DAY_SECONDS, r.due_at, 7, 10);
+    reminders_reschedule(&r, 1, now + 42 * DAY_SECONDS);
+    reminders_assisted(&r, 0, now + 42 * DAY_SECONDS);
+    check_daytime_window(now + 42 * DAY_SECONDS, r.due_at, 7, 10);
+    r.interval_days = 25;
+    due = r.due_at;
+    reminders_assisted(&r, 1, due - 60);
+    CHECK(r.due_at == due);
+    /* A valid candidate that is earlier than the current deadline also loses. */
+    r.last_lock_ok = now - DAY_SECONDS;
+    r.last_unlock_ok = now;
+    r.due_at = now + 31 * DAY_SECONDS;
+    CHECK(!reminders_live(&r, 1, 0, now + 60));
+    CHECK(r.due_at == now + 31 * DAY_SECONDS);
     remove(REMINDERS_FILE);
 }
 
-static void test_swipes_and_gates(void) {
-    reminders_t r = {0};
-    const int64_t t0 = 1798761600LL;
-    reminders_changed(&r, 1, 1, t0);
-    int64_t now = reminders_due_at(&r);
+static void test_delivery_and_gates(void) {
+    CHECK(!reminders_eligible(0, 0, 12));
+    CHECK(!reminders_eligible(1, 1, 12));
+    CHECK(!reminders_eligible(1, 0, 9));
+    CHECK(!reminders_eligible(1, 0, 21));
+    CHECK(reminders_eligible(1, 0, 10));
+    CHECK(reminders_eligible(1, 0, 20));
+    const int64_t base = 1798761600LL;
     const int days[] = {1, 3, 7};
-    for (int i = 0; i < 4; i++) {
-        CHECK(!reminders_eligible(0, 0, 12));
-        CHECK(!reminders_eligible(1, 1, 12));
-        CHECK(!reminders_eligible(1, 0, 9));
-        CHECK(!reminders_eligible(1, 0, 21));
-        CHECK(reminders_eligible(1, 0, 10));
-        CHECK(reminders_eligible(1, 0, 20));
-        if (i == 3) {
-            reminders_assisted(&r, 1);
-            reminders_assisted(&r, 0);
+    for (int mode = 0; mode < 4; mode++) {
+        reminders_t r = {0};
+        reminders_changed(&r, 1, 1, base);
+        if (mode != 3) reminders_complete(&r);
+        for (int i = 0; i < 4; i++) {
+            int64_t now = r.due_at;
+            if (i == 1 && (mode == 1 || mode == 2)) reminders_assisted(&r, mode == 1, now);
+            reminders_delivered(&r, now);
+            CHECK(r.reminder_due && r.retry_count == (i + 1) % 4);
+            CHECK(r.last_lock_ok == base && r.last_unlock_ok == base);
+            if (i < 3) {
+                check_daytime_window(now, r.due_at, days[i], days[i]);
+                CHECK(r.used_hint == (i && mode == 1) && r.mistake == (i && mode == 2));
+            } else {
+                CHECK(!r.used_hint && !r.mistake);
+                check_daytime_window(now, r.due_at, mode ? 7 : 21, mode ? 10 : 30);
+            }
+            CHECK(!reminders_save(&r));
+            reminders_t copy;
+            reminders_load(&copy, now);
+            CHECK(copy.reminder_due && copy.due_at == r.due_at &&
+                  copy.retry_count == r.retry_count);
+            for (int hint = 0; hint <= 1; hint++) {
+                copy = r;
+                reminders_assisted(&copy, hint, now);
+                CHECK(copy.due_at == r.due_at && (hint ? copy.used_hint : copy.mistake));
+                if (hint) copy.reminder_due = 0;
+                CHECK(!reminders_save(&copy));
+                reminders_load(&copy, now);
+                CHECK(copy.due_at == r.due_at && copy.reminder_due == !hint);
+                CHECK(hint ? copy.used_hint : copy.mistake);
+                if (i < 3) {
+                    copy.reminder_due = 0;
+                    reminders_assisted(&copy, !hint, now);
+                    CHECK(copy.due_at == r.due_at);
+                }
+            }
         }
-        r.reminder_due = r.notif_active = 1;
-        reminders_swiped(&r, now);
-        CHECK(!r.notif_active);
-        if (i < 3) {
-            CHECK(r.reminder_due && r.retry_count == i + 1);
-            check_daytime_window(now, r.due_at, days[i], days[i]);
-            now = r.due_at;
+        for (int hint = 0; hint <= 1; hint++) {
+            reminders_t copy = r;
+            copy.last_lock_ok = copy.last_unlock_ok = r.due_at - DAY_SECONDS;
+            if (hint) reminders_assisted(&copy, 1, copy.last_lock_ok);
+            reminders_complete(&copy);
+            CHECK(!copy.reminder_due && !copy.used_hint && !copy.retry_count);
+            check_daytime_window(copy.last_lock_ok, copy.due_at, hint ? 7 : 21, hint ? 10 : 30);
         }
     }
-    CHECK(!r.reminder_due && !r.retry_count);
-    check_daytime_window(now, r.due_at, 7, 10);
-    CHECK(r.last_lock_ok == t0 && r.last_unlock_ok == t0);
-    CHECK(!r.used_hint && !r.mistake && r.interval_days >= 7 && r.interval_days <= 10);
-    reminders_complete(&r);
-    CHECK(r.interval_days >= 21 && r.interval_days <= 30);
+    remove(REMINDERS_FILE);
 }
 
 static void test_persistence(void) {
@@ -184,7 +186,7 @@ static void test_persistence(void) {
     CHECK(!stat(LOCKEM_DIR, &st) && (st.st_mode & 0777) == 0700);
     r.last_lock_ok = now + 60;
     r.reminder_due = r.mistake = r.used_hint = 1;
-    reminders_swiped(&r, now + 60);
+    reminders_delivered(&r, now + 60);
     CHECK(!reminders_save(&r));
     CHECK(access(REMINDERS_FILE ".tmp", F_OK) != 0);
     reminders_load(&copy, now + 100);
@@ -204,21 +206,15 @@ static void test_clock_and_boot(void) {
     reminders_load(&r, now);
     CHECK(r.last_lock_ok == now && r.last_unlock_ok == now);
     check_daytime_window(now, reminders_due_at(&r), 7, 10);
-    r.reminder_due = r.notif_active = 1;
+    r.reminder_due = 1;
     r.retry_count = 2;
     CHECK(!reminders_save(&r));
     reminders_load(&r, now + 100);
-    CHECK(r.notif_active && r.reminder_due && r.retry_count == 2);
-    /* A new boot clears Android's notifications. Re-deliver without charging a retry. */
-    FILE *f = fopen(REMINDERS_FILE, "a");
-    if (!f) abort();
-    fputs("boot_id=00000000-0000-0000-0000-000000000000\n", f);
-    fclose(f);
-    reminders_load(&r, now + 101);
-    CHECK(!r.notif_active && r.reminder_due && r.retry_count == 2);
+    CHECK(r.reminder_due && r.retry_count == 2);
+    FILE *f;
     reminders_load(&r, 123); /* an unsynced restart must not overwrite the old history */
     reminders_load(&r, now + 102);
-    CHECK(r.last_lock_ok == now && r.retry_count == 2 && !r.notif_active);
+    CHECK(r.last_lock_ok == now && r.retry_count == 2);
 
     /* Corrupt/unsynced old values and future jumps cannot make an immediate
        reminder or permanently freeze the schedule. */
@@ -243,7 +239,7 @@ static void test_state_corpus(void) {
     FILE *f = fopen(REMINDERS_FILE, "w");
     if (!f) abort();
     fputs("last_lock_ok=1799999999\r\nlast_unlock_ok=1800000000\r\ndue_at=1800086400\r\n"
-          "interval_days=30\r\n",
+          "interval_days=30\r\nunknown_field=42\ndisabled=0\nused_hint=0\nmistake=0\n",
           f);
     fputs("interval_days=11\ninterval_days=31\nretry_count=3\nretry_count=4\nretry_count=-1\n", f);
     fputs("due_at=9999999999999999999999\ndue_at=253402300800\nused_hint=1x\n", f);
@@ -262,14 +258,25 @@ static void test_state_corpus(void) {
     CHECK(!r.reminder_due && r.interval_days >= 7 && r.interval_days <= 10);
     CHECK(r.last_lock_ok == now && r.last_unlock_ok == now);
     remove(REMINDERS_FILE);
+    /* Missing only `disabled` still forces a clean reinitialization. */
+    f = fopen(REMINDERS_FILE, "w");
+    if (!f) abort();
+    fputs("last_lock_ok=1799999999\nlast_unlock_ok=1800000000\ndue_at=1800086400\n"
+          "interval_days=30\nreminder_due=1\nretry_count=1\nused_hint=0\nmistake=0\n",
+          f);
+    fclose(f);
+    reminders_load(&r, now);
+    CHECK(r.last_lock_ok == now && r.last_unlock_ok == now);
+    CHECK(!r.reminder_due && !r.retry_count && r.interval_days >= 7 && r.interval_days <= 10);
+    remove(REMINDERS_FILE);
 }
 
 int main(void) {
     RUN(test_state_corpus);
     RUN(test_baseline_and_cadence);
     RUN(test_live_refresh);
-    RUN(test_legacy_migration);
-    RUN(test_swipes_and_gates);
+    RUN(test_disabled_and_stale_baseline);
+    RUN(test_delivery_and_gates);
     RUN(test_persistence);
     RUN(test_clock_and_boot);
     TEST_SUMMARY();

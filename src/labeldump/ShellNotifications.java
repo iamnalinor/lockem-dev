@@ -63,10 +63,6 @@ public final class ShellNotifications {
 
     private void run(String which) throws Exception {
         List<?> items = active();
-        if ("visible".equals(which)) {
-            System.out.println(scan(items, COMBO, false) ? "yes" : "no");
-            return;
-        }
         boolean boot = "all".equals(which) || "boot".equals(which);
         boolean combo = "all".equals(which) || "combo".equals(which);
         if (!boot && !combo) throw new IllegalArgumentException();
@@ -94,7 +90,7 @@ public final class ShellNotifications {
         try {
             new ShellNotifications().run(args[0]);
         } catch (Exception e) {
-            // Null lists and Binder failures are unknown, never evidence of a swipe.
+            // Null lists and Binder failures cannot confirm cancellation.
             System.exit(1);
         }
     }

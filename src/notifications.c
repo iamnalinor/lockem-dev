@@ -60,20 +60,30 @@ int boot_paused(void) {
     return !manual;
 }
 
-/* Cancel before hiding anything. A background post must not outlive this barrier. */
-void notification_stop(void) {
-    if (!worker) return;
+/* Stop posts before hiding anything. A boot notice is independent of practice. */
+notify_result notification_stop(notify_task which) {
+    if (!worker || (which != NOTIFY_ALL && (which == NOTIFY_BOOT) != (work == NOTIFY_BOOT)))
+        return NOTIFY_IDLE;
+    notify_result result = notification_poll();
+    if (!worker) return result;
     kill(worker, SIGTERM);
-    while (waitpid(worker, NULL, 0) < 0 && errno == EINTR) {
-    }
+    int status;
+    pid_t pid;
+    do {
+        pid = waitpid(worker, &status, 0);
+    } while (pid < 0 && errno == EINTR);
     worker = 0;
+    return pid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == NOTIFY_POSTED ? NOTIFY_POSTED
+                                                                                : NOTIFY_IDLE;
 }
 
-static int cancel_tag(notify_task which) {
+#define STOP_GRACE_MS 3000
+
+static int cancel_tag(notify_task which, long *stop_deadline) {
     const char *cmd = which == NOTIFY_ALL    ? HELPER "all 2>/dev/null"
                       : which == NOTIFY_BOOT ? HELPER "boot 2>/dev/null"
                                              : HELPER "combo 2>/dev/null";
-    int rc = run_command(cmd, NULL, NULL, 0);
+    int rc = run_command_cleanup(cmd, NULL, 0, stop_deadline, STOP_GRACE_MS);
     if (!rc) {
         if (which != NOTIFY_BOOT) remove(COMBO_PENDING);
         if (which != NOTIFY_COMBO) remove(BOOT_PENDING);
@@ -83,9 +93,10 @@ static int cancel_tag(notify_task which) {
 
 /* Parse the user, package, numeric ID and exact tag of each notification key.
    Never assume OEMs use the AOSP ID. Unknown output requires the Binder probe. */
-static int listed(notify_task which) {
+static int listed(long *stop_deadline) {
     char out[65536];
-    if (run_command("exec timeout 2 cmd notification list 2>/dev/null", NULL, out, sizeof(out)) ||
+    if (run_command_cleanup("exec timeout 2 cmd notification list 2>/dev/null", out, sizeof(out),
+                            stop_deadline, STOP_GRACE_MS) ||
         strlen(out) == sizeof(out) - 1)
         return -1;
     char *save = NULL;
@@ -95,31 +106,23 @@ static int listed(notify_task which) {
         if (!p || !*p || !*user || !*pkg || !*id) return -1;
         if (strcmp(user, "0") || strcmp(pkg, "com.android.shell")) continue;
         if (id[strspn(id, "0123456789")]) return -1;
-        if (!strcmp(tag, COMBO_TAG) || (which == NOTIFY_ALL && !strcmp(tag, BOOT_TAG))) return 1;
+        if (!strcmp(tag, COMBO_TAG) || !strcmp(tag, BOOT_TAG)) return 1;
     }
     return 0;
 }
 
 int notifications_cancel(notify_task which) {
-    if (which == NOTIFY_ALL || (which == NOTIFY_BOOT) == (work == NOTIFY_BOOT)) notification_stop();
+    notification_stop(which);
+    /* Both commands share one shutdown budget. Worker preflight stays interruptible. */
+    long stop_deadline = 0;
     /* A list can miss a just-enqueued or snoozed notification. Bypass ART only
        if no post is outstanding AND the framework confirms a clean shade. */
     if (which == NOTIFY_ALL && !marked(BOOT_PENDING) && !marked(COMBO_PENDING) &&
-        listed(NOTIFY_ALL) == 0)
+        listed(&stop_deadline) == 0)
         return 0;
-    int rc = cancel_tag(which);
+    int rc = cancel_tag(which, which == NOTIFY_ALL ? &stop_deadline : NULL);
     if (rc) log_msg("notifications: cancellation unavailable or failed");
     return rc;
-}
-
-/* cmd notification list returns one StatusBarNotification key per line.
-   Ignore other apps, tags and users. Failed/truncated reads are not swipes. */
-static int combo_visible(void) {
-    int result = listed(NOTIFY_COMBO);
-    if (result >= 0) return result;
-    char out[16];
-    if (run_command(HELPER "visible 2>/dev/null", NULL, out, sizeof(out))) return -1;
-    return !strcmp(out, "yes\n") ? 1 : !strcmp(out, "no\n") ? 0 : -1;
 }
 
 static const char *renderer(void) {
@@ -148,7 +151,7 @@ static notify_result post_notification(notify_task task) {
     int boot = task == NOTIFY_BOOT;
     if (!can_deliver(task)) return NOTIFY_IDLE;
     /* Don't post on a build that cannot remove our notifications. */
-    if (cancel_tag(NOTIFY_ALL)) return NOTIFY_FAILED;
+    if (cancel_tag(NOTIFY_ALL, NULL)) return NOTIFY_FAILED;
     const char *intent = renderer();
     for (;;) {
         if (!can_deliver(task)) return NOTIFY_IDLE;
@@ -174,7 +177,7 @@ static notify_result post_notification(notify_task task) {
     }
 }
 
-/* Only the parent writes the schedule. Keep framework calls and swipe probes
+/* Only the parent writes the schedule. Keep framework calls
    off the input loop, with at most one cancellable worker in flight. */
 static void stop_worker(int sig) {
     (void)sig;
@@ -190,7 +193,6 @@ int notification_start(notify_task task) {
         signal(SIGTERM, stop_worker);
         if (prctl(PR_SET_PDEATHSIG, SIGTERM) || getppid() != parent) _exit(NOTIFY_IDLE);
         log_no_rotate();
-        if (task == NOTIFY_CHECK) _exit(combo_visible() == 0 ? NOTIFY_GONE : NOTIFY_IDLE);
         _exit(post_notification(task));
     }
     work = task;

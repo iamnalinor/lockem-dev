@@ -121,6 +121,7 @@ async function exercise(page) {
   assert.equal(await el("#ckCount").innerText(), "1 of 2");
   await button("Forgot? Show combo").click();
   await el("#ckRecipe").waitFor();
+  assert.equal(await el("#ckCadence").innerText(), "Finish this check-in and the next reminder comes in 7 to 10 days.");
   assert.match(await el("#ckTokens").textContent(), /Powerclick/); // saved, not the draft
   await button("Start").click();
   await button("Continue to unlock combo").click();
@@ -184,6 +185,16 @@ try {
   await page.addInitScript(mockBridge);
   await page.goto("http://127.0.0.1:" + server.address().port + "/index.html");
   await exercise(page);
+  await page.reload();
+  await page.locator("#noteBoot").waitFor();
+  await page.evaluate(() => {
+    delete mock.files.paused;
+    mock.files.reminders = "reminder_due=1\ndue_at=" + (Math.floor(Date.now() / 1000) + 86400) + "\n";
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.getByRole("button", { name: "Not now" }).click();
+  await page.locator("#settings").waitFor();
+  assert.equal(await page.evaluate(() => mock.requests.at(-1).action), "defer");
   await page.close();
   assert.deepEqual(errors, []);
   console.log("PASS: Chromium WebUI interactions and 18 layout checks");

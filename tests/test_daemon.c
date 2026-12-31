@@ -216,7 +216,7 @@ static void test_reload_before_lock(void) {
     input_t in = {0};
     autolock_t al;
     autolock_init(&al);
-    autolock_step(&al, &cfg, 1, 1000);
+    autolock_step(&al, &cfg, 1, 1000, 1000);
     put(CFG_FILE,
         "lock_cmd=touch " LOCKEM_DIR "/fresh\nlock_cmd_user=root\nopt_autolock_screenoff=1\n");
     int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
@@ -227,7 +227,7 @@ static void test_reload_before_lock(void) {
     CHECK(access(LOCKEM_DIR "/stale", F_OK) != 0);
     CHECK(access(LOCKEM_DIR "/fresh", F_OK) == 0);
     CHECK(!al.initialized && al.last_probe == -1);
-    CHECK(autolock_step(&al, &cfg, 0, 5000) == AUTOLOCK_NONE);
+    CHECK(autolock_step(&al, &cfg, 0, 5000, 5000) == AUTOLOCK_NONE);
     close(fd);
 }
 
@@ -298,26 +298,32 @@ static void test_stop(void) {
 #define UNLOCK_ACTION LOCKEM_DIR "/unlock_action"
 
 static void fake_android(void) {
-    const char *names[] = {"cmd", "pm", "lockemd", "dumpsys"};
+    const char *names[] = {"cmd", "pm", "lockemd", "dumpsys", "am", "settings", "telecom"};
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         char path[512];
         snprintf(path, sizeof(path), LOCKEM_DIR "/%s", names[i]);
-        put(path,
-            "#!/bin/sh\n"
-            "line=\"${0##*/} $*\"\n"
-            "echo \"$line\" >> " EVENTS "\n"
-            "case \"$line\" in\n"
-            "  'pm path io.github.'*) test -z \"$NO_KSU\" ;;\n"
-            "  'dumpsys power') echo mWakefulness=${AWAKE:-Awake} ;;\n"
-            "  'lockemd --notifications '*visible) test -n \"$VISIBLE\" && echo \"$VISIBLE\" ;;\n"
-            "  'lockemd --notifications '*) test -z \"$NO_CANCEL\" ;;\n"
-            "  'cmd notification post '*)\n"
-            "     case \"$line\" in *'-c activity '*) if [ -n \"$NO_INTENT\" ]; then echo "
-            "'usage: cmd notification post'; exit 0; fi;; esac\n"
-            "     if [ -n \"$STALL\" ]; then sleep 10; fi\n"
-            "     echo 'posting:'; echo delivered >> " EVENTS " ;;\n"
-            "  'cmd notification list') test -z \"$LIST_FAIL\" || exit 1; echo \"$LIST\" ;;\n"
-            "esac\n");
+        put(path, "#!/bin/sh\n"
+                  "line=\"${0##*/} $*\"\n"
+                  "echo \"$line\" >> " EVENTS "\n"
+                  "case \"$line\" in\n"
+                  "  'pm path io.github.'*) test -z \"$NO_KSU\" ;;\n"
+                  "  'dumpsys power')\n"
+                  "     if [ -e " LOCKED_FILE " ]; then AWAKE=Asleep; echo dark >> " EVENTS "; fi\n"
+                  "     echo mWakefulness=${AWAKE:-Awake} ;;\n"
+                  "  'lockemd --notifications '*)\n"
+                  "     if [ -n \"$CANCEL_DELAY\" ]; then sleep \"$CANCEL_DELAY\"; fi\n"
+                  "     test -z \"$NO_CANCEL\" || exit 1; echo cancelled >> " EVENTS " ;;\n"
+                  "  'pm disable '*) if [ -n \"$STALL_PM\" ]; then sleep 10; fi; echo disabled ;;\n"
+                  "  'pm hide '*) test -z \"$FAIL_HIDE\" ;;\n"
+                  "  'pm unhide '*) test -z \"$FAIL_UNHIDE\" ;;\n"
+                  "  'cmd notification post '*)\n"
+                  "     case \"$line\" in *'-c activity '*) if [ -n \"$NO_INTENT\" ]; then echo "
+                  "'usage: cmd notification post'; exit 0; fi;; esac\n"
+                  "     if [ -n \"$STALL\" ]; then sleep 10; fi\n"
+                  "     while [ -e " LOCKEM_DIR "/hold_post ]; do sleep .02; done\n"
+                  "     echo 'posting:'; echo delivered >> " EVENTS " ;;\n"
+                  "  'cmd notification list') if [ -n \"$STALL_LIST\" ]; then sleep 10; fi ;;\n"
+                  "esac\n");
         chmod(path, 0755);
     }
     char path[4096];
@@ -354,7 +360,11 @@ static void test_pause_and_notifications(void) {
     pattern_parse("click:KEY_VOLUMEUP", &cfg.unlock_pat);
     reminders_changed(&history, 1, 1, MIN_VALID_EPOCH);
     put(LOCKED_FILE, "");
+    history.reminder_due = 1;
+    history.retry_count = 2;
+    int64_t due = history.due_at;
     emergency_recovery(&cfg);
+    CHECK(!history.reminder_due && history.retry_count == 2 && history.due_at == due);
     CHECK(contains(PAUSED_FILE, "reason=boot_escape"));
     CHECK(!is_locked() && access(UNLOCK_ACTION, F_OK) != 0);
     CHECK(wait_for_line(EVENTS, "delivered"));
@@ -392,11 +402,11 @@ static void test_pause_and_notifications(void) {
     remove(PAUSED_FILE);
     remove(EVENTS);
     put(LOCKEM_DIR "/combo_notice", "");
-    history.reminder_due = history.notif_active = 1;
+    history.reminder_due = 1;
     live_key(&cfg, &ml, &mu, &(rawev_t){.key = KEY_POWER, .dir = 1, .t = 400});
     live_key(&cfg, &ml, &mu, &(rawev_t){.key = KEY_POWER, .dir = 0, .t = 450});
     CHECK(is_locked() && !access(LOCK_ACTION, F_OK));
-    CHECK(!history.reminder_due && !history.notif_active);
+    CHECK(!history.reminder_due);
     CHECK(event_count("lockemd --notifications all") == 1);
     CHECK(!contains(EVENTS, "lockemd --notifications combo"));
     remove(EVENTS);
@@ -433,7 +443,7 @@ static void test_daemon_clock(void) {
     remove(EVENTS);
 }
 
-static void test_delivery_and_detection(void) {
+static void test_delivery_and_defer(void) {
     config_t cfg;
     put(CFG_FILE, "lock_pattern=click:KEY_POWER\nunlock_pattern=hold:KEY_VOLUMEUP\n");
     config_load(&cfg);
@@ -448,13 +458,13 @@ static void test_delivery_and_detection(void) {
     setenv("AWAKE", "Asleep", 1);
     tick_reminders(&cfg, now, 100);
     CHECK(wait_for_line(EVENTS, "delivered"));
-    for (int i = 0; i < 100 && !history.notif_active; i++) {
+    for (int i = 0; i < 100 && !history.reminder_due; i++) {
         tick_reminders(&cfg, now, 200);
         usleep(10000);
     }
-    CHECK(history.reminder_due && history.notif_active);
+    CHECK(history.reminder_due && history.retry_count == 1 && history.due_at > now);
     CHECK(event_count("dumpsys power") == 0);
-    CHECK(contains(REMINDERS_FILE, "notif_active=1"));
+    CHECK(contains(REMINDERS_FILE, "reminder_due=1\nretry_count=1"));
     CHECK(contains(EVENTS,
                    ".ui.activity.webui.WebUIActivity;S.MOD_ID=lockem;end lockem.combo_reminder"));
     CHECK(contains(EVENTS, "-t Combo check-in lockem.combo_reminder "));
@@ -462,30 +472,14 @@ static void test_delivery_and_detection(void) {
     unsetenv("NO_INTENT");
     unsetenv("NO_KSU");
     remove(EVENTS);
-    tick_reminders(&cfg, now, 299000);
-    CHECK(access(EVENTS, F_OK) != 0);
-    setenv("LIST", "0|com.android.shell|8842|lockem.combo_reminder|2000", 1);
-    tick_reminders(&cfg, now, 303000);
-    CHECK(wait_for_line(EVENTS, "cmd notification list"));
-    usleep(30000);
-    tick_reminders(&cfg, now, 304000);
-    CHECK(history.notif_active && history.retry_count == 0);
-    remove(EVENTS);
-    setenv("LIST_FAIL", "1", 1);
-    tick_reminders(&cfg, now, 604000);
-    CHECK(wait_for_line(EVENTS, "lockemd --notifications visible"));
-    usleep(30000);
-    tick_reminders(&cfg, now, 605000);
-    CHECK(history.notif_active && history.retry_count == 0);
-    unsetenv("LIST_FAIL");
-    setenv("LIST", "0|com.android.shell|2020|lockem.combo_reminder.other|2000", 1);
-    tick_reminders(&cfg, now, 905000);
-    for (int i = 0; i < 100 && history.notif_active; i++) {
-        tick_reminders(&cfg, now, 906000);
-        usleep(10000);
-    }
-    CHECK(!history.notif_active && history.retry_count == 1 && history.due_at > now);
-    unsetenv("LIST");
+    int64_t due = history.due_at;
+    tick_reminders(&cfg, now + 900, 900000);
+    CHECK(access(EVENTS, F_OK) != 0 && history.reminder_due);
+    int dirty = 0;
+    put(CTL_DIR "/request", "id=delivered\naction=defer\n");
+    handle_request(NULL, &dirty);
+    CHECK(!history.reminder_due && history.retry_count == 1 && history.due_at == due);
+    CHECK(contains(EVENTS, "lockemd --notifications combo"));
     remove(EVENTS);
     put(PAUSED_FILE, "reason=boot_escape\n");
     long retry = 906000 + (long)(history.due_at - now) * 1000L;
@@ -519,13 +513,14 @@ static void test_delivery_and_detection(void) {
     CHECK(history.interval_days >= 7 && history.interval_days <= 10);
     put(CFG_FILE,
         "lock_pattern=hold:KEY_POWER\nunlock_pattern=hold:KEY_VOLUMEUP\nopt_combo_reminders=0\n");
-    history.reminder_due = history.notif_active = 1;
+    history.reminder_due = 1;
     reload_config(&cfg);
-    CHECK(!cfg.opt_combo_reminders && !history.reminder_due && !history.notif_active);
+    CHECK(!cfg.opt_combo_reminders && !history.reminder_due && history.disabled);
     CHECK(contains(EVENTS, "lockemd --notifications combo"));
 
     put(CFG_FILE, "lock_saved_at=1750000500\nunlock_saved_at=1750000800\n");
     config_load(&cfg);
+    history = (reminders_t){0};
     reminders_changed(&history, 1, 1, 1750000200);
     history.last_unlock_ok = 1750000850;
     reminders_complete(&history);
@@ -544,6 +539,359 @@ static void verify_request(input_t *in, const char *request) {
     CHECK(access(LIVE_EVENTS_FILE, F_OK) && access(LIVE_EVENTS_FILE ".tmp", F_OK));
 }
 
+#define COMBOS "lock_pattern=click:KEY_POWER\nunlock_pattern=click:KEY_VOLUMEUP\n"
+
+static void check_new_cycle(time_t now) {
+    CHECK(!history.disabled && !pending_enable && !history.reminder_due && !history.retry_count);
+    CHECK(history.interval_days >= 7 && history.interval_days <= 10);
+    CHECK(history.due_at > now + 6 * DAY_SECONDS && history.due_at < now + 11 * DAY_SECONDS);
+    CHECK(contains(REMINDERS_FILE, "disabled=0"));
+}
+
+static void test_startup_prompt(void) {
+    config_t cfg;
+    put(CFG_FILE, COMBOS);
+    config_load(&cfg);
+    time_t now = time(NULL);
+    reminders_changed(&history, 1, 1, now);
+    reminders_delivered(&history, now);
+    int64_t due = history.due_at;
+    CHECK(!reminders_save(&history));
+    startup_reminders(&cfg, now, 0);
+    CHECK(history.reminder_due && history.retry_count == 1 && history.due_at == due);
+    const char *markers[] = {LOCKED_FILE, PAUSED_FILE};
+    for (int i = 0; i < 2; i++) {
+        history.reminder_due = 1;
+        CHECK(!reminders_save(&history));
+        put(markers[i], "");
+        startup_reminders(&cfg, now, 0);
+        CHECK(!history.reminder_due && history.retry_count == 1 && history.due_at == due);
+        CHECK(contains(REMINDERS_FILE, "reminder_due=0\nretry_count=1"));
+        remove(markers[i]);
+    }
+    boot_notice = 0;
+}
+
+static void test_enable_reminders(void) {
+    config_t cfg;
+    time_t now = time(NULL), old = now - 60 * DAY_SECONDS;
+    put(CFG_FILE, COMBOS);
+    config_load(&cfg);
+    reminders_changed(&history, 1, 1, old);
+    history.retry_count = history.reminder_due = 1;
+    reminders_save(&history);
+    startup_reminders(&cfg, now, 0);
+    put(CFG_FILE, COMBOS "opt_combo_reminders=0\n");
+    reload_config(&cfg);
+    CHECK(history.disabled && !history.reminder_due && !history.retry_count);
+    CHECK(contains(REMINDERS_FILE, "disabled=1"));
+    put(CFG_FILE, COMBOS);
+    reload_config(&cfg);
+    check_new_cycle(now);
+    CHECK(history.last_lock_ok == old && history.last_unlock_ok == old);
+
+    put(CFG_FILE, COMBOS "opt_combo_reminders=0\n");
+    reload_config(&cfg);
+    put(CFG_FILE, "lock_pattern=hold:KEY_POWER\nunlock_pattern=click:KEY_VOLUMEUP\n");
+    reload_config(&cfg);
+    check_new_cycle(now);
+    CHECK(history.last_lock_ok >= now && history.last_unlock_ok == old);
+
+    /* A save before the clock became usable cannot replace on-disk history,
+       even if time has synchronized by reload_config(). */
+    reminders_changed(&history, 1, 1, old);
+    reminders_save(&history);
+    cfg.opt_combo_reminders = 0;
+    startup_reminders(&cfg, 0, 0);
+    tick_reminders(&cfg, 10, 0);
+    reload_config(&cfg);
+    CHECK(pending_enable && !boot_epoch && !history.last_lock_ok);
+    tick_reminders(&cfg, now, 0);
+    check_new_cycle(now);
+    CHECK(history.last_lock_ok == old && history.last_unlock_ok == old);
+
+    put(CFG_FILE, COMBOS "opt_combo_reminders=0\n");
+    reload_config(&cfg);
+    CHECK(history.disabled);
+    tick_reminders(&cfg, now + 3 * DAY_SECONDS, 0);
+    CHECK(history.disabled && contains(REMINDERS_FILE, "disabled=1"));
+    reminders_changed(&history, 1, 1, old);
+    CHECK(reminders_live(&history, 1, 1, old + 15 * DAY_SECONDS));
+    reminders_save(&history);
+    cfg.opt_combo_reminders = 1;
+    cfg.lock_saved_at = old + 20 * DAY_SECONDS;
+    startup_reminders(&cfg, 0, 0);
+    tick_reminders(&cfg, now, 0);
+    check_new_cycle(now);
+    CHECK(history.last_lock_ok == cfg.lock_saved_at &&
+          history.last_unlock_ok == old + 15 * DAY_SECONDS);
+}
+
+static void click_key(const config_t *c, int key) {
+    matcher_t ml, mu;
+    matcher_init(&ml, &c->lock_pat, 500);
+    matcher_init(&mu, &c->unlock_pat, 500);
+    live_key(c, &ml, &mu, &(rawev_t){.key = key, .dir = 1, .t = 1});
+    live_key(c, &ml, &mu, &(rawev_t){.key = key, .dir = 0, .t = 100});
+}
+
+/* Wait for a real worker exit without consuming the daemon's wait status. */
+static void finished_post(int retries) {
+    history.retry_count = retries;
+    history.reminder_due = 0;
+    if (!notification_start(NOTIFY_COMBO)) abort();
+    siginfo_t info;
+    CHECK(!waitid(P_ALL, 0, &info, WEXITED | WNOWAIT) && info.si_status == NOTIFY_POSTED);
+}
+
+static void test_reap_before_actions(void) {
+    config_t cfg;
+    put(CFG_FILE, COMBOS);
+    config_load(&cfg);
+    time_t now = time(NULL);
+    reminders_changed(&history, 1, 1, now - 40 * DAY_SECONDS);
+    finished_post(0);
+    request_lock(&cfg);
+    CHECK(!history.reminder_due && history.retry_count == 1 && history.due_at > now);
+    CHECK(contains(REMINDERS_FILE, "reminder_due=0\nretry_count=1"));
+    act_unlock_emergency(&cfg);
+
+    finished_post(1);
+    verify_request(NULL, "id=just-posted\naction=defer\n");
+    CHECK(!history.reminder_due && history.retry_count == 2 &&
+          history.due_at > now + 2 * DAY_SECONDS);
+    history.last_unlock_ok = now;
+    finished_post(0);
+    click_key(&cfg, KEY_POWER);
+    CHECK(!history.reminder_due && !history.retry_count && history.interval_days >= 21);
+    CHECK(history.due_at > now + 20 * DAY_SECONDS);
+    act_unlock_emergency(&cfg);
+    /* Live refresh via unlock combo also cancels any combo notification. */
+    reminders_changed(&history, 1, 1, now - 40 * DAY_SECONDS);
+    history.reminder_due = 1;
+    click_key(&cfg, KEY_POWER);
+    remove(EVENTS);
+    click_key(&cfg, KEY_VOLUMEUP);
+    CHECK(!history.reminder_due && contains(EVENTS, "lockemd --notifications combo"));
+    finished_post(3);
+    verify_request(NULL, "id=fourth-hint\naction=hint\n");
+    CHECK(history.reminder_due && !history.retry_count && history.used_hint);
+    CHECK(history.due_at > now + 20 * DAY_SECONDS);
+    int64_t due = history.due_at;
+    verify_request(NULL, "id=fourth-defer\naction=defer\n");
+    CHECK(!history.reminder_due && !history.retry_count && history.due_at == due);
+
+    input_t in;
+    int w = make_input(&in);
+    finished_post(3);
+    send_event(w, EV_KEY, KEY_VOLUMEDOWN, 1, 0);
+    send_event(w, EV_KEY, KEY_VOLUMEDOWN, 0, 0);
+    verify_request(&in, "id=fourth-error\naction=verify_lock\n");
+    CHECK(history.reminder_due && !history.used_hint && history.mistake && !history.retry_count);
+    CHECK(contains(REMINDERS_FILE, "mistake=1"));
+    finished_post(0);
+    send_event(w, EV_KEY, KEY_POWER, 1, 0);
+    send_event(w, EV_KEY, KEY_POWER, 0, 0);
+    verify_request(&in, "id=reap-lock\nsession=reap\naction=verify_lock\n");
+    CHECK(history.reminder_due && history.retry_count == 1);
+    finished_post(1);
+    send_event(w, EV_KEY, KEY_VOLUMEUP, 1, 0);
+    send_event(w, EV_KEY, KEY_VOLUMEUP, 0, 0);
+    verify_request(&in, "id=reap-unlock\nsession=reap\naction=verify_unlock\n");
+    CHECK(contains(REC_RESULT, "complete=1"));
+    CHECK(!history.reminder_due && !history.retry_count && history.interval_days <= 10);
+    input_close(&in);
+    close(w);
+
+    finished_post(0);
+    tick_reminders(&cfg, now + 3 * DAY_SECONDS, 0);
+    CHECK(!history.reminder_due && !history.retry_count);
+    CHECK(history.last_lock_ok == now + 3 * DAY_SECONDS);
+    notifications_cancel(NOTIFY_ALL);
+}
+
+static void test_boot_post_survives_practice(void) {
+    config_t cfg;
+    put(CFG_FILE, COMBOS);
+    config_load(&cfg);
+    remove(EVENTS);
+    put(LOCKEM_DIR "/hold_post", "");
+    emergency_recovery(&cfg);
+    CHECK(wait_for_line(EVENTS, "cmd notification post"));
+    put(CFG_FILE, COMBOS "opt_combo_reminders=0\n");
+    reload_config(&cfg);
+    click_key(&cfg, KEY_VOLUMEUP);
+    click_key(&cfg, KEY_POWER);
+    verify_request(NULL, "id=boot-defer\naction=defer\n");
+    verify_request(NULL, "id=boot-hint\naction=hint\n");
+    remove(LOCKEM_DIR "/hold_post");
+    CHECK(wait_for_line(EVENTS, "delivered"));
+    CHECK(!is_locked() && event_count("Lockem paused") == 1);
+    remove(PAUSED_FILE);
+    notifications_cancel(NOTIFY_BOOT);
+    boot_notice = 0;
+    put(CFG_FILE, COMBOS);
+    reload_config(&cfg);
+}
+
+static void test_lock_shutdown(void) {
+    for (int i = 0; i < 4; i++) {
+        remove(EVENTS);
+        remove(LOCKED_FILE);
+        remove(LOCKEM_DIR "/combo_notice");
+        remove(LOCKEM_DIR "/boot_notice");
+        config_t cfg = {.lock_cmd = "touch " LOCK_ACTION};
+        const char *trigger = "pm disable com.example";
+        if (i < 3) put(LOCKEM_DIR "/combo_notice", "");
+        if (i < 2) {
+            cfg.npkgs = 1;
+            strcpy(cfg.pkgs[0], "com.example");
+            setenv("STALL_PM", "1", 1);
+        } else if (i == 2) {
+            trigger = "lockemd --notifications all";
+            setenv("CANCEL_DELAY", "0.5", 1);
+        } else {
+            trigger = "cmd notification list";
+            setenv("STALL_LIST", "1", 1);
+            setenv("CANCEL_DELAY", "10", 1);
+        }
+        pid_t pid = fork();
+        if (pid < 0) abort();
+        if (!pid) {
+            int ok = wait_for_line(EVENTS, trigger);
+            if (i == 1)
+                put(DISABLE_FILE, "");
+            else
+                kill(getppid(), SIGTERM);
+            _exit(!ok);
+        }
+        long start = now_ms();
+        request_lock(&cfg);
+        long took = now_ms() - start;
+        int status;
+        CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+        CHECK(g_stop && !still_locked_clean() && is_locked() && access(LOCK_ACTION, F_OK));
+        CHECK(contains(EVENTS, "lockemd --notifications all"));
+        if (i == 3) {
+            CHECK(took >= 2900 && took <= 3500 && !contains(EVENTS, "cancelled"));
+        } else {
+            CHECK(took < 4000 && contains(EVENTS, "cancelled"));
+            CHECK(access(LOCKEM_DIR "/combo_notice", F_OK) != 0);
+        }
+        unsetenv("CANCEL_DELAY");
+        unsetenv("STALL_PM");
+        unsetenv("STALL_LIST");
+        remove(DISABLE_FILE);
+        g_stop = 0;
+    }
+    remove(LOCKED_FILE);
+}
+
+static void test_clean_lock(void) {
+    config_t cfg;
+    put(CFG_FILE, COMBOS "lock_cmd=echo custom >> " EVENTS "\n");
+    config_load(&cfg);
+    remove(EVENTS);
+    put(LOCKED_FILE, ""); /* Installer suppression marker, no completed lock. */
+    locked_clean = 0;
+    auto_lock(&cfg, AUTOLOCK_SCREENOFF);
+    CHECK(event_count("custom") == 1 && still_locked_clean());
+    click_key(&cfg, KEY_VOLUMEUP);
+    CHECK(!still_locked_clean() && !is_locked());
+    click_key(&cfg, KEY_POWER);
+    CHECK(still_locked_clean());
+    auto_lock(&cfg, AUTOLOCK_SCREENOFF);
+    CHECK(event_count("custom") == 2);
+
+    CHECK(!rename(LOCKED_FILE, UNLOCKING_FILE));
+    CHECK(!remove(UNLOCKING_FILE));
+    auto_lock(&cfg, AUTOLOCK_TIMEOUT);
+    CHECK(event_count("custom") == 3 && still_locked_clean());
+
+    put(UNLOCKING_FILE, "");
+    CHECK(!still_locked_clean());
+    remove(UNLOCKING_FILE);
+    CHECK(!rename(LOCKED_FILE, UNLOCKING_FILE));
+    put(LOCKED_FILE, "");
+    CHECK(!still_locked_clean());
+    remove(UNLOCKING_FILE); /* Replacement inode alone invalidates the old success. */
+    CHECK(!still_locked_clean());
+    auto_lock(&cfg, AUTOLOCK_SCREENOFF);
+    CHECK(event_count("custom") == 4 && still_locked_clean());
+    reload_config(&cfg);
+    CHECK(!still_locked_clean());
+    auto_lock(&cfg, AUTOLOCK_SCREENOFF);
+    CHECK(event_count("custom") == 5 && still_locked_clean());
+
+    cfg.npkgs = 1;
+    strcpy(cfg.pkgs[0], "com.example");
+    setenv("FAIL_HIDE", "1", 1);
+    request_lock(&cfg);
+    CHECK(!still_locked_clean());
+    unsetenv("FAIL_HIDE");
+    auto_lock(&cfg, AUTOLOCK_SCREENOFF);
+    CHECK(event_count("custom") == 7 && still_locked_clean());
+    setenv("FAIL_UNHIDE", "1", 1);
+    click_key(&cfg, KEY_VOLUMEUP);
+    CHECK(is_locked() && !still_locked_clean());
+    unsetenv("FAIL_UNHIDE");
+    click_key(&cfg, KEY_VOLUMEUP);
+    CHECK(!still_locked_clean() && !is_locked());
+}
+
+static void test_power_in_main_loop(void) {
+    input_t in;
+    int w = make_input(&in);
+    remove(EVENTS);
+    remove(REMINDERS_FILE);
+    put(CFG_FILE, COMBOS "escape_window_sec=2\nopt_autolock_screenoff=1\n"
+                         "lock_cmd=echo custom >> " EVENTS "\n");
+    pid_t pid = fork();
+    if (pid < 0) abort();
+    if (!pid) _exit(daemon_main(1, NULL));
+    CHECK(wait_for_line(EVENTS, "dumpsys power"));
+    send_event(w, EV_KEY, KEY_POWER, 1, 0);
+    send_event(w, EV_KEY, KEY_POWER, 0, 0);
+    CHECK(wait_for_line(EVENTS, "custom"));
+    CHECK(wait_for_line(EVENTS, "dark"));
+    /* Fence the probe and its resulting action before counting calls. */
+    put(CTL_DIR "/request", "id=power-fence\naction=cancel\n");
+    CHECK(wait_for_line(REC_RESULT, "id=power-fence\nstatus=cancelled"));
+    CHECK(event_count("dumpsys power") == 2 && event_count("custom") == 1);
+    kill(pid, SIGTERM);
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    remove(LOCKED_FILE);
+    input_close(&in);
+    close(w);
+}
+
+static void test_exit_reaps_delivery(void) {
+    input_t in;
+    int w = make_input(&in);
+    remove(EVENTS);
+    put(CFG_FILE, COMBOS "escape_window_sec=2\n");
+    time_t now = time(NULL);
+    reminders_changed(&history, 1, 1, now - 40 * DAY_SECONDS);
+    CHECK(!reminders_save(&history));
+    pid_t pid = fork();
+    if (pid < 0) abort();
+    if (!pid) _exit(daemon_main(1, NULL));
+    CHECK(wait_for_line(EVENTS, "delivered"));
+    /* The worker exits while the parent is still inside its one-second poll. */
+    usleep(100000);
+    CHECK(contains(REMINDERS_FILE, "reminder_due=0"));
+    kill(pid, SIGTERM);
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    reminders_load(&history, time(NULL));
+    CHECK(history.reminder_due && history.retry_count == 1 && history.due_at > now);
+    CHECK(!contains(EVENTS, "dumpsys power"));
+    notifications_cancel(NOTIFY_ALL);
+    input_close(&in);
+    close(w);
+}
+
 static void test_verify(void) {
     input_t in;
     int w = make_input(&in);
@@ -555,7 +903,7 @@ static void test_verify(void) {
     remove(LOG_FILE ".1");
     remove(EVENTS);
     reminders_changed(&history, 1, 1, MIN_VALID_EPOCH);
-    history.reminder_due = history.notif_active = 1;
+    history.reminder_due = 1;
     fail_grab = 1;
     verify_request(&in, "id=nograb\nsession=clean\naction=verify_lock\n");
     CHECK(contains(REC_RESULT, "status=cancelled"));
@@ -571,8 +919,7 @@ static void test_verify(void) {
     verify_request(&in, "id=second\nsession=clean\naction=verify_unlock\n");
     CHECK(contains(REC_RESULT, "status=matched\ncomplete=1"));
     CHECK(contains(REC_RESULT, "events=0:KEY_POWER:1,50:KEY_POWER:0\n"));
-    CHECK(history.interval_days >= 21 && history.interval_days <= 30 && !history.reminder_due &&
-          !history.notif_active);
+    CHECK(history.interval_days >= 21 && history.interval_days <= 30 && !history.reminder_due);
     CHECK(history.last_unlock_ok > 1 && contains(EVENTS, "lockemd --notifications combo"));
     CHECK(!contains(EVENTS, "vibrator"));
     FILE *f = fopen(CFG_FILE, "a");
@@ -621,7 +968,8 @@ static void test_verify(void) {
     time_t now = time(NULL);
     history.due_at = now - 1;
     verify_request(&in, "id=later\naction=defer\n");
-    CHECK(history.retry_count == 2 && history.due_at > now + 2 * DAY_SECONDS);
+    CHECK(!history.reminder_due && history.retry_count == 2 &&
+          history.due_at > now + 2 * DAY_SECONDS);
     verify_request(&in, "id=still-later\naction=defer\n");
     CHECK(history.retry_count == 2);
     CHECK(!is_locked() && access(LOCK_ACTION, F_OK) && access(UNLOCK_ACTION, F_OK));
@@ -703,7 +1051,15 @@ int main(void) {
     RUN(test_stop);
     RUN(test_pause_and_notifications);
     RUN(test_daemon_clock);
-    RUN(test_delivery_and_detection);
+    RUN(test_delivery_and_defer);
+    RUN(test_startup_prompt);
+    RUN(test_enable_reminders);
+    RUN(test_reap_before_actions);
+    RUN(test_boot_post_survives_practice);
+    RUN(test_lock_shutdown);
+    RUN(test_clean_lock);
+    RUN(test_power_in_main_loop);
+    RUN(test_exit_reaps_delivery);
     RUN(test_verify);
     RUN(test_cancel_handshake);
     RUN(test_reload_before_lock);

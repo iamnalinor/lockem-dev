@@ -8,7 +8,8 @@
 
 #include "defs.h"
 
-#define AUTOLOCK_PROBE_MS 3000 /* min interval between screen-state probes */
+#define AUTOLOCK_PROBE_MS 15000
+#define AUTOLOCK_POWER_DELAY_MS 500
 
 enum { AUTOLOCK_NONE = 0, AUTOLOCK_SCREENOFF, AUTOLOCK_TIMEOUT };
 
@@ -17,10 +18,12 @@ typedef struct {
     int prev_awake;
     long asleep_since;
     int locked_this_sleep;
+    long soon_at;    /* -1 = no pending Power release */
     long last_probe; /* -1 = never probed */
 } autolock_t;
 
 void autolock_init(autolock_t *a);
+void autolock_hint_power(autolock_t *a, const config_t *c, long t);
 
 /* 1 if auto-lock is enabled and a screen probe is due at time t. */
 int autolock_probe_due(const autolock_t *a, const config_t *c, long t);
@@ -28,8 +31,9 @@ int autolock_probe_due(const autolock_t *a, const config_t *c, long t);
 /* poll() timeout: base_ms, shortened so the loop wakes when the next probe is due. */
 int autolock_poll_timeout(const autolock_t *a, const config_t *c, long t, int base_ms);
 
-/* Record a probe result (1 awake, 0 asleep/dozing, -1 unknown) taken at t. Returns
-   AUTOLOCK_SCREENOFF or AUTOLOCK_TIMEOUT if the caller should lock now, else AUTOLOCK_NONE. */
-int autolock_step(autolock_t *a, const config_t *c, int awake, long t);
+/* Record a probe result (1 awake, 0 asleep/dozing, -1 unknown) with its start and end times.
+   Returns AUTOLOCK_SCREENOFF or AUTOLOCK_TIMEOUT if the caller should lock now, else AUTOLOCK_NONE.
+ */
+int autolock_step(autolock_t *a, const config_t *c, int awake, long t_start, long t_end);
 
 #endif
