@@ -25,11 +25,13 @@ cp bin/lockemd-arm64 bin/lockemd-x86_64 "$STAGE/bin/"
 if [ -f bin/labeldump.dex ]; then
   cp bin/labeldump.dex "$STAGE/bin/"
 else
-  echo "- note: bin/labeldump.dex absent — WebUI will show package names (no labels/icons)"
+  echo "- note: bin/labeldump.dex absent — WebUI will show package names (no labels/icons), Android notifications unavailable"
 fi
 # CLI + WebUI
 cp system/bin/lockem "$STAGE/system/bin/"
-cp webroot/index.html webroot/app.js webroot/style.css "$STAGE/webroot/"
+while IFS= read -r asset; do
+  cp "webroot/$asset" "$STAGE/webroot/"
+done < webroot.list
 
 # version drives the archive name (e.g. v0.1.0 -> dist/lockem-v0.1.0.zip)
 VERSION="$(sed -n 's/^version=//p' module.prop | head -n1)"

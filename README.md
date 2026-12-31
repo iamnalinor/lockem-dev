@@ -5,6 +5,11 @@ hardware-button combo**, and restores them on an unlock combo. The daemon is
 portable C that uses only stock `pm` / `cmd` / `am` and reads evdev generically, so
 it is meant to run on any rooted Android device, across root managers.
 
+**Combo check-in reminders are on by default**, including on upgrades. On Android
+10+ they arrive through Android’s **Shell** notification channel and can reveal
+that Lockem is installed. Turn them off in **Options → Combo check-in reminders**
+and save, or tap **Turn off reminders** during a check-in. No companion APK is needed.
+
 ## Compatibility
 
 The minimum is **Android 8.0 (API 26)** on arm64 or x86_64, the binary target in `src/jni/Application.mk`.
@@ -59,11 +64,14 @@ Power and Volume buttons and acts when it sees a combo:
 
 What keeps it safe to run:
 
-- Startup does not reapply a lock. The first valid screen probe establishes a baseline.
-  Failed probes are ignored. Sleep time counts toward the timeout, including suspend.
-  A timeout that expires during suspend can trigger a lock on wake.
+- Both auto-lock options start off. With either enabled, the first valid screen
+  reading establishes a baseline. Lockem checks again every 15 seconds, about
+  500 ms after a Power release, and at the sleep timeout. A short screen-off
+  period between checks can go unnoticed. A timeout during suspend can lock
+  apps on wake. A successful Power combo lock skips the duplicate auto-lock
+  and custom command while the same lock is still in effect.
 - **It only listens** to your buttons in normal use (it takes them over only while you're
-  recording a combo), so it can't get stuck intercepting your presses; if the service
+  recording or practicing a combo), so it can't get stuck intercepting your presses; if the service
   crashes, the feature just stops until the next restart.
 - A fixed blocklist protects core packages. On each lock, the daemon also checks the
   active launcher, keyboard and default dialer. If a role is unavailable it logs a
@@ -138,6 +146,14 @@ proves where the zip came from, not a cryptographic signature of the installer i
 ## Usage
 
 ### WebUI
+
+**Locking enabled** takes effect immediately and survives reboot. Off blocks the
+lock combo, automatic locking and **Lock now** (including `lockem lock` and
+`ctl/lock_now`). It leaves already hidden apps hidden. The daemon keeps listening
+for **Unlock**. Its badge reports process status. Only the switch resumes locking.
+**Save & apply** preserves the switch position, including after boot escape.
+Changing the switch leaves unsaved edits alone.
+
 Pick the apps to hide, record the lock/unlock combos (or build them by hand without
 pressing anything), toggle options, then **Save & apply**. Record only changes the
 draft. Refresh reads the saved list when there are no edits. Refresh and Show system
@@ -150,6 +166,51 @@ up to 32 actions, at most 256 packages and up to 511 UTF-8 bytes per custom comm
 source for recovery. Unlock unhides and enables every listed package, even those
 disabled before lock. Removing a hidden app leaves it outside recovery until you
 add it back. If a package read fails, refresh the list before saving.
+
+The strip shows button presses as you record or practice. **Options → Where your
+buttons are** changes the drawing immediately and remembers the choice in this
+WebUI. **Auto** uses the manufacturer or brand. It puts Power above volume for
+Google, splits the buttons for OnePlus, Oppo and Realme, and puts volume above
+Power otherwise. You can also change the layout under the practice strip.
+
+### Combo check-in
+
+After saving both combos, open **Combos → Practice combos** anytime or open the
+WebUI after a reminder arrives.
+Tap **Start**, wait for the yellow strip, then enter the saved Lock combo.
+A green strip confirms the match. Tap **Continue to unlock combo** and enter
+Unlock. A red strip shows your own attempt. Tap **Try again** to repeat it.
+Practice uses the same hold threshold as normal use.
+While listening, Lockem grabs the keys and skips app actions and custom commands.
+**Stop** releases the keys. **Forgot? Show combo** reveals just the current saved
+recipe. **Not now** dismisses the prompt for now. **Turn off reminders** saves
+only that option, preserving drafts and the locking switch.
+
+- Each cycle picks a random daytime moment (`due_at`, **10:00–21:00** local time)
+  **7–10 days** ahead after setup or re-enabling reminders. A changed combo or
+  a check-in completed with a mistake or hint uses the short interval too.
+  A clean check-in or using both combos in real life can extend it to **21–30 days**.
+- Delivery and retries require **10:00–21:00** local time, unlocked apps and no
+  boot-escape pause (no awake-screen check, so a reminder waits in your shade).
+  Each successful post schedules the next attempt, first **1 day**, then **3 days**,
+  then **7 days** later. The fourth post starts a full cycle without recording
+  a successful practice. A hint or mistake leaves a pending retry in place.
+- Swiping away a reminder or rebooting leaves the schedule intact. The WebUI
+  still opens Check-in, even after the fourth post. Tap **Not now** to return
+  to Settings and dismiss the notification. If a repeat is already due, this
+  skips that slot. Locking or boot escape also clears the prompt.
+- The daemon waits for a valid date before starting the schedule. A clock
+  correction of more than a day while it is running starts a fresh 7–10 day
+  interval. Normal sleep and time zone changes do not reset it.
+- Lockem stops pending posts before hiding apps. It then applies the selected
+  system options and cancels both notifications before running the custom lock
+  command. The lock marker suppresses posts until restoration succeeds.
+  After upgrading from a version without this marker and with a saved app list,
+  unlock once to establish that the apps are available.
+- On supported builds, tapping a notification opens the installed KsuWebUI or
+  WebUI X renderer. If neither is installed or the intent fails, open the module
+  manually. Android versions below 10 and builds without notification removal
+  support still offer practice inside the WebUI.
 
 ### CLI (`lockem`, on PATH in any root shell)
 
@@ -168,16 +229,17 @@ lockem record-unlock-combo    # record and save directly to config (unlock)
 but Android package services must be available. It skips custom commands, prints
 failed packages and exits nonzero on incomplete recovery. Saved Developer Options
 are restored even after disabling that option. Failed restores retain `state` for retry.
-Check `lockem log` for details. Package names, combos and command output stay in
+Check `lockem log` for details. Package names and command output stay in
 `/data/adb/lockem/lockem.log` (directory mode `0700`) without mirroring to logcat.
 
 ## Options
 
 | Option | Effect |
 |---|---|
-| `opt_vibrate` | Vibrate on lock/unlock |
+| `opt_combo_reminders` | Daytime practice reminders via Shell, on by default |
+| `opt_vibrate` | Double buzz on lock/unlock and one short pulse per practice match |
 | `opt_private_space` | Lock Private Space (`am stop-user`) on lock |
-| `opt_lockdown` | Best-effort lockdown / lock screen on lock |
+| `opt_lockdown` | Require PIN or pattern on next unlock where supported. Off on new installs, unchanged on upgrade |
 | `opt_disable_devopts` | Hide Developer Options on lock (**adb stays on** — recovery preserved) |
 | `opt_autolock_screenoff` | Auto-lock when the screen turns off |
 | `opt_autolock_timeout` | Auto-lock after N minutes of inactivity |
@@ -196,7 +258,10 @@ first credential unlock (AFU). Hold Volume-Up as you enter the PIN and keep hold
 during daemon startup. The default window is six seconds, clamped to 2–30 seconds.
 Emergency recovery skips `unlock_cmd`, restores the list and saved Developer Options,
 and creates `/data/adb/lockem/paused`. Lock combos, automatic locking and `lockem lock`
-stay paused across restarts until **Resume lockem** or **Save & apply** in the WebUI.
+stay paused across restarts. An amber notice explains the pause under the switch.
+Successful recovery also posts a Shell notification where supported, independently
+of the practice option. Review and save your settings while paused, then turn
+**Locking enabled** on to resume and clear the notice.
 
 **Emergency stop.** `lockem stop` sets `/data/adb/lockem/disable` and waits for exit.
 Creating that file directly also stops a running daemon within five seconds and
@@ -211,7 +276,10 @@ files in `/data/adb/lockem/`.
 ## Build
 
 Needs an Android NDK (r26+). Point `ANDROID_NDK_HOME` at it (or set `ANDROID_SDK_ROOT`,
-which has `ndk/<version>`), then:
+which has `ndk/<version>`). For notifications and app labels/icons, include a JDK,
+Android SDK platform and build-tools (`d8`) under `ANDROID_SDK_ROOT`. Confirm that
+the build produces `bin/labeldump.dex`. Without it, Android notifications are
+disabled because the daemon cannot remove them reliably.
 
 ```bash
 bash build.sh    # -> bin/lockemd-arm64, bin/lockemd-x86_64
@@ -232,7 +300,7 @@ Testing on an emulator and on the phone is covered in **[docs/TESTING.md](docs/T
 module.prop customize.sh service.sh uninstall.sh sepolicy.rule default-config
 bin/lockemd-{arm64,x86_64}      # built daemon (not committed)
 system/bin/lockem              # CLI (POSIX sh)
-webroot/                       # WebUI (index.html, app.js, style.css)
+webroot/                       # WebUI (index.html, strip.js, app.js, style.css)
 src/                           # daemon sources (C) + jni/ build files
 tests/                         # host unit tests
 build.sh pack.sh               # build + package

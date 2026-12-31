@@ -3,6 +3,7 @@
 #endif
 #include "defs.h"
 #include "pkgname.h"
+#include "notifications.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,9 +11,11 @@
 #include <stdarg.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <poll.h>
 
 /* Haptic feedback for lock/unlock: a double buzz (two pulses) fired at the start
@@ -21,13 +24,35 @@
 #define VIBRATE_MS 100    /* length of one pulse */
 #define VIBRATE_GAP_MS 60 /* gap between pulses: short, so they read as one double buzz */
 
+int drop_to_shell(void) {
+    return setgroups(0, NULL) || setgid(2000) || setuid(2000);
+}
+
+static long mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+/* Only notification cleanup may continue after stop. The caller shares its
+   absolute deadline across commands, even when the first one times out. */
+static int poll_budget(long *deadline, int grace_ms) {
+    if (!stop_requested()) return 250;
+    if (!deadline) return 0;
+    long now = mono_ms();
+    if (!*deadline) *deadline = now + grace_ms;
+    long left = *deadline - now;
+    return left <= 0 ? 0 : left < 250 ? (int)left : 250;
+}
+
 /* Keep the event loop interruptible even during a hung binder call or custom command.
    Each child execs timeout as its process group leader. Drain the pipe even when the
    caller only needs a prefix, and only accept output from successful commands. */
-static int run_command(const char *cmd, const char *label, char *out, size_t size) {
+static int run_child(const char *cmd, const char *label, char *out, size_t size, int shell_uid,
+                     long *stop_deadline_ms, int grace_ms) {
     if (out) out[0] = 0;
     int fd[2];
-    if (stop_requested() || pipe2(fd, O_CLOEXEC)) return -1;
+    if (!poll_budget(stop_deadline_ms, grace_ms) || pipe2(fd, O_CLOEXEC)) return -1;
     pid_t pid = fork();
     if (pid == 0) {
         int nullfd = open("/dev/null", O_RDONLY);
@@ -36,6 +61,12 @@ static int run_command(const char *cmd, const char *label, char *out, size_t siz
             _exit(127);
         if (nullfd > STDERR_FILENO) close(nullfd);
         if (label) dup2(fd[1], STDERR_FILENO);
+#ifdef __ANDROID__
+        /* Keep shell commands in our own killable process group (no su relay). */
+        if (shell_uid && drop_to_shell()) _exit(127);
+#else
+        (void)shell_uid;
+#endif
         execlp("sh", "sh", "-c", cmd, (char *)NULL);
         _exit(127);
     }
@@ -51,14 +82,15 @@ static int run_command(const char *cmd, const char *label, char *out, size_t siz
     char line[896]; /* leave room for the label in log_msg */
     int eof = 0;
     for (;;) {
-        if (stop_requested()) break;
+        int budget = poll_budget(stop_deadline_ms, grace_ms);
+        if (!budget) break;
         if (eof) {
             pid_t done = waitpid(pid, &status, WNOHANG);
             if (done == pid || (done < 0 && errno != EINTR)) break;
             usleep(1000);
             continue;
         }
-        int r = poll(&p, 1, 250);
+        int r = poll(&p, 1, budget);
         if (r == 0 || (r < 0 && errno == EINTR)) continue;
         if (r < 0) break;
         char buf[4096];
@@ -101,6 +133,19 @@ static int run_command(const char *cmd, const char *label, char *out, size_t siz
     return rc;
 }
 
+int run_command(const char *cmd, const char *label, char *out, size_t size) {
+    return run_child(cmd, label, out, size, 0, NULL, 0);
+}
+
+int run_command_cleanup(const char *cmd, char *out, size_t size, long *stop_deadline_ms,
+                        int grace_ms) {
+    return run_child(cmd, NULL, out, size, 0, stop_deadline_ms, grace_ms);
+}
+
+int run_as_shell(const char *cmd, char *out, size_t size) {
+    return run_child(cmd, NULL, out, size, 1, NULL, 0);
+}
+
 static int run_logged(const char *label, const char *fmt, ...) {
     char cmd[4096] = "exec ";
     va_list ap;
@@ -118,7 +163,7 @@ static int run_capture(const char *cmd, char *out, size_t size) {
     return n ? 0 : -1;
 }
 
-/* single-quote a string for safe use in `su 2000 -c '<...>'` (' -> '\'') */
+/* single-quote a string for safe use in `sh -c '<...>'` (' -> '\'') */
 static void sh_squote(const char *in, char *out, size_t outsz) {
     size_t o = 0;
     if (o + 1 < outsz) out[o++] = '\'';
@@ -144,16 +189,14 @@ static void sh_squote(const char *in, char *out, size_t outsz) {
 #define CUSTOM_CMD_TIMEOUT_SEC 60
 
 /* Run a user-configured custom command as root or dropped to the shell user
-   (uid 2000, via Magisk `su`), under a timeout, logging its output. No-op when empty. */
+   (uid 2000), under a timeout, logging its output. No-op when empty. */
 static void run_custom(const char *label, const char *cmd, int as_root) {
     if (!cmd || !cmd[0]) return;
     char q[2100];
     sh_squote(cmd, q, sizeof(q));
-    if (as_root) {
-        run_logged(label, "timeout %d sh -c %s", CUSTOM_CMD_TIMEOUT_SEC, q);
-    } else {
-        run_logged(label, "timeout %d su 2000 -c %s", CUSTOM_CMD_TIMEOUT_SEC, q);
-    }
+    char command[sizeof(q) + 64];
+    snprintf(command, sizeof(command), "exec timeout %d sh -c %s", CUSTOM_CMD_TIMEOUT_SEC, q);
+    run_child(command, label, NULL, 0, !as_root, NULL, 0);
 }
 
 static int valid_devopts(const char *s) {
@@ -199,12 +242,6 @@ static void restore_devopts(void) {
             : run_logged("restore devopts",
                          "timeout 15 settings put global development_settings_enabled %s", prev);
     if (rc || remove(STATE_FILE)) log_msg("FAILED restore devopts: retaining state");
-}
-
-static long mono_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 
 static void vibrate_now(void) {
@@ -258,19 +295,31 @@ static void vibrate_now(void) {
    fork so init reaps it: the daemon must not ignore SIGCHLD (commands need waitpid).
    Falls back to vibrating inline if fork fails. Two quick combos may overlap two
    buzz children; the vibrator service cancels the older vibration, so that's fine. */
-static void vibrate(void) {
+static void buzz(void (*play)(void)) {
     pid_t pid = fork();
     if (pid < 0) {
-        vibrate_now();
+        play();
         return;
     }
     if (pid == 0) {
         log_no_rotate();
         /* grandchild buzzes; if that fork fails, buzz here (the parent waits) */
-        if (fork() <= 0) vibrate_now();
+        if (fork() <= 0) play();
         _exit(0);
     }
     waitpid(pid, NULL, 0);
+}
+
+static void verify_pulse(void) {
+    if (run_command("exec timeout 2 cmd vibrator_manager synced -f oneshot 55 2>/dev/null", NULL,
+                    NULL, 0) &&
+        run_command("exec timeout 2 cmd vibrator_manager synced oneshot 55 2>/dev/null", NULL, NULL,
+                    0))
+        run_command("exec timeout 2 cmd vibrator vibrate 55 2>/dev/null", NULL, NULL, 0);
+}
+
+void verify_buzz(void) {
+    buzz(verify_pulse);
 }
 
 int screen_awake(void) {
@@ -340,7 +389,7 @@ static void stop_private_space(void) {
     if (!dump) return;
     if (!run_capture("exec timeout 15 dumpsys user 2>/dev/null", dump, 256 * 1024)) {
         int id = private_profile(dump);
-        if (id > 0) run_logged("stop private space", "timeout 15 am stop-user %d", id);
+        if (id > 0) run_logged("stop private space", "timeout 15 am stop-user -f %d", id);
     } else
         log_msg("WARNING: dumpsys user failed, empty or truncated; skipping Private Space");
     free(dump);
@@ -394,14 +443,15 @@ static void load_roles(roles_t *r) {
     if (!role_packages("exec timeout 15 cmd role get-role-holders --user 0 android.app.role.DIALER "
                        "2>/dev/null",
                        r->dialer) &&
-        !role_packages("exec timeout 15 cmd telecom get-default-dialer 2>/dev/null", r->dialer))
+        !role_packages("exec timeout 15 cmd telecom get-default-dialer 2>/dev/null", r->dialer) &&
+        !role_packages("exec timeout 15 telecom get-default-dialer 2>/dev/null", r->dialer))
         log_msg("WARNING: cannot determine default dialer");
 }
 
-static void lock_one(const roles_t *roles, const char *pkg) {
+static int lock_one(const roles_t *roles, const char *pkg) {
     if (!pkg_valid(pkg) || pkg_blocked(pkg) || pkg_critical(pkg, roles)) {
         log_msg("skip invalid or protected pkg: %s", pkg);
-        return;
+        return 0;
     }
     /* DISABLED vs DISABLED_USER for user 0. Some ROMs reject the former. */
     char out[512], cmd[320];
@@ -414,45 +464,72 @@ static void lock_one(const roles_t *roles, const char *pkg) {
     int hide = run_logged("pm hide", "timeout 15 pm hide %s", pkg);
     int stop = run_logged("am force-stop", "timeout 15 am force-stop --user 0 %s", pkg);
     log_msg(rc || hide || stop ? "FAILED lock: %s" : "locked: %s", pkg);
+    return rc || hide || stop;
 }
 
-static void unlock_one(const char *pkg) {
+static int unlock_one(const char *pkg) {
     if (!pkg_valid(pkg)) {
         log_msg("skip invalid pkg name");
-        return;
+        return -1;
     }
     int failed = run_logged("pm unhide", "timeout 15 pm unhide %s", pkg);
     if (run_logged("pm enable --user 0", "timeout 15 pm enable --user 0 %s", pkg))
         failed |= run_logged("pm enable", "timeout 15 pm enable %s", pkg);
     log_msg(failed ? "FAILED unlock: %s" : "unlocked: %s", pkg);
+    return failed;
 }
 
-void act_lock(const config_t *c) {
+int act_lock(const config_t *c) {
+    if (c->opt_vibrate) buzz(vibrate_now);
+    /* Daemon callers reap any finished delivery first; keep the marker fd open
+       through the final stat() so a concurrent unlock cannot recycle its inode. */
+    notification_stop(NOTIFY_ALL);
+    int fd = open(LOCKED_FILE, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        log_msg("ERROR: cannot persist locked state, skipping lock");
+        notifications_cancel(NOTIFY_ALL);
+        return -1;
+    }
+    struct stat created, current;
+    int failed = fstat(fd, &created) != 0;
     log_msg("LOCK (%d pkgs)", c->npkgs);
-    if (c->opt_vibrate) vibrate();
     roles_t roles = {0};
     if (c->npkgs) load_roles(&roles);
-    for (int i = 0; i < c->npkgs && !stop_requested(); i++) lock_one(&roles, c->pkgs[i]);
-    if (c->opt_disable_devopts) {
+    for (int i = 0; i < c->npkgs && !stop_requested(); i++)
+        if (lock_one(&roles, c->pkgs[i])) failed = 1;
+    if (!stop_requested() && c->opt_disable_devopts) {
         if (save_devopts_prev())
             run_logged("disable devopts",
                        "timeout 15 settings put global development_settings_enabled 0");
         else
             log_msg("FAILED to save devopts: leaving unchanged");
     }
-    if (c->opt_private_space) stop_private_space();
-    if (c->opt_lockdown) do_lockdown();
-    run_custom("custom lock cmd", c->lock_cmd, c->lock_cmd_as_root);
+    if (!stop_requested() && c->opt_private_space) stop_private_space();
+    if (!stop_requested() && c->opt_lockdown) do_lockdown();
+    notifications_cancel(NOTIFY_ALL);
+    if (!stop_requested()) run_custom("custom lock cmd", c->lock_cmd, c->lock_cmd_as_root);
+    /* A concurrent CLI unlock may have replaced our marker during the lock. */
+    if (!failed && (stat(LOCKED_FILE, &current) || current.st_dev != created.st_dev ||
+                    current.st_ino != created.st_ino))
+        failed = 1;
+    close(fd);
+    return failed || stop_requested() ? -1 : 0;
 }
 
 void act_unlock_emergency(const config_t *c) {
-    for (int i = 0; i < c->npkgs && !stop_requested(); i++) unlock_one(c->pkgs[i]);
+    int failed = 0;
+    for (int i = 0; i < c->npkgs && !stop_requested(); i++)
+        if (unlock_one(c->pkgs[i])) failed = 1;
     restore_devopts();
+    if (!failed && !stop_requested()) {
+        remove(LOCKED_FILE);
+        remove(UNLOCKING_FILE);
+    }
 }
 
 void act_unlock(const config_t *c) {
     log_msg("UNLOCK (%d pkgs)", c->npkgs);
-    if (c->opt_vibrate) vibrate();
+    if (c->opt_vibrate) buzz(vibrate_now);
     run_custom("custom unlock cmd", c->unlock_cmd, c->unlock_cmd_as_root);
     act_unlock_emergency(c);
 }

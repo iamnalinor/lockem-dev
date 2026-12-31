@@ -4,7 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      full_matrix:
+        description: Run all four Android emulator configurations
+        type: boolean
+        default: true
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -21,39 +32,159 @@ jobs:
       - name: cppcheck
         run: >
           cppcheck --enable=warning,portability --std=c11 --error-exitcode=1
-          --inline-suppr --suppress=missingIncludeSystem -I src src/*.c
+          --inline-suppr --suppress=missingIncludeSystem -I src src/*.c tests/*.c
       - name: shellcheck (sh)
         run: shellcheck -s sh customize.sh service.sh uninstall.sh action.sh system/bin/lockem
       - name: shellcheck (bash)
-        run: shellcheck -s bash build.sh pack.sh tests/run_tests.sh tests/test_scripts.sh
+        run: >
+          shellcheck -s bash build.sh pack.sh tests/run_tests.sh tests/test_scripts.sh
+          tests/verify_elf.sh tests/android_lib.sh tests/android_smoke.sh
 
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v4
       - name: Host unit tests (ASan + UBSan)
+        env:
+          CC: ${{ matrix.cc }}
         run: bash tests/run_tests.sh
+      - name: Test shipped scripts with BusyBox ash
+        if: matrix.cc == 'gcc'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y busybox
+          TEST_SH="busybox sh" bash tests/test_scripts.sh
+
+  webui-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test WebUI with the runner's Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/webui" --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
+          NODE_PATH="$RUNNER_TEMP/webui/node_modules" node tests/test_webui_browser.mjs
 
   build:
     runs-on: ubuntu-latest
     needs: [lint, test]
+    outputs:
+      run_android: ${{ steps.changes.outputs.run_android }}
+      android_matrix: ${{ steps.changes.outputs.android_matrix }}
     steps:
       - uses: actions/checkout@v4
-      - name: Set up NDK
-        uses: nttld/setup-ndk@v1
         with:
-          ndk-version: r26d
-          add-to-path: true
-      - name: Build daemon (arm64-v8a + x86_64)
+          fetch-depth: 0
+      - name: Select Android coverage
+        id: changes
+        shell: python
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FULL_MATRIX: ${{ inputs.full_matrix }}
+        run: |
+          import json
+          import os
+          import subprocess
+
+          def changed(*paths):
+              revs = f"{os.environ['BASE']}...{os.environ['HEAD_SHA']}"
+              diff = subprocess.run(["git", "diff", "--quiet", "--no-renames", revs, "--", *paths])
+              if diff.returncode == 1:
+                  return True
+              diff.check_returncode()
+              return False
+
+          event = os.environ["GITHUB_EVENT_NAME"]
+          run = True
+          full = event != "workflow_dispatch" or os.environ["FULL_MATRIX"] == "true"
+          if event == "pull_request":
+              full = changed(".github/workflows/ci.yml", "tests/android_*.sh", "tests/RemoveSentinel.java",
+                             "tests/verify_elf.sh", "build.sh", "pack.sh", "src/jni/")
+              run = full or changed("src/", "system/", ":(top,glob)*.sh", "default-config", "sepolicy.rule")
+
+          images = [
+              {"api": 29, "target": "default", "pagesize": 4096},
+              {"api": 34, "target": "default", "pagesize": 4096},
+              {"api": 35, "target": "default", "pagesize": 4096},
+              {"api": 35, "target": "google_apis_ps16k", "pagesize": 16384},
+          ]
+          if not full:
+              images = [i for i in images if i["target"] == "default" and i["api"] in (29, 35)]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("run_android=" + json.dumps(run), file=out)
+              print("android_matrix=" + json.dumps({"include": images}), file=out)
+      - name: Build daemon (arm64-v8a + x86_64) and DEX helper
         run: bash build.sh
       - name: Package module zip
         run: bash pack.sh
+      - name: Verify module zip
+        run: |
+          set -eu
+          test -s bin/labeldump.dex
+          set -- dist/lockem-*.zip
+          [ "$#" -eq 1 ] && [ -f "$1" ]
+          zip_file="$1"
+          bash tests/verify_elf.sh --zip "$zip_file"
+          for entry in \
+            module.prop \
+            customize.sh \
+            service.sh \
+            uninstall.sh \
+            action.sh \
+            sepolicy.rule \
+            default-config \
+            bin/lockemd-arm64 \
+            bin/lockemd-x86_64 \
+            bin/labeldump.dex \
+            system/bin/lockem \
+            webroot/*; do
+            unzip -Z1 "$zip_file" | grep -Fxq "$entry" || {
+              echo "::error::missing $entry in $zip_file"
+              exit 1
+            }
+          done
       - name: Upload module artifact
         uses: actions/upload-artifact@v4
         with:
           name: lockem-module
           path: dist/lockem-*.zip
           if-no-files-found: error
+
+  android-emulator:
+    needs: [build]
+    if: needs.build.outputs.run_android == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build.outputs.android_matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lockem-module
+          path: dist
+      - name: Extract packaged module and enable KVM
+        run: |
+          unzip -q dist/lockem-*.zip -d module
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          EXPECT_SDK: ${{ matrix.api }}
+          EXPECT_PAGESIZE: ${{ matrix.pagesize }}
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: ${{ matrix.target }}
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash tests/android_smoke.sh
 
   # A push to main that changes update.json's version publishes a release for it:
   # the tag (= that version) is created by `gh release create` on the pushed commit.
@@ -104,7 +235,7 @@ jobs:
 
   release:
     if: needs.release-check.outputs.release == 'true'
-    needs: [build, release-check]
+    needs: [build, release-check, webui-browser, android-emulator]
     runs-on: ubuntu-latest
     permissions:
       contents: write        # create the release

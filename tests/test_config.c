@@ -3,6 +3,7 @@
 #include "test.h"
 
 #include <string.h>
+#include <stdlib.h>
 
 static void test_bools_and_ints(void) {
     config_t c;
@@ -88,10 +89,12 @@ static void test_load_limits(void) {
     int minutes[][2] = {{0, 1}, {-5, 1}, {77, 77}, {3000, 1440}};
     int windows[][2] = {{0, 2}, {-5, 2}, {6, 6}, {31, 30}};
     FILE *f = fopen(PKG_FILE, "w");
+    if (!f) abort();
     for (int i = 0; i < 257; i++) fprintf(f, "app.%d\n", i);
     fclose(f);
     for (size_t i = 0; i < sizeof(windows) / sizeof(windows[0]); i++) {
         f = fopen(CFG_FILE, "w");
+        if (!f) abort();
         fprintf(f, "escape_window_sec=%d\nlock_cmd=%0512d\nunlock_cmd=%0511d\n", windows[i][0], 1,
                 2);
         fprintf(f, "autolock_timeout_min=%d\n", minutes[i][0]);
@@ -109,7 +112,38 @@ static void test_load_limits(void) {
     remove(PKG_FILE);
 }
 
+static void test_malformed_lines(void) {
+    config_t c = {.hold_ms = 750};
+    const char *invalid[] = {"",           "  ",          "17ms",
+                             "2147483648", "-2147483649", "999999999999999999999"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
+        config_apply_kv(&c, "hold_ms", invalid[i]);
+        CHECK(c.hold_ms == 750);
+    }
+    FILE *f = fopen(CFG_FILE, "w");
+    if (!f) abort();
+    fprintf(f, "lock_cmd=bad%cvalue\n\t hold_ms \t= 640\r\n", 0);
+    fprintf(f, "lock_cmd=%0*dopt_lockdown=1\n", CONFIG_LINE_SIZE - 10, 1);
+    fputs("opt_private_space=1\r\nescape_window_sec=4294967300\nunlock_pattern=click:KEY_POW", f);
+    fclose(f);
+    f = fopen(PKG_FILE, "w");
+    if (!f) abort();
+    fprintf(f, "com.bad%csuffix\n\t app.kept \r\n%0159d\n%0160d\n%0*d\napp.last", 0, 1, 1,
+            CONFIG_LINE_SIZE + 1, 1);
+    fclose(f);
+    CHECK(!config_load(&c));
+    CHECK(!c.lock_cmd[0] && c.hold_ms == 640 && !c.opt_lockdown && c.opt_private_space);
+    CHECK(c.escape_window_sec == 6 && !c.unlock_pat.n);
+    CHECK(c.npkgs == 3);
+    CHECK_STREQ(c.pkgs[0], "app.kept");
+    CHECK(strlen(c.pkgs[1]) == 159);
+    CHECK_STREQ(c.pkgs[2], "app.last");
+    remove(CFG_FILE);
+    remove(PKG_FILE);
+}
+
 int main(void) {
+    RUN(test_malformed_lines);
     RUN(test_load_limits);
     RUN(test_bools_and_ints);
     RUN(test_escape_key);

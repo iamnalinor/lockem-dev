@@ -27,11 +27,16 @@ if [ ! -f "$LDIR/config" ]; then
 fi
 [ -f "$LDIR/packages.list" ] || : > "$LDIR/packages.list"
 chmod 0700 "$LDIR"
+# Older versions did not track locked state across upgrades. Do not risk
+# showing a notification until the first successful restore of that list.
+if [ -s "$LDIR/packages.list" ] && [ ! -e "$LDIR/reminders" ]; then
+  (umask 077; touch "$LDIR/locked") || abort "! Could not protect existing lock state"
+fi
 
 set_perm "$MODPATH/bin/lockemd"       0 0 0755
 set_perm "$MODPATH/system/bin/lockem" 0 0 0755
 set_perm "$MODPATH/action.sh"         0 0 0755
-# optional app_process label/icon helper (ABI-independent dex); read-only is enough
+# app_process helper for labels and notification removal (ABI-independent dex); read-only is enough
 [ -f "$MODPATH/bin/labeldump.dex" ] && set_perm "$MODPATH/bin/labeldump.dex" 0 0 0644
 
 ui_print "- installed. Tap the module's Action button to open the WebUI"

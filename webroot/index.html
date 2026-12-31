@@ -1,187 +1,196 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Lockem</title>
-  <link rel="stylesheet" href="style.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lockem WebUI</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <h1>Lockem</h1>
-    <span id="daemon" class="badge">daemon: …</span>
-  </header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="lay-power-top" viewBox="0 0 26 34"><rect x="5" y="2" width="16" height="30" rx="3.5"/><path d="M24 8v3M24 15v9" stroke-width="2.6"/></symbol>
+  <symbol id="lay-vol-top" viewBox="0 0 26 34"><rect x="5" y="2" width="16" height="30" rx="3.5"/><path d="M24 8v9M24 21v3" stroke-width="2.6"/></symbol>
+  <symbol id="lay-split" viewBox="0 0 26 34"><rect x="5" y="2" width="16" height="30" rx="3.5"/><path d="M2 9v9M24 12v3" stroke-width="2.6"/></symbol>
+  <symbol id="lay-auto" viewBox="0 0 26 34"><rect x="5" y="2" width="16" height="30" rx="3.5"/><path d="M10 22l3-9 3 9M11 19h4"/></symbol>
+</svg>
 
-  <section id="paused" hidden aria-labelledby="paused-title">
-    <h2 id="paused-title">Lockem paused after boot escape</h2>
-    <p>Locking is off. Resume with your saved settings or save your changes to start locking again.</p>
-    <button id="resume" type="button">Resume lockem</button>
-  </section>
-  <p class="warn" id="config-error" role="alert" hidden>Couldn’t read settings. Reopen the WebUI before saving.</p>
-  <p class="note" id="bridge-warn" hidden>
-    No root WebUI bridge detected (<code>ksu.exec</code>). Open this page from your
-    root manager's WebUI (KsuWebUI / KernelSU / MMRL), not a plain browser.
-  </p>
+<div id="app" data-chassis="power-top">
 
-  <section>
-    <h2>Combos</h2>
-    <p class="hint">Record a button sequence or build one by hand. New combos stay in draft until you save.</p>
+  <!-- SETTINGS -->
+  <main id="settings">
+    <header class="set-head"><h1>Lockem</h1><span id="daemon" role="status">Daemon running</span></header>
 
-    <div class="combo" data-kind="lock">
-      <h3>Lock combo <small>(hides + disables apps)</small></h3>
-      <div class="recipe" id="recipe-lock">—</div>
-      <div class="row">
-        <button type="button" class="rec" data-kind="lock">Record combo</button>
-        <span class="rec-status" id="recstatus-lock"></span>
-      </div>
-      <details class="builder">
-        <summary>Build by hand</summary>
-        <div class="row">
-          <select class="b-type">
-            <option value="click">click</option>
-            <option value="hold">hold</option>
-            <option value="press">press (hold down…)</option>
-            <option value="unpress">unpress (…release)</option>
-          </select>
-          <select class="b-key">
-            <option value="KEY_VOLUMEUP">Volume Up</option>
-            <option value="KEY_VOLUMEDOWN">Volume Down</option>
-            <option value="KEY_POWER">Power</option>
-          </select>
-          <button type="button" class="b-add">Add</button>
-          <button type="button" class="b-clear">Clear</button>
+    <label class="master">
+      <span><strong>Locking enabled</strong><span class="sub" id="masterSub">Lock combo and auto-lock are active.</span></span>
+      <input type="checkbox" role="switch" class="sw big" id="master" aria-label="Locking enabled">
+    </label>
+    <div class="note" id="noteBoot" role="status" hidden><b>Paused by boot-escape</b>You held <span id="bootKey">Vol+</span> after a restart, so Lockem stopped locking. Turn the switch on to resume.</div>
+    <div class="note" id="noteDead" role="status" hidden><b>Lockem’s daemon has stopped</b>Button combos won’t work until it runs again.</div>
+    <div class="note plain" id="noteLoad" role="status" hidden><b>Couldn’t read your settings</b>Controls stay off so your saved setup isn’t overwritten.<br><button class="link" data-do="retry">Try again</button></div>
+    <div class="note plain" id="noteBridge" role="status" hidden><b>No root access here</b>This page can’t reach <code>ksu.exec</code>. Open Lockem from KernelSU, MMRL or KsuWebUI, and allow root if asked.</div>
+
+    <div id="controls">
+      <!-- Combos -->
+      <div class="sect" id="s-combos"><h2>Combos</h2><button class="btn slim" id="practice" data-do="practice">Practice combos</button></div>
+      <section class="combo" data-combo="lock">
+        <div class="combo-h">
+          <div><h3>Lock</h3><p class="sub" data-role="status" data-default="Hides and disables apps">Hides and disables apps</p></div>
+          <svg class="thumb" data-role="thumb" width="104" height="32" aria-hidden="true"></svg>
         </div>
-      </details>
-    </div>
-
-    <div class="combo" data-kind="unlock">
-      <h3>Unlock combo <small>(restores apps)</small></h3>
-      <div class="recipe" id="recipe-unlock">—</div>
-      <div class="row">
-        <button type="button" class="rec" data-kind="unlock">Record combo</button>
-        <span class="rec-status" id="recstatus-unlock"></span>
-      </div>
-      <details class="builder">
-        <summary>Build by hand</summary>
-        <div class="row">
-          <select class="b-type">
-            <option value="click">click</option>
-            <option value="hold">hold</option>
-            <option value="press">press (hold down…)</option>
-            <option value="unpress">unpress (…release)</option>
-          </select>
-          <select class="b-key">
-            <option value="KEY_VOLUMEUP">Volume Up</option>
-            <option value="KEY_VOLUMEDOWN">Volume Down</option>
-            <option value="KEY_POWER">Power</option>
-          </select>
-          <button type="button" class="b-add">Add</button>
-          <button type="button" class="b-clear">Clear</button>
+        <div data-role="recorder" hidden></div>
+        <ol class="tokens" data-role="tokens" aria-label="Lock combo"></ol>
+        <p class="sub combo-empty" data-role="empty" hidden>No combo yet. Record one, or build it by hand.</p>
+        <div class="combo-act">
+          <button class="btn quiet slim rec" data-do="record"><i></i><span data-role="reclabel">Record combo</span></button>
+          <button class="fold" data-do="build" aria-expanded="false" aria-controls="build-lock">Build by hand <svg class="ico" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></button>
         </div>
-      </details>
-    </div>
+        <div class="build" id="build-lock" hidden>
+          <label class="pick"><span class="vh">Action</span><select class="field" data-role="type"><option>click</option><option>hold</option><option>press</option><option>unpress</option></select><svg class="ico" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></label>
+          <label class="pick"><span class="vh">Button</span><select class="field" data-role="key"><option value="up">Vol+</option><option value="down">Vol−</option><option value="power">Power</option></select><svg class="ico" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></label>
+          <button class="btn quiet" data-do="add">Add</button>
+          <button class="link" data-do="clear">Clear</button>
+        </div>
+      </section>
+      <section class="combo" data-combo="unlock">
+        <div class="combo-h">
+          <div><h3>Unlock</h3><p class="sub" data-role="status" data-default="Brings them back">Brings them back</p></div>
+          <svg class="thumb" data-role="thumb" width="104" height="32" aria-hidden="true"></svg>
+        </div>
+        <div data-role="recorder" hidden></div>
+        <ol class="tokens" data-role="tokens" aria-label="Unlock combo"></ol>
+        <p class="sub combo-empty" data-role="empty" hidden>No combo yet. Record one, or build it by hand.</p>
+        <div class="combo-act">
+          <button class="btn quiet slim rec" data-do="record"><i></i><span data-role="reclabel">Record combo</span></button>
+          <button class="fold" data-do="build" aria-expanded="false" aria-controls="build-unlock">Build by hand <svg class="ico" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></button>
+        </div>
+        <div class="build" id="build-unlock" hidden>
+          <label class="pick"><span class="vh">Action</span><select class="field" data-role="type"><option>click</option><option>hold</option><option>press</option><option>unpress</option></select><svg class="ico" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></label>
+          <label class="pick"><span class="vh">Button</span><select class="field" data-role="key"><option value="up">Vol+</option><option value="down">Vol−</option><option value="power">Power</option></select><svg class="ico" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></label>
+          <button class="btn quiet" data-do="add">Add</button>
+          <button class="link" data-do="clear">Clear</button>
+        </div>
+      </section>
+      <div class="util"><button class="btn quiet slim" data-do="lockNow">Lock now</button><button class="btn quiet slim" data-do="unlockNow">Unlock now</button></div>
+      <p class="sub">Avoid Power with Vol−. Android takes a screenshot.</p>
 
-    <p class="hint">Note: <b>Power + Volume-Down</b> takes a screenshot on Android, so
-      it's best not to use that combination in a combo.</p>
-
-    <div class="row">
-      <button id="dbg-lock" type="button">Lock now</button>
-      <button id="dbg-unlock" type="button">Unlock now</button>
-    </div>
-    <p class="hint">Trigger a lock or unlock right now, without the combo.</p>
-  </section>
-
-  <section>
-    <h2>Apps to hide</h2>
-    <p class="hint">Unlock restores every checked app. <b>Unlock first before removing apps from the list.</b></p>
-    <div class="row">
-      <button id="refresh-pkgs" type="button" class="iconbtn" aria-label="Refresh list"
-        title="Refresh list">↻</button>
-      <input id="pkg-filter" type="search" placeholder="Search…" autocomplete="off">
-    </div>
-    <label class="sys-toggle"><input type="checkbox" id="show-system"> Show system apps</label>
-    <div id="pkglist">loading…</div>
-  </section>
-
-  <section>
-    <h2>Options</h2>
-    <label><input type="checkbox" id="opt_vibrate"> Vibrate on lock / unlock</label>
-    <label id="row_private_space"><input type="checkbox" id="opt_private_space"> Lock Private Space on lock</label>
-    <label><input type="checkbox" id="opt_lockdown"> Lockdown on lock
-      <small>(blocks biometrics — next unlock needs PIN)</small></label>
-    <label><input type="checkbox" id="opt_disable_devopts"> Hide Developer Options on lock
-      <small>(adb stays on; previous state restored on unlock)</small></label>
-    <label><input type="checkbox" id="opt_autolock_screenoff"> Auto-lock when screen turns off</label>
-    <label><input type="checkbox" id="opt_autolock_timeout"> Auto-lock after inactivity</label>
-    <label class="inline">Inactivity timeout (min):
-      <input type="number" id="autolock_timeout_min" min="1" max="1440" value="5"></label>
-    <label class="inline">Hold threshold (ms):
-      <input type="number" id="hold_ms" min="100" max="3000" step="1" value="500"></label>
-
-    <details class="builder">
-      <summary>Advanced</summary>
-      <h3>Custom command</h3>
-      <p class="hint">Optional shell commands. The lock command runs after the built-in
-        actions; the unlock command runs before them.</p>
-      <label>On lock <small>(optional)</small>
-        <input type="text" id="lock_cmd" class="cmd-input" maxlength="511" placeholder="e.g. input keyevent 26"
-          autocomplete="off" spellcheck="false"></label>
-      <div class="inline">Run as:
-        <span class="segmented" id="lock_cmd_user" data-value="shell" role="group"
-          aria-label="Run the lock command as">
-          <button type="button" data-value="shell" aria-pressed="true">shell (safer)</button>
-          <button type="button" data-value="root" aria-pressed="false">root</button>
-        </span></div>
-      <p class="warn" id="lock-cmd-root-warn" hidden>The lock command runs as <b>root</b> — a
-        bad command can brick the device or break boot. Prefer shell unless you know exactly
-        what the command does.</p>
-
-      <label>On unlock <small>(optional)</small>
-        <input type="text" id="unlock_cmd" class="cmd-input" maxlength="511" placeholder=""
-          autocomplete="off" spellcheck="false"></label>
-      <div class="inline">Run as:
-        <span class="segmented" id="unlock_cmd_user" data-value="shell" role="group"
-          aria-label="Run the unlock command as">
-          <button type="button" data-value="shell" aria-pressed="true">shell (safer)</button>
-          <button type="button" data-value="root" aria-pressed="false">root</button>
-        </span></div>
-      <p class="warn" id="unlock-cmd-root-warn" hidden>The unlock command runs as <b>root</b> — a
-        bad command can brick the device or break boot. Prefer shell unless you know exactly
-        what the command does.</p>
-
-      <label class="inline">Boot-escape key:
-        <select id="escape_key">
-          <option value="KEY_VOLUMEUP">Volume Up</option>
-          <option value="KEY_VOLUMEDOWN">Volume Down</option>
-          <option value="KEY_POWER">Power</option>
-        </select></label>
-      <label class="inline">Boot-escape window (sec):
-        <input type="number" id="escape_window_sec" min="2" max="30" value="6"></label>
-      <p class="hint">Hold this key just after the first PIN unlock after reboot. Lockem restores apps and Developer Options, skips the unlock command and pauses locking.</p>
-    </details>
-  </section>
-
-  <section>
-    <h2>Log</h2>
-    <div class="row">
-      <button id="log-refresh" type="button">Refresh</button>
-      <button id="log-clear" type="button">Clear</button>
-    </div>
-    <pre id="logview" class="logview">—</pre>
-  </section>
-
-  <footer id="unsaved" hidden>
-    <div class="actions">
-      <div role="status">
-        <strong>Unsaved changes</strong>
-        <span>Draft until you save</span>
+      <!-- Apps to hide -->
+      <div class="sect" id="s-apps"><h2>Apps to hide</h2><span class="sub" id="appCount"></span></div>
+      <p class="lead">Unlock first before removing apps from the list.</p>
+      <div class="find">
+        <label><span class="vh">Search apps</span><svg class="ico" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.7"/><path d="M10.6 10.6L14 14"/></svg><input class="field" id="search" type="search" placeholder="Search apps" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+        <button class="iconbtn" data-do="refreshApps" aria-label="Refresh app list"><svg class="ico" width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4M13.6 1.6v3h-3"/></svg></button>
       </div>
-      <button id="save" type="button" class="primary" disabled>Save &amp; apply</button>
+      <div class="rows"><label class="row"><span><strong>Show system apps</strong></span><input type="checkbox" role="switch" class="sw" id="showSystem"></label></div>
+      <section data-group="apps"><div class="group"><h3>Apps</h3></div><div class="rows" data-role="list"></div></section>
+      <section data-group="magisk"><div class="group"><h3>Magisk-related</h3><p class="sub">If you hide your root manager, you can’t open Lockem until you unlock.</p></div><div class="rows" data-role="list"></div></section>
+      <section data-group="system" hidden><div class="group"><h3>System apps</h3><p class="sub">Parts of Android can stop working while these are disabled.</p></div><div class="rows" data-role="list"></div></section>
+      <p class="sub none" id="noApps" hidden>No apps match your search.</p>
+
+      <!-- Options -->
+      <div class="sect" id="s-options"><h2>Options</h2></div>
+      <div class="rows">
+        <label class="row" id="row-remind"><span><strong>Combo check-in reminders</strong><span class="sub">On by default. Android’s Shell app sends them in the daytime, while your phone is unlocked. You can also turn them off during a check-in.</span></span><input type="checkbox" role="switch" class="sw" data-opt="remind"></label>
+        <label class="row" id="row-vibrate"><span><strong>Vibrate</strong><span class="sub">On lock, unlock and practice matches.</span></span><input type="checkbox" role="switch" class="sw" data-opt="vibrate"></label>
+      </div>
+      <div class="group"><h3>On lock</h3></div>
+      <div class="rows">
+        <label class="row" id="row-privateSpace"><span><strong>Lock Private Space</strong></span><input type="checkbox" role="switch" class="sw" data-opt="privateSpace"></label>
+        <label class="row" id="row-lockdown"><span><strong>Lockdown</strong><span class="sub">Blocks biometrics. The next unlock needs your PIN.</span></span><input type="checkbox" role="switch" class="sw" data-opt="lockdown"></label>
+        <label class="row" id="row-hideDev"><span><strong>Hide Developer Options</strong><span class="sub">adb stays on. The menu comes back when you unlock.</span></span><input type="checkbox" role="switch" class="sw" data-opt="hideDev"></label>
+      </div>
+      <div class="group"><h3>Auto-lock</h3></div>
+      <div class="rows">
+        <label class="row" id="row-screenOff"><span><strong>When the screen turns off</strong></span><input type="checkbox" role="switch" class="sw" data-opt="screenOff"></label>
+        <label class="row" id="row-idle"><span><strong>After inactivity</strong></span><input type="checkbox" role="switch" class="sw" data-opt="idle"></label>
+        <label class="row"><span><strong>Inactivity timeout</strong></span><span class="unit"><input class="field num" type="number" inputmode="numeric" min="1" max="1440" value="5" required data-opt="idleMin"><i>min</i></span></label>
+      </div>
+      <div class="group"><h3>Buttons</h3></div>
+      <div class="rows">
+        <label class="row"><span><strong>Hold threshold</strong><span class="sub">A longer press counts as a hold.</span></span><span class="unit"><input class="field num" type="number" inputmode="numeric" min="100" max="3000" step="1" value="500" required data-opt="holdMs"><i>ms</i></span></label>
+        <div class="row stack"><strong>Where your buttons are</strong><span class="sub" id="layoutSub"></span>
+          <div class="picks" role="group" aria-label="Button layout">
+            <button data-layout="auto"><svg class="ico" width="22" height="29" viewBox="0 0 26 34" aria-hidden="true"><use href="#lay-auto"/></svg>Auto</button>
+            <button data-layout="power-top"><svg class="ico" width="22" height="29" viewBox="0 0 26 34" aria-hidden="true"><use href="#lay-power-top"/></svg>Power top</button>
+            <button data-layout="vol-top"><svg class="ico" width="22" height="29" viewBox="0 0 26 34" aria-hidden="true"><use href="#lay-vol-top"/></svg>Volume top</button>
+            <button data-layout="split"><svg class="ico" width="22" height="29" viewBox="0 0 26 34" aria-hidden="true"><use href="#lay-split"/></svg>Split</button>
+          </div></div>
+      </div>
+      <div class="adv">
+        <button class="fold" id="s-adv" data-do="advanced" aria-expanded="false" aria-controls="advanced">Advanced <svg class="ico" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></button>
+        <div id="advanced" hidden>
+          <div class="row stack"><strong>Custom commands</strong><span class="sub">Run each time Lockem locks or unlocks.</span></div>
+          <div class="cmd">
+            <div class="cmd-h"><strong id="l-Lock">On lock</strong>
+              <fieldset class="seg" aria-label="On lock command: run as">
+                <label><input type="radio" name="asLock" value="shell" data-opt="asLock"><span>shell (safer)</span></label>
+                <label><input type="radio" name="asLock" value="root" data-opt="asLock"><span>root</span></label>
+              </fieldset></div>
+            <input class="field mono" type="text" maxlength="511" data-opt="cmdLock" aria-labelledby="l-Lock" placeholder="e.g. svc wifi disable" autocapitalize="off" autocomplete="off" spellcheck="false">
+            <p class="note inset" data-rootnote="Lock" hidden>Runs as root, with no limits. A mistake here can break your phone, so only use commands you understand.</p>
+          </div>
+          <div class="cmd">
+            <div class="cmd-h"><strong id="l-Unlock">On unlock</strong>
+              <fieldset class="seg" aria-label="On unlock command: run as">
+                <label><input type="radio" name="asUnlock" value="shell" data-opt="asUnlock"><span>shell (safer)</span></label>
+                <label><input type="radio" name="asUnlock" value="root" data-opt="asUnlock"><span>root</span></label>
+              </fieldset></div>
+            <input class="field mono" type="text" maxlength="511" data-opt="cmdUnlock" aria-labelledby="l-Unlock" placeholder="e.g. svc wifi enable" autocapitalize="off" autocomplete="off" spellcheck="false">
+            <p class="note inset" data-rootnote="Unlock" hidden>Runs as root, with no limits. A mistake here can break your phone, so only use commands you understand.</p>
+          </div>
+          <div class="row stack"><strong>Boot-escape</strong><span class="sub">Your way back in. Restart, enter your PIN, then hold this key. Locking pauses and the unlock command is skipped.</span></div>
+          <label class="row"><span><strong>Boot-escape key</strong></span><span class="pick"><select class="field" data-opt="escapeKey"><option value="up">Vol+</option><option value="down">Vol−</option><option value="power">Power</option></select><svg class="ico" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></span></label>
+          <label class="row"><span><strong>Boot-escape window</strong></span><span class="unit"><input class="field num" type="number" inputmode="numeric" min="2" max="30" value="6" required data-opt="escapeSec"><i>sec</i></span></label>
+        </div>
+      </div>
+
+      <!-- Log -->
+      <div class="sect" id="s-log"><h2>Log</h2><div><button class="btn quiet slim" data-do="refreshLog">Refresh</button><button class="btn quiet slim" data-do="clearLog">Clear</button></div></div>
+      <pre class="log" id="log" tabindex="0" aria-label="Log"></pre>
+      <div class="set-end"></div>
     </div>
-  </footer>
+  </main>
 
-  <div id="toast" class="toast" role="status" hidden></div>
+  <!-- COMBO CHECK-IN -->
+  <section id="checkin" class="ck" hidden>
+    <div class="ck-top" aria-live="polite">
+      <div class="ck-line"><span>Combo check-in</span><span id="ckCount">1 of 2</span></div>
+      <h1 id="ckTitle"></h1><p class="sub" id="ckText"></p>
+    </div>
+    <div id="ckTry">
+      <div id="ckStrip"></div>
+      <div class="fit" id="ckFit"><span class="sub">Buttons somewhere else?</span>
+        <div role="group" aria-label="Button layout">
+          <button data-layout="power-top" aria-label="Right side, Power on top"><svg class="ico" width="22" height="29" viewBox="0 0 26 34" aria-hidden="true"><use href="#lay-power-top"/></svg></button>
+          <button data-layout="vol-top" aria-label="Right side, Volume on top"><svg class="ico" width="22" height="29" viewBox="0 0 26 34" aria-hidden="true"><use href="#lay-vol-top"/></svg></button>
+          <button data-layout="split" aria-label="Volume left, Power right"><svg class="ico" width="22" height="29" viewBox="0 0 26 34" aria-hidden="true"><use href="#lay-split"/></svg></button>
+        </div></div>
+      <div class="ck-hint">
+        <button class="link" id="ckReveal" data-do="reveal">Forgot? Show combo</button>
+        <div id="ckRecipe" hidden><ol class="tokens" id="ckTokens"></ol><p class="sub" id="ckCadence">Finish this check-in and the next reminder comes in 7 to 10 days.</p></div>
+      </div>
+    </div>
+    <div id="ckDone" class="ck-done" hidden>
+      <h2>Lock</h2><div id="doneLock"></div>
+      <h2>Unlock</h2><div id="doneUnlock"></div>
+      <div class="ck-next"><p class="sub" id="nextLabel">Next reminder</p><strong id="nextDate"></strong><p class="sub" id="nextWhy"></p></div>
+    </div>
+  </section>
 
-  <script src="app.js"></script>
+  <!-- DOCK: keep last inside #app -->
+  <div class="dock">
+    <div class="toast" id="toast" role="status" hidden></div>
+    <div class="ck-foot" id="ckFoot" hidden>
+      <button class="btn wide" id="ckMain" data-do="go">Start</button>
+      <div class="ck-out"><button id="ckLater" data-do="later">Not now</button><button id="ckMute" data-do="mute">Turn off reminders</button></div>
+    </div>
+    <div class="save" id="saveBar" hidden>
+      <p id="saveText"></p>
+      <div><button class="btn quiet" data-do="discard">Discard</button><button class="btn" id="saveBtn" data-do="save">Save &amp; apply</button></div>
+    </div>
+  </div>
+</div>
+<script src="strip.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

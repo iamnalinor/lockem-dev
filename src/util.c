@@ -6,6 +6,24 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* Consume exactly one physical line, including any bytes after a NUL or
+   the buffer limit. Never reinterpret the tail as a second setting. */
+int read_text_line(FILE *f, char *line, size_t size) {
+    size_t n = 0;
+    int ch, invalid = 0;
+    while ((ch = fgetc(f)) != EOF && ch != '\n') {
+        if (!ch || n + 1 >= size)
+            invalid = 1;
+        else
+            line[n++] = (char)ch;
+    }
+    if (invalid) return -1;
+    if (ch == EOF && (!n || ferror(f))) return 0;
+    if (n && line[n - 1] == '\r') n--;
+    line[n] = 0;
+    return 1;
+}
+
 volatile sig_atomic_t g_stop;
 
 int stop_requested(void) {

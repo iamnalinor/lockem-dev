@@ -62,7 +62,23 @@ static void test_dynamic_roles(void) {
     CHECK(!pkg_critical(NULL, &empty));
 }
 
+static void test_byte_corpus(void) {
+    char pkg[] = "com.a.demo";
+    for (int i = 1; i <= 255; i++) {
+        pkg[4] = (char)i;
+        int valid = (i >= 'a' && i <= 'z') || (i >= 'A' && i <= 'Z') || (i >= '0' && i <= '9') ||
+                    i == '_' || i == '.';
+        CHECK(pkg_valid(pkg) == valid);
+    }
+    CHECK(pkg_blocked("com.android.shell\0.other"));
+    roles_t r = {.home = ",app.first,,app.last,"};
+    CHECK(pkg_critical("app.last", &r));
+    CHECK(!pkg_critical("app.las", &r));
+    CHECK(!pkg_critical("app.first\r", &r));
+}
+
 int main(void) {
+    RUN(test_byte_corpus);
     RUN(test_dynamic_roles);
     RUN(test_valid_accepts);
     RUN(test_valid_rejects);

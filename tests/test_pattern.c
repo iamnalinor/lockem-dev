@@ -218,11 +218,44 @@ static void test_max_pattern(void) {
     CHECK_STREQ(buf, again);
 }
 
+static void test_token_corpus(void) {
+    pattern_t p;
+    const char *bad[] = {":",
+                         "click:",
+                         ":KEY_POWER",
+                         "click::KEY_POWER",
+                         "hold:KEY_POWER:",
+                         "press:KEY_\001POWER",
+                         "click:KEY_POW\0ER",
+                         "click:\xff",
+                         ",,\t,,"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) CHECK(!pattern_parse(bad[i], &p));
+    CHECK(pattern_parse("\v hold\t: KEY_VOLUMEUP\r\n,,:, unpress:KEY_POWER\f", &p) == 2);
+    CHECK(p.toks[0].type == TOK_HOLD && p.toks[0].key == KUP);
+    CHECK(p.toks[1].type == TOK_UNPRESS && p.toks[1].key == KPOW);
+    char many[PATTERN_SIZE * 2] = "";
+    for (int i = 0; i < MAX_TOKENS + 1; i++) strcat(many, "click:KEY_POWER,");
+    CHECK(pattern_parse(many, &p) == MAX_TOKENS);
+    memset(many, 'x', sizeof(many));
+    strcpy(many + PATTERN_SIZE, ",hold:KEY_VOLUMEUP");
+    CHECK(!pattern_parse(many, &p));
+    /* Mutate every byte in a valid token, keeping its neighbours intact. */
+    char input[] = "hold:KEY_POWER,click:KEY_VOLUMEUP,press:KEY_VOLUMEDOWN";
+    for (char *s = strchr(input, ',') + 1; *s != ','; s++) {
+        char saved = *s;
+        *s = '\x7f';
+        CHECK(pattern_parse(input, &p) == 2);
+        CHECK(p.toks[0].key == KPOW && p.toks[1].key == KDOWN);
+        *s = saved;
+    }
+}
+
 int main(void) {
     KUP = key_from_name("KEY_VOLUMEUP");
     KDOWN = key_from_name("KEY_VOLUMEDOWN");
     KPOW = key_from_name("KEY_POWER");
 
+    RUN(test_token_corpus);
     RUN(test_max_pattern);
     RUN(test_keymap);
     RUN(test_parse_roundtrip);
