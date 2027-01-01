@@ -71,6 +71,8 @@ let fail = null,
   lockMarker = null,
   lockOnConfigWrite = false,
   rolesUnavailable = false,
+  homeFallback = "priority=0\napp.home/.Launcher",
+  unlockOutput = "",
   paused = "boot_escape",
   due = false,
   dueAt = 0,
@@ -116,6 +118,7 @@ const context = vm.createContext({
       let errno = fail && cmd.includes(fail) ? 1 : 0,
         output = "";
       if (lockMarker && cmd.includes("[ ! -e '/data/adb/lockem/" + lockMarker + "' ]")) errno = 1;
+      if (cmd === "lockem unlock") output = unlockOutput;
       if (cmd.startsWith("pgrep")) output = "up";
       if (cmd.endsWith(".manufacturer")) output = maker;
       if (cmd.endsWith(".brand")) output = brand;
@@ -184,7 +187,7 @@ const context = vm.createContext({
       if (cmd.includes("settings --user 0 get secure default_input_method")) output = "app.ime/.Keyboard";
       if (cmd.includes("cmd telecom get-default-dialer")) output = "app.fallback";
       if (cmd.includes("timeout 15 telecom get-default-dialer")) output = "app.one";
-      if (cmd.includes("resolve-activity --brief --user 0")) output = "priority=0\napp.home/.Launcher";
+      if (cmd.includes("resolve-activity --brief --user 0")) output = homeFallback;
       if (rolesUnavailable && /get-role-holders|resolve-activity|get-default-dialer/.test(cmd)) errno = 124;
       if (cmd.includes("list packages -s")) output = "package:sys.app\n";
       if (cmd.startsWith("echo ")) {
@@ -328,6 +331,15 @@ async function main() {
   assert.doesNotMatch(rows("apps"), /data-app="app.one"/);
   fail = null;
   assert(get("#roleWarning").hidden, "successful fallbacks need no warning");
+  fail = "get-role-holders";
+  for (homeFallback of ["priority=0\nandroid/com.android.internal.app.ResolverActivity", "none", "Error"]) {
+    await click("refreshApps");
+    select("app.home");
+    assert(!get("#roleWarning").hidden && get("#saveBtn").disabled, homeFallback);
+    assert.match(get("#roleMessage").textContent, /launcher/);
+    await click("discard");
+  }
+  fail = null;
   rolesUnavailable = true;
   await click("refreshApps");
   assert(get("#roleWarning").hidden, "no confirmation for unchanged selections");
@@ -369,6 +381,7 @@ async function main() {
   assert(!has("app.home") && !has("com.android.systemui"));
   assert.equal(writes.length, 0);
   select("app.one");
+  assert.match(get("#saveDetail").textContent, /remove protected apps/);
   lockMarker = "unlocking";
   await click("save");
   assert.match(get("#toast").textContent, /Unlock/);
@@ -575,6 +588,65 @@ async function main() {
   assert.match(get("#toast").textContent, /incomplete/);
   await run("debugLock()");
   assert.match(get("#toast").textContent, /Couldn/);
+
+  // A failed unlock only permits explicitly forgetting the named failures.
+  fail = null;
+  due = false;
+  diskList = "app.ime\napp.one\napp.two\n";
+  await click("refreshApps");
+  lockMarker = "unlocking";
+  select("app.one", false);
+  fail = "lockem unlock";
+  await click("unlockNow");
+  await click("save");
+  assert.match(diskList, /app.one/);
+  assert(get("#forgetWarning").hidden, "no override for an unknown bridge error");
+  unlockOutput = "FAILED unlock: app.one\nunlocked: app.ime\nFAILED unlock: app.two\n";
+  await click("unlockNow");
+  assert(!get("#forgetWarning").hidden && get("#saveBtn").disabled);
+  assert.match(get("#forgetMessage").textContent, /app\.one/);
+  assert.doesNotMatch(get("#forgetMessage").textContent, /app\.two/);
+  await click("save");
+  assert.equal(diskList, "app.ime\napp.one\napp.two\n");
+  get("#acceptForget").checked = true;
+  select("app.ime", false);
+  assert(!get("#acceptForget").checked);
+  get("#acceptForget").checked = true;
+  await click("save");
+  assert.equal(diskList, "app.ime\napp.one\napp.two\n", "cannot drop unrelated apps while locked");
+  select("app.ime");
+  get("#acceptForget").checked = true;
+  change({ id: "acceptForget" });
+  assert(!get("#saveBtn").disabled);
+  await click("save");
+  assert.deepEqual(diskList.trim().split("\n").sort(), ["app.ime", "app.two"]);
+  assert(get("#forgetWarning").hidden);
+  assert.match(get("#toast").textContent, /Unlock now/);
+
+  // Other saved packages may be automatically excluded after a change of defaults.
+  diskList = "app.home\napp.ime\napp.two\n";
+  await click("refreshApps");
+  unlockOutput = "unlocked: app.home\nunlocked: app.ime\nFAILED unlock: app.two\n";
+  await click("unlockNow");
+  select("app.two", false);
+  get("#acceptForget").checked = true;
+  await click("save");
+  assert.equal(diskList, "app.ime\n", "a restored launcher must not prevent removing the failed app");
+
+  unlockOutput = "FAILED unlock: app.ime\n";
+  await click("unlockNow");
+  select("app.ime", false);
+  get("#acceptForget").checked = true;
+  lockMarker = "locked"; // A new lock with no partial CLI recovery.
+  await click("save");
+  assert.equal(diskList, "app.ime\n");
+  fail = null;
+  lockMarker = null;
+  unlockOutput = "unlocked: app.ime\nlockem: unlock complete\n";
+  await click("unlockNow");
+  assert(get("#forgetWarning").hidden && !get("#acceptForget").checked);
+  await click("save");
+  assert.equal(diskList.trim(), "");
 
   const profile = (dump) => run("hasPrivateSpace(" + JSON.stringify(dump) + ")");
   const privateType = "android.os.usertype.profile.PRIVATE";

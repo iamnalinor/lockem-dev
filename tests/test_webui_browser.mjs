@@ -59,6 +59,10 @@ function mockBridge() {
     exec(cmd, _, cb) {
       let out = "", errno = 0;
       if (cmd.startsWith("pgrep ")) out = "up";
+      else if (cmd === "lockem unlock" && state.broken) {
+        errno = 1;
+        out = "FAILED unlock: org.example.app9\n";
+      }
       else if (cmd.startsWith("getprop ")) out = "Google";
       else if (cmd.startsWith("lockem log")) out = "lockemd starting\nopened 1 input device";
       else if (cmd.includes("list packages -3")) out = apps.map((p) => "package:" + p).join("\n");
@@ -174,6 +178,19 @@ async function exercise(page) {
   assert.match(saved.files.config, /^lock_pattern=hold:KEY_VOLUMEDOWN$/m);
   assert.equal(saved.files["packages.list"], "org.example.app9\n");
   assert.equal(await el("#toast").innerText(), "Saved and reload requested.");
+
+  await page.evaluate(() => { mock.broken = true; });
+  await button("Unlock now").click();
+  const calendar = el('[data-app="org.example.app9"]');
+  assert.match(await calendar.locator("..").innerText(), /Unlock failed/);
+  await calendar.uncheck();
+  assert(await button("Save & apply").isDisabled());
+  assert.match(await el("#forgetMessage").innerText(), /org\.example\.app9/);
+  await el("#acceptForget").check();
+  await button("Save & apply").click();
+  await el("#saveBar").waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => mock.files["packages.list"].trim()), "");
+  assert.match(await el("#toast").innerText(), /Unlock now/);
 }
 
 const errors = [];

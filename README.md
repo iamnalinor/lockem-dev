@@ -166,9 +166,13 @@ up to 32 actions, at most 256 packages and up to 511 UTF-8 bytes per custom comm
 
 **Unlock first before removing apps from the list.** `packages.list` is the only
 source for recovery. Unlock unhides and enables every listed package, even those
-disabled before lock. While a lock or recovery is pending, the WebUI blocks
-removals, including automatic removal of newly excluded apps. Unlock and retry
-**Save & apply**. If a package read fails, refresh the list before saving.
+disabled before lock. The WebUI normally blocks removals until unlock succeeds.
+If a package read fails, refresh the list before saving.
+
+If **Unlock now** repeatedly fails for an app, check the log first. To give up
+recovery for that app, deselect it, confirm the listed package names and tap
+**Save & apply**. **The removed apps may stay hidden.** Tap **Unlock now**
+again to finish recovery for the remaining apps.
 
 The strip shows button presses as you record or practice. **Options → Where your
 buttons are** changes the drawing immediately and remembers the choice in this

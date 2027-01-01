@@ -61,6 +61,12 @@ lock operation. Avoid starting a lock during a save. If a manual edit removes a
 hidden app, add it back and retry Unlock. A failed `settings get` prevents a
 Developer Options change. Failed restores keep `state` for another attempt.
 
+After a partial **Unlock now**, you can explicitly remove failed entries from
+recovery. This also allows removal of newly excluded apps that the same attempt
+successfully restored. Other entries stay protected from removal. Forgetting a
+package does not enable it. If needed, add it back to `packages.list` and retry
+`lockem unlock`.
+
 Only the WebUI filters core packages and the active launcher and dialer when
 Android identifies them. The daemon accepts all syntactically valid package names
 in the saved list, including old entries and manual edits. Check your list before
