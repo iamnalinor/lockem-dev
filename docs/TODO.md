@@ -17,6 +17,6 @@ locked app is hidden. Each mode needs a matching restore on unlock. Two modes:
    are not system/preloaded (whether the APK is still resolvable for
    `install-existing`).
 
-Note: keep the package blocklist + the WebUI system/Magisk confirm as guards for
+Note: keep the WebUI package filter and system/Magisk confirmation as guards for
 every mode, since uninstall/global-disable on the wrong package can destabilize the
 system.

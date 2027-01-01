@@ -86,12 +86,32 @@ uses 16384-byte pages. Each job checks the guest SDK and page size.
 | Manual, `full_matrix=true` (default) | ✓ | ✓ | ✓ | ✓ |
 | Manual, `full_matrix=false` | ✓ | — | ✓ | — |
 
-Runtime paths include `src/`, `system/`, top-level shell scripts, `default-config`
-and `sepolicy.rule`. Changes to the CI workflow, `tests/android_*.sh`,
+Runtime paths include `src/`, `system/`, top-level shell scripts, `default-config`,
+`sepolicy.rule` and `module.prop`. Changes to the CI workflow, `tests/android_*.sh`,
 `tests/RemoveSentinel.java`, `tests/verify_elf.sh`, `build.sh`, `pack.sh` or
 `src/jni/` select all four configurations, even in a mixed PR. Each main push
 has its own concurrency group. Publishing a version bump requires the build,
-release check, Chrome job and all four emulator jobs to succeed.
+release check, Chrome, all four functional emulator jobs and both jobs below.
+
+### Magisk upgrade and ARM64 startup
+
+Both jobs run whenever the Android matrix runs, including reduced runs.
+
+- `magisk-upgrade` creates a disposable API 34 x86_64 AVD with SELinux enforcing.
+  It uses Magisk 31.1 and its upstream AVD patch script to boot a private ramdisk.
+  It installs the latest published ZIP through `magisk --install-module`, reboots,
+  and checks the daemon started in the Magisk domain. It hides the Android Easter
+  egg and waits for PackageManager to persist that state. It then installs the
+  candidate ZIP, reboots again, checks the installed binary against the artifact,
+  verifies configuration and package state, unlocks and runs another lock cycle.
+  The latest release can have the same version string as a development build.
+- `android-arm64` runs the packaged ARM64 executable on a native ARM64 Linux
+  runner in an isolated container with Android 9's linker and Bionic libraries.
+  It checks configuration parsing and shutdown via the disable flag. Android
+  system services, evdev and the full boot sequence run in the x86_64 jobs.
+  The startup test sends TERM after 15 seconds and kills a stuck Docker client
+  5 seconds later. Cleanup uses the container ID to remove a surviving process.
+  Local x86_64 reproduction uses `qemu-aarch64-static` with the same Android image.
 
 ### CI runtime coverage
 
@@ -106,7 +126,7 @@ Run it only through the disposable emulator job. Each section reports its durati
    A separate Shell notification must survive. API 29 checks only active records
    in the `Notification List:` section of `dumpsys notification`.
 4. Hide and disable up to two safe packages alongside a missing package. Confirm
-   the launcher, IME and dialer stay untouched. Android 10 can fall back to
+   the unlisted launcher, IME and dialer stay untouched. Android 10 can fall back to
    `pm resolve-activity` and `telecom get-default-dialer` when role commands fail.
 5. Exercise Developer Options rollback, vibration completion, and shell and root
    command ordering. API 34 and 35 require strong-auth confirmation. On API 29
@@ -135,7 +155,7 @@ files, releases keys and stops background readers. A test-only DEX removes the
 unrelated notification. Cleanup failures fail the job.
 
 Keep physical button and Bluetooth behavior, LRA vibration feel, biometric
-lockdown, BFU before the first PIN unlock and real Magisk, KernelSU and KsuWebUI
+lockdown, BFU before the first PIN unlock and Magisk Alpha, KernelSU and KsuWebUI
 integration in the physical-device checks below.
 
 ## 1. Emulator (Track A) — functional logic
@@ -240,7 +260,9 @@ Settings → Apps → See all on A17.
    stays unchanged until **Save & apply**. Toggle Show system apps and refresh.
    Check the draft, system-app confirmation and duplicate-combo rejection, then save.
 3. Lock combo → target apps vanish from the drawer / Settings / recents; options fired.
-4. Unlock combo → everything returns.
+4. Deselect a hidden app and try to save. Check that the WebUI asks you to
+   unlock and leaves `packages.list` intact. Use the unlock combo and check that
+   everything returns. Retry the save, verify the removal, then reselect and save.
 5. Reboot while locked → apps stay hidden **on their own** (flags persist); the daemon
    starts; lock is **not** re-applied.
 6. Verify `lockemd` is absent before the first user 0 PIN unlock (BFU). After
@@ -272,9 +294,8 @@ Settings → Apps → See all on A17.
     regardless of its state when locked. **Unlock first before removing apps from the list.**
 14. Check `adb logcat -d -s lockem` for absence of recipes, packages and command output.
     Check `lockem log` for diagnostics and confirm the data directory mode is `0700`.
-15. Confirm the launcher, IME and dialer have disabled checkboxes and a **Protected**
-    label. Change the active keyboard to a selected app, refresh and check that its
-    selection survives until explicitly removed. Check `am force-stop --user 0`
+15. Confirm the detected launcher and dialer are absent from the app picker.
+    Select a keyboard, refresh and check that its selection survives. Check `am force-stop --user 0`
     leaves a work profile alone. Verify a localized Private Space under user 0 stops,
     while a managed profile named Private Work continues running.
 16. Start recording, unplug a headset and check CPU use and normal button response.

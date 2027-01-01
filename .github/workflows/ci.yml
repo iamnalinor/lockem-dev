@@ -61,7 +61,7 @@ jobs:
       - name: shellcheck (bash)
         run: >
           shellcheck -s bash build.sh pack.sh tests/run_tests.sh tests/test_scripts.sh
-          tests/verify_elf.sh tests/android_lib.sh tests/android_smoke.sh
+          tests/verify_elf.sh tests/android_*.sh
 
   test:
     runs-on: ubuntu-latest
@@ -127,7 +127,7 @@ jobs:
           if event == "pull_request":
               full = changed(".github/workflows/ci.yml", "tests/android_*.sh", "tests/RemoveSentinel.java",
                              "tests/verify_elf.sh", "build.sh", "pack.sh", "src/jni/")
-              run = full or changed("src/", "system/", ":(top,glob)*.sh", "default-config", "sepolicy.rule")
+              run = full or changed("src/", "system/", ":(top,glob)*.sh", "default-config", "sepolicy.rule", "module.prop")
 
           images = [
               {"api": 29, "target": "default", "pagesize": 4096},
@@ -209,6 +209,55 @@ jobs:
           disable-animations: true
           script: bash tests/android_smoke.sh
 
+  android-arm64:
+    needs: build
+    if: needs.build.outputs.run_android == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lockem-module
+          path: dist
+      - name: Run packaged ARM64 daemon with Android Bionic
+        run: |
+          test "$(uname -m)" = aarch64
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/sys-img/android/arm64-v8a-28_r02.zip -o arm.zip
+          echo '86844d2edf6ba7c7f11261f6be3fb37788c985cfcf3b8924cfe9f57a1ccbc0a9  arm.zip' | sha256sum -c
+          unzip -p arm.zip arm64-v8a/system.img > system.img
+          bash tests/android_arm64.sh dist/lockem-*.zip system.img
+
+  magisk-upgrade:
+    needs: build
+    if: needs.build.outputs.run_android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lockem-module
+          path: dist
+      - name: Download the last published Lockem ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/iamnalinor/lockem-dev/releases/latest" > release.json
+          version=$(jq -er .tag_name release.json)
+          echo "Testing upgrade from $version"
+          asset=$(jq -ce '.tag_name as $v | .assets[] | select(.name == "lockem-" + $v + ".zip")' release.json)
+          curl -fsSL --retry 3 "$(jq -er .browser_download_url <<< "$asset")" -o previous.zip
+          digest=$(jq -er '.digest | capture("^sha256:(?<hash>[0-9a-f]{64})$").hash' <<< "$asset")
+          echo "$digest  previous.zip" | sha256sum -c
+      - name: Prepare disposable Android 14 emulator
+        run: |
+          sudo chown "$(id -u)" /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
+      - name: Install through Magisk and reboot across the upgrade
+        run: bash tests/android_magisk.sh previous.zip dist/lockem-*.zip
+
   # A push to main that changes update.json's version publishes a release for it:
   # the tag (= that version) is created by `gh release create` on the pushed commit.
   release-check:
@@ -258,7 +307,7 @@ jobs:
 
   release:
     if: needs.release-check.outputs.release == 'true'
-    needs: [build, release-check, webui-browser, android-emulator]
+    needs: [build, release-check, webui-browser, android-emulator, android-arm64, magisk-upgrade]
     runs-on: ubuntu-latest
     permissions:
       contents: write        # create the release

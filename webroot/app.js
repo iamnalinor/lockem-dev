@@ -87,14 +87,14 @@ function b64(str) {
 function shq(s) {
   return "'" + String(s).replace(/'/g, "'\\''") + "'";
 }
-async function writeFile(path, content) {
+async function writeFile(path, content, guard = "") {
   // base64 payload is [A-Za-z0-9+/=] only, safe to pass unquoted.
   // Write to a temp file and rename, so a crash mid-write can't truncate the
   // real file (a half-written packages.list would silently drop apps on unlock).
   const tmp = path + ".ui.tmp";
-  const r = await sh(
-    "echo " + b64(content) + " | base64 -d > " + shq(tmp) + " && mv -f " + shq(tmp) + " " + shq(path),
-  );
+  const write = `echo ${b64(content)} | base64 -d > ${shq(tmp)}`;
+  const rename = `mv -f ${shq(tmp)} ${shq(path)}`;
+  const r = await sh([write, guard, rename].filter(Boolean).join(" && "));
   return r.errno === 0;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -188,6 +188,7 @@ let disk = {},
   loadSequence = 0,
   packageError = false,
   apps = [];
+const unlockResults = new Map();
 let saving = false,
   toggling = false,
   dismissed = false,
@@ -299,6 +300,14 @@ function openSettings() {
   syncSettings();
   scroller.scrollTop = 0;
 }
+function needsRoleConfirmation() {
+  return !!ui.roleWarning && S.draft.apps.some((id) => !ui.savedPackages.includes(id));
+}
+function failedRemovals() {
+  return [...unlockResults.keys()].filter(
+    (id) => unlockResults.get(id) === "failed" && !S.draft.apps.includes(id),
+  );
+}
 function syncBusy() {
   const off = !configReady || S.err || S.nobridge;
   const busy = saving || toggling || !!active;
@@ -309,7 +318,9 @@ function syncBusy() {
   $("[data-do=lockNow]").setAttribute("aria-disabled", busy || S.dead || !S.on);
   $("[data-do=unlockNow]").setAttribute("aria-disabled", busy);
   $("#saveBtn").disabled =
-    off || busy || !packagesReady || !S.draft.lock.length || !S.draft.unlock.length || invalidNumber();
+    off || busy || !packagesReady || !S.draft.lock.length || !S.draft.unlock.length || invalidNumber() ||
+    (needsRoleConfirmation() && !$("#acceptRoles").checked) ||
+    (failedRemovals().length > 0 && !$("#acceptForget").checked);
   $("[data-do=discard]").disabled = saving || pendingReload;
   $("[data-do=refreshApps]").disabled = saving;
   $("#showSystem").disabled = saving;
@@ -431,8 +442,7 @@ async function resolveLabels(names) {
   return labels;
 }
 
-// Kept in sync with src/pkgname.c by tests/test_webui.js. The daemon checks
-// roles again when locking because the user can change defaults at any time.
+// The daemon acts on the saved list without resolving roles at lock time.
 const BLOCKLIST = new Set([
   "android",
   "com.android.systemui",
@@ -451,29 +461,27 @@ async function rolePackages(command, ...fallbacks) {
       ? r.stdout
           .split(/[,\r\n]/)
           .map((s) => s.split("/", 1)[0].trim())
-          .filter((name) => /^[A-Za-z0-9._]{1,159}$/.test(name) && name !== "null")
+          .filter((name) => name.length < 160 && /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/.test(name))
       : [];
   return names.length || !fallbacks.length ? names : rolePackages(...fallbacks);
 }
 
 async function protectedPackages() {
-  const [home, keyboard, dialer] = await Promise.all([
+  const [home, dialer] = await Promise.all([
     rolePackages(
       "cmd role get-role-holders --user 0 android.app.role.HOME",
       "pm resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME",
     ),
-    rolePackages("settings --user 0 get secure default_input_method"),
     rolePackages(
       "cmd role get-role-holders --user 0 android.app.role.DIALER",
       "cmd telecom get-default-dialer",
       "telecom get-default-dialer",
     ),
   ]);
-  const roles = new Map(Array.from(BLOCKLIST, (name) => [name, "core Android"]));
-  home.forEach((name) => roles.set(name, "your launcher"));
-  keyboard.forEach((name) => roles.set(name, "your keyboard"));
-  dialer.forEach((name) => roles.set(name, "your dialer"));
-  return roles;
+  const missing = [];
+  if (!home.length) missing.push("launcher");
+  if (!dialer.length) missing.push("dialer");
+  return { excluded: new Set([...BLOCKLIST, ...home, ...dialer]), missing };
 }
 
 function hasPrivateSpace(dump) {
@@ -538,26 +546,38 @@ async function loadPackages(refresh = false) {
         .filter((s) => s && s[0] !== "#"),
     ),
   ];
-  // Never drop hidden packages or the user's pending selections during a refresh.
+  // Keep hidden apps and drafts, excluding packages now reserved by Android.
+  const allowed = (id) => !protectedApps.excluded.has(id);
+  ui.roleWarning = protectedApps.missing.length
+    ? "Lockem couldn’t identify the default " + protectedApps.missing.join(" or ") + ". I’ve checked my selection."
+    : "";
+  $("#roleMessage").textContent = ui.roleWarning;
+  $("#acceptRoles").checked = false;
+  // Unlock reads the unfiltered file, even after Discard resets the visible draft.
+  ui.savedPackages = saved;
   if (!ui.appsLoaded || !dirty()) {
     S.saved.apps = saved;
     S.draft.apps = [...saved];
     ui.appsLoaded = true;
   }
-  const draftSelected = new Set(S.draft.apps);
-  const all = new Set([...packages(inst), ...draftSelected, ...S.saved.apps]);
+  ui.excluded = new Set(saved.filter((id) => !allowed(id)));
+  ui.cleanupDismissed = false;
+  unlockResults.clear();
+  $("#acceptForget").checked = false;
+  S.saved.apps = S.saved.apps.filter(allowed);
+  S.draft.apps = S.draft.apps.filter(allowed);
+  const all = new Set([...packages(inst), ...S.draft.apps, ...S.saved.apps]);
   packages(sys).forEach((id) => {
     systemPackages.add(id);
     all.add(id);
   });
   if (hidden) all.add(hidden);
-  const names = [...all].sort();
+  const names = [...all].filter(allowed).sort();
   const labels = await resolveLabels(names);
   if (sequence !== loadSequence) return;
   apps = names.map((id) => ({
     id,
     label: labels[id] || id,
-    why: protectedApps.get(id),
     group: MAGISK_PKGS.has(id) || hidden === id ? "magisk" : systemPackages.has(id) ? "system" : "apps",
   }));
   packagesReady = true;
@@ -580,13 +600,11 @@ const iconColors = [
 ];
 function appRow(a) {
   const checked = S.draft.apps.includes(a.id);
+  const failure = unlockResults.get(a.id) === "failed" ? '<span class="unlock-error">Unlock failed</span>' : "";
   const color = iconColors[a.label.codePointAt(0) % iconColors.length];
-  const tag = a.why ? "div" : "label";
-  const remove =
-    a.why && checked ? `<button class="link" data-remove-app="${esc(a.id)}">Remove</button>` : "";
-  return `<${tag} class="app${a.why ? " protected" : ""}"><input type="checkbox" class="box" data-app="${esc(a.id)}" ${checked ? "checked" : ""} ${a.why ? "disabled" : ""} aria-label="${esc(a.label)}">
+  return `<label class="app"><input type="checkbox" class="box" data-app="${esc(a.id)}" ${checked ? "checked" : ""} aria-label="${esc(a.label)}">
     <span class="app-icon" style="background:${color}" aria-hidden="true">${esc(Array.from(a.label)[0].toUpperCase())}</span>
-    <span><span class="app-name">${esc(a.label)}</span>${a.label === a.id ? "" : `<span class="app-id">${esc(a.id)}</span>`}</span>${a.why ? `<span class="app-why"><b>protected</b>${a.why}${remove}</span>` : ""}</${tag}>`;
+    <span><span class="app-name">${esc(a.label)}</span>${a.label === a.id ? "" : `<span class="app-id">${esc(a.id)}</span>`}${failure}</span></label>`;
 }
 function syncApps() {
   const q = ui.query.trim().toLowerCase(),
@@ -598,7 +616,6 @@ function syncApps() {
       .filter(
         (a) =>
           a.group === g &&
-          (!a.why || S.draft.apps.includes(a.id)) &&
           (!q || (a.label + " " + a.id).toLowerCase().includes(q)),
       )
       .sort((a, b) => first(a) - first(b) || a.label.localeCompare(b.label));
@@ -634,7 +651,7 @@ function syncApps() {
 }
 function selectApp(id, checked) {
   const a = apps.find((p) => p.id === id);
-  if (!packagesReady || !a || (checked && a.why)) return false;
+  if (!packagesReady || !a) return false;
   if (checked && a.group !== "apps") {
     try {
       if (
@@ -651,6 +668,8 @@ function selectApp(id, checked) {
       return false;
     }
   }
+  $("#acceptRoles").checked = false;
+  $("#acceptForget").checked = false;
   const draftSelected = new Set(S.draft.apps);
   if (checked) draftSelected.add(id);
   else draftSelected.delete(id);
@@ -683,14 +702,25 @@ function syncOptions() {
 function syncSave() {
   const empty = ["lock", "unlock"].find((k) => !S.draft[k].length),
     bad = invalidNumber();
-  $("#saveBar").hidden = view !== "set" || !!ui.rec || !dirty() || S.err || S.nobridge;
-  $("#saveText").innerHTML = pendingReload
-    ? "<b>Save incomplete.</b> Retry Save &amp; apply."
+  const suggestCleanup = ui.excluded?.size && !ui.cleanupDismissed;
+  $("#saveBar").hidden = view !== "set" || !!ui.rec || (!dirty() && !suggestCleanup) || S.err || S.nobridge;
+  const forget = failedRemovals();
+  $("#forgetWarning").hidden = !forget.length;
+  $("#forgetMessage").textContent = forget.length
+    ? "Remove " + forget.join(", ") + " from recovery. These apps may stay hidden."
+    : "";
+  const [title, detail] = pendingReload
+    ? ["Save incomplete.", "Retry Save & apply."]
     : empty
-      ? `<b>Your ${empty} combo is empty.</b> Add one before saving.`
+      ? [`Your ${empty} combo is empty.`, "Add one before saving."]
       : bad
-        ? "<b>Check the number outlined in red.</b>"
-        : "<b>Unsaved changes.</b> Not applied until you save.";
+        ? ["Check the number outlined in red.", ""]
+        : ui.excluded?.size
+          ? [forget.length ? "Check the list." : "Unlock first.", "Saving will remove protected apps from the saved list."]
+          : ["Unsaved changes.", "Not applied until you save."];
+  $("#roleWarning").hidden = !needsRoleConfirmation();
+  $("#saveTitle").textContent = title;
+  $("#saveDetail").textContent = detail;
   syncBusy();
 }
 
@@ -1088,6 +1118,21 @@ async function refreshDaemon() {
     practice(true);
 }
 
+// Check before writing config and again just before replacing the recovery list.
+function removalGuard(selected, forget) {
+  const removed = ui.savedPackages.filter((id) => !selected.includes(id));
+  if (!removed.length) return "";
+  const locked = shq(DIR + "/locked"), unlocking = shq(DIR + "/unlocking");
+  // The CLI leaves unlocking on partial failure. Allow only acknowledged failures
+  // and excluded apps the same attempt explicitly reported as restored.
+  const partial = forget.length && removed.every(
+    (id) => forget.includes(id) || (ui.excluded.has(id) && unlockResults.get(id) === "restored"),
+  );
+  return partial
+    ? `( [ -f ${unlocking} ] || [ ! -e ${locked} ] )`
+    : `[ ! -e ${locked} ] && [ ! -e ${unlocking} ]`;
+}
+
 async function save() {
   if (!configReady || !packagesReady) return toast("Load settings and apps before saving.");
   if (active || saving || toggling || ck) return;
@@ -1101,21 +1146,33 @@ async function save() {
   }
   if (invalidNumber()) return toast("Check the number outlined in red.");
   if (d.apps.length > 256) return toast("Select up to 256 apps.");
+  if (needsRoleConfirmation() && !$("#acceptRoles").checked)
+    return toast("Check your selection for default apps before saving.");
+  const forget = failedRemovals();
+  if (forget.length && !$("#acceptForget").checked) return toast("Confirm removal from recovery first.");
+  const guard = removalGuard(d.apps, forget);
   saving = true;
   syncBusy();
   try {
+    if (guard && (await sh(guard)).errno !== 0)
+      return toast(forget.length ? "Retry Unlock now or remove only failed apps." : "Unlock before removing apps, then save again.");
     const config = buildConfig(d);
     if (!(await writeFile(CFG, config))) return toast("Save incomplete. Check root permissions and retry.");
     disk = parseConfig(config);
     pendingReload = true;
-    if (!(await writeFile(PKG, d.apps.join("\n") + "\n")))
-      return toast("Save incomplete. Check root permissions and retry.");
+    if (!(await writeFile(PKG, d.apps.join("\n") + "\n", guard)))
+      return toast(guard ? "Save incomplete. Unlock and retry." : "Save incomplete. Check root permissions and retry.");
     S.saved = d;
+    ui.savedPackages = d.apps;
+    unlockResults.clear();
+    $("#acceptForget").checked = false;
+    ui.excluded.clear();
     if (!d.remind && S.dead) await cancelNotice("combo");
     if ((await sh(RELOAD)).errno)
       return toast("Saved to disk, but failed to signal daemon. Retry Save & apply.");
     pendingReload = false;
     ui.settled = null;
+    if (forget.length) return toast("Saved. Tap Unlock now again to finish recovery.");
     toast(
       dirty()
         ? "Saved. Newer edits are still drafts."
@@ -1138,13 +1195,33 @@ async function loadLog() {
   $("#log").scrollTop = 1e6;
 }
 async function debugLock() {
+  unlockResults.clear();
   const r = await sh("lockem lock");
   toast(r.errno ? "Couldn’t request lock. Check daemon status." : "Lock requested.");
   await refreshDaemon();
 }
 async function debugUnlock() {
-  const r = await sh("lockem unlock");
-  toast(r.errno ? "Unlock incomplete. Check the log and retry." : "Unlocked all packages.");
+  if (saving || active || toggling) return;
+  saving = true;
+  syncBusy();
+  unlockResults.clear();
+  $("#acceptForget").checked = false;
+  try {
+    const r = await sh("lockem unlock");
+    if (!r.errno) return toast("Unlocked all packages.");
+    for (const line of r.stdout.split(/\r?\n/)) {
+      const match = /^(FAILED unlock|unlocked): ([A-Za-z0-9._]+)$/.exec(line);
+      if (match && ui.savedPackages?.includes(match[2]))
+        unlockResults.set(match[2], match[1] === "unlocked" ? "restored" : "failed");
+    }
+    toast([...unlockResults.values()].includes("failed")
+      ? "Unlock incomplete. Retry or deselect failed apps to remove them from recovery."
+      : "Unlock incomplete. Check the log and retry.");
+  } finally {
+    saving = false;
+    syncApps();
+    syncSave();
+  }
 }
 
 const comboOf = (b) => b.closest("[data-combo]").dataset.combo;
@@ -1200,6 +1277,8 @@ const DO = {
     await loadLog();
   },
   discard() {
+    ui.cleanupDismissed = true;
+    $("#acceptForget").checked = false;
     S.draft = clone(S.saved);
     ui.settled = null;
     syncSettings();
@@ -1214,11 +1293,6 @@ app.addEventListener("click", (e) => {
     return toast(
       active ? "Stop recording first." : !S.on ? "Turn on locking first." : "Action unavailable right now.",
     );
-  }
-  const remove = t.closest("[data-remove-app]");
-  if (remove) {
-    selectApp(remove.dataset.removeApp, false);
-    return syncApps();
   }
   const b = t.closest("[data-do]");
   if (b) return DO[b.dataset.do](b);
@@ -1255,6 +1329,7 @@ function edit(i) {
 app.addEventListener("change", (e) => {
   if (!configReady) return;
   const i = e.target;
+  if (i.id === "acceptRoles" || i.id === "acceptForget") return syncBusy();
   if (i.id === "master") return setLocking(i.checked);
   if (i.id === "showSystem") {
     ui.system = i.checked;

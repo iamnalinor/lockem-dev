@@ -73,14 +73,17 @@ What keeps it safe to run:
 - **It only listens** to your buttons in normal use (it takes them over only while you're
   recording or practicing a combo), so it can't get stuck intercepting your presses; if the service
   crashes, the feature just stops until the next restart.
-- A fixed blocklist protects core packages. On each lock, the daemon also checks the
-  active launcher, keyboard and default dialer. If a role is unavailable it logs a
-  warning and continues with the remaining protections. VPN apps are selectable.
+- The WebUI excludes core Android packages and the launcher and dialer it can
+  identify when loading the list. If either role is unknown, the WebUI asks
+  you to check your selection before saving new apps. Keyboards and VPN apps
+  are selectable.
+  The daemon trusts the saved list, even after a change of defaults.
   The WebUI requires confirmation for system apps and root managers.
 
 > Under the hood: lock runs `pm disable` (falling back to `pm disable-user`) + `pm hide` +
 > `am force-stop --user 0` per app; unlock runs `pm unhide` + `pm enable`. Hidden state lives in
-> `package-restrictions.xml` and persists across reboots on its own. More detail is in
+> `package-restrictions.xml`. Rebooting before Android finishes writing that file
+> can lose recent changes. More detail is in
 > [docs/RISKS.md](docs/RISKS.md) and [docs/TESTING.md](docs/TESTING.md).
 
 ### Combos are recipes
@@ -157,15 +160,19 @@ Changing the switch leaves unsaved edits alone.
 Pick the apps to hide, record the lock/unlock combos (or build them by hand without
 pressing anything), toggle options, then **Save & apply**. Record only changes the
 draft. Refresh reads the saved list when there are no edits. Refresh and Show system
-apps preserve unsaved checks. **Protected** rows explain which system apps and active
-roles lockem skips. A previously selected app that becomes protected stays listed
-for recovery until you explicitly remove it. Use distinct combos of
+apps preserve unsaved checks except entries the WebUI now excludes. After changing
+the launcher or dialer, refresh the list and save your changes. Use distinct combos of
 up to 32 actions, at most 256 packages and up to 511 UTF-8 bytes per custom command.
 
 **Unlock first before removing apps from the list.** `packages.list` is the only
 source for recovery. Unlock unhides and enables every listed package, even those
-disabled before lock. Removing a hidden app leaves it outside recovery until you
-add it back. If a package read fails, refresh the list before saving.
+disabled before lock. The WebUI normally blocks removals until unlock succeeds.
+If a package read fails, refresh the list before saving.
+
+If **Unlock now** repeatedly fails for an app, check the log first. To give up
+recovery for that app, deselect it, confirm the listed package names and tap
+**Save & apply**. **The removed apps may stay hidden.** Tap **Unlock now**
+again to finish recovery for the remaining apps.
 
 The strip shows button presses as you record or practice. **Options → Where your
 buttons are** changes the drawing immediately and remembers the choice in this
