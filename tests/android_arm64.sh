@@ -29,6 +29,7 @@ fi
 image=$(tar -C root -cf - . | docker import -)
 echo hold_ms=725 > data/config
 echo org.example.demo > data/packages.list
+# After reading config, the input_open retry loop checks this flag before sleeping.
 touch data/disable
 timeout 15 docker run --rm --network none --read-only --cap-drop=ALL \
   --user "$(id -u):$(id -g)" -v "$tmp/data:/data/adb/lockem" "$image" "${cmd[@]}"

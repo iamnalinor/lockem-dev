@@ -7,14 +7,19 @@ previous=$(realpath "${1:?published module ZIP required}")
 candidate=$(realpath "${2:?candidate module ZIP required}")
 ramdisk="${ANDROID_HOME:?}/system-images/android-34/default/x86_64/ramdisk.img"
 test -s "$ramdisk"
+# sdkmanager installs adb here even when the runner does not add it to PATH.
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
+test -x "$ANDROID_HOME/platform-tools/adb" || fail "SDK platform-tools/adb is missing"
 port=5582
 export ANDROID_SERIAL="emulator-$port"
-if adb devices | grep -q "^${ANDROID_SERIAL}[[:space:]]"; then fail "port $port already in use"; fi
+devices=$(adb devices)
+if grep -q "^${ANDROID_SERIAL}[[:space:]]" <<< "$devices"; then fail "port $port already in use"; fi
 work=$(mktemp -d)
 export ANDROID_AVD_HOME="$work/avd"
 emu_pid=
 finish() {
   local rc=$?
+  trap - ERR
   set +e
   if (( rc )); then
     tail -40 "$work/emulator.log"
