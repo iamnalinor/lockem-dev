@@ -55,8 +55,10 @@ adversary.
   enabled so the adb recovery route below still works.
 
 **Unlock first before removing apps from the list.** Unlock enables every entry in
-`packages.list` regardless of its prior state. Removing an entry before restoring it
-can strand the app. Add it back and retry Unlock. A failed `settings get` prevents a
+`packages.list` regardless of its prior state. The WebUI checks for `locked` and
+`unlocking` before dropping entries. This check is separate from the daemon’s
+lock operation. Avoid starting a lock during a save. If a manual edit removes a
+hidden app, add it back and retry Unlock. A failed `settings get` prevents a
 Developer Options change. Failed restores keep `state` for another attempt.
 
 Only the WebUI filters core packages and the active launcher and dialer when

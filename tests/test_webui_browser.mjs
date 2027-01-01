@@ -163,6 +163,10 @@ async function exercise(page) {
   }
 
   const before = await page.evaluate(() => mock.reloads);
+  assert(await el("#roleWarning").isVisible());
+  assert(await button("Save & apply").isDisabled());
+  assert.equal(await page.evaluate(() => mock.files["packages.list"]), "");
+  await el("#acceptRoles").check();
   await button("Save & apply").click();
   await el("#saveBar").waitFor({ state: "hidden" });
   const saved = await page.evaluate(() => mock);

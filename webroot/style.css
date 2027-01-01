@@ -264,6 +264,8 @@ label.row{cursor:pointer}
 .save{padding:10px var(--side) calc(12px + env(safe-area-inset-bottom));background:var(--bar);color:var(--bar-ink)}
 .save p{font-size:13.5px;color:var(--bar-ink2);margin-bottom:9px}
 .save p b{color:var(--bar-ink);font-weight:650}
+#roleWarning{display:flex;align-items:center;gap:10px;font-size:13.5px;min-height:44px;margin-bottom:9px}
+#acceptRoles{width:20px;height:20px;flex:none}
 .save div{display:flex;gap:8px}
 .save .btn{flex:1;background:var(--bar-ink);color:#1B2822}
 .save .btn.quiet{flex:none;background:transparent;color:var(--bar-ink);box-shadow:inset 0 0 0 1px var(--bar-ink2)}

@@ -87,14 +87,14 @@ function b64(str) {
 function shq(s) {
   return "'" + String(s).replace(/'/g, "'\\''") + "'";
 }
-async function writeFile(path, content) {
+async function writeFile(path, content, guard = "") {
   // base64 payload is [A-Za-z0-9+/=] only, safe to pass unquoted.
   // Write to a temp file and rename, so a crash mid-write can't truncate the
   // real file (a half-written packages.list would silently drop apps on unlock).
   const tmp = path + ".ui.tmp";
-  const r = await sh(
-    "echo " + b64(content) + " | base64 -d > " + shq(tmp) + " && mv -f " + shq(tmp) + " " + shq(path),
-  );
+  const write = `echo ${b64(content)} | base64 -d > ${shq(tmp)}`;
+  const rename = `mv -f ${shq(tmp)} ${shq(path)}`;
+  const r = await sh([write, guard, rename].filter(Boolean).join(" && "));
   return r.errno === 0;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -299,6 +299,9 @@ function openSettings() {
   syncSettings();
   scroller.scrollTop = 0;
 }
+function needsRoleConfirmation() {
+  return !!ui.roleWarning && S.draft.apps.some((id) => !ui.savedPackages.includes(id));
+}
 function syncBusy() {
   const off = !configReady || S.err || S.nobridge;
   const busy = saving || toggling || !!active;
@@ -309,7 +312,8 @@ function syncBusy() {
   $("[data-do=lockNow]").setAttribute("aria-disabled", busy || S.dead || !S.on);
   $("[data-do=unlockNow]").setAttribute("aria-disabled", busy);
   $("#saveBtn").disabled =
-    off || busy || !packagesReady || !S.draft.lock.length || !S.draft.unlock.length || invalidNumber();
+    off || busy || !packagesReady || !S.draft.lock.length || !S.draft.unlock.length || invalidNumber() ||
+    (needsRoleConfirmation() && !$("#acceptRoles").checked);
   $("[data-do=discard]").disabled = saving || pendingReload;
   $("[data-do=refreshApps]").disabled = saving;
   $("#showSystem").disabled = saving;
@@ -467,7 +471,10 @@ async function protectedPackages() {
       "telecom get-default-dialer",
     ),
   ]);
-  return new Set([...BLOCKLIST, ...home, ...dialer]);
+  const missing = [];
+  if (!home.length) missing.push("launcher");
+  if (!dialer.length) missing.push("dialer");
+  return { excluded: new Set([...BLOCKLIST, ...home, ...dialer]), missing };
 }
 
 function hasPrivateSpace(dump) {
@@ -533,7 +540,14 @@ async function loadPackages(refresh = false) {
     ),
   ];
   // Keep hidden apps and drafts, excluding packages now reserved by Android.
-  const allowed = (id) => !protectedApps.has(id);
+  const allowed = (id) => !protectedApps.excluded.has(id);
+  ui.roleWarning = protectedApps.missing.length
+    ? "Lockem couldn’t identify the default " + protectedApps.missing.join(" or ") + ". I’ve checked my selection."
+    : "";
+  $("#roleMessage").textContent = ui.roleWarning;
+  $("#acceptRoles").checked = false;
+  // Unlock reads the unfiltered file, even after Discard resets the visible draft.
+  ui.savedPackages = saved;
   if (!ui.appsLoaded || !dirty()) {
     S.saved.apps = saved;
     S.draft.apps = [...saved];
@@ -643,6 +657,7 @@ function selectApp(id, checked) {
       return false;
     }
   }
+  $("#acceptRoles").checked = false;
   const draftSelected = new Set(S.draft.apps);
   if (checked) draftSelected.add(id);
   else draftSelected.delete(id);
@@ -676,15 +691,18 @@ function syncSave() {
   const empty = ["lock", "unlock"].find((k) => !S.draft[k].length),
     bad = invalidNumber();
   $("#saveBar").hidden = view !== "set" || !!ui.rec || (!dirty() && !ui.excluded) || S.err || S.nobridge;
-  $("#saveText").innerHTML = pendingReload
-    ? "<b>Save incomplete.</b> Retry Save &amp; apply."
+  const [title, detail] = pendingReload
+    ? ["Save incomplete.", "Retry Save & apply."]
     : empty
-      ? `<b>Your ${empty} combo is empty.</b> Add one before saving.`
+      ? [`Your ${empty} combo is empty.`, "Add one before saving."]
       : bad
-        ? "<b>Check the number outlined in red.</b>"
+        ? ["Check the number outlined in red.", ""]
         : ui.excluded
-          ? "Unlock first. Saving will remove protected apps from the saved list."
-          : "<b>Unsaved changes.</b> Not applied until you save.";
+          ? ["Unlock first.", "Saving will remove protected apps from the saved list."]
+          : ["Unsaved changes.", "Not applied until you save."];
+  $("#roleWarning").hidden = !needsRoleConfirmation();
+  $("#saveTitle").textContent = title;
+  $("#saveDetail").textContent = detail;
   syncBusy();
 }
 
@@ -1095,16 +1113,25 @@ async function save() {
   }
   if (invalidNumber()) return toast("Check the number outlined in red.");
   if (d.apps.length > 256) return toast("Select up to 256 apps.");
+  if (needsRoleConfirmation() && !$("#acceptRoles").checked)
+    return toast("Check your selection for default apps before saving.");
+  // The CLI moves locked to unlocking until it finishes restoring every app.
+  // Check before editing config and again just before replacing the recovery list.
+  const guard = ui.savedPackages.some((id) => !d.apps.includes(id))
+    ? "[ ! -e " + shq(DIR + "/locked") + " ] && [ ! -e " + shq(DIR + "/unlocking") + " ]"
+    : "";
   saving = true;
   syncBusy();
   try {
+    if (guard && (await sh(guard)).errno !== 0) return toast("Unlock before removing apps, then save again.");
     const config = buildConfig(d);
     if (!(await writeFile(CFG, config))) return toast("Save incomplete. Check root permissions and retry.");
     disk = parseConfig(config);
     pendingReload = true;
-    if (!(await writeFile(PKG, d.apps.join("\n") + "\n")))
-      return toast("Save incomplete. Check root permissions and retry.");
+    if (!(await writeFile(PKG, d.apps.join("\n") + "\n", guard)))
+      return toast(guard ? "Save incomplete. Unlock and retry." : "Save incomplete. Check root permissions and retry.");
     S.saved = d;
+    ui.savedPackages = d.apps;
     ui.excluded = false;
     if (!d.remind && S.dead) await cancelNotice("combo");
     if ((await sh(RELOAD)).errno)
@@ -1246,6 +1273,7 @@ function edit(i) {
 app.addEventListener("change", (e) => {
   if (!configReady) return;
   const i = e.target;
+  if (i.id === "acceptRoles") return syncBusy();
   if (i.id === "master") return setLocking(i.checked);
   if (i.id === "showSystem") {
     ui.system = i.checked;

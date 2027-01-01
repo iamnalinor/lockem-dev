@@ -258,7 +258,9 @@ Settings → Apps → See all on A17.
    stays unchanged until **Save & apply**. Toggle Show system apps and refresh.
    Check the draft, system-app confirmation and duplicate-combo rejection, then save.
 3. Lock combo → target apps vanish from the drawer / Settings / recents; options fired.
-4. Unlock combo → everything returns.
+4. Deselect a hidden app and try to save. Check that the WebUI asks you to
+   unlock and leaves `packages.list` intact. Use the unlock combo and check that
+   everything returns. Retry the save, verify the removal, then reselect and save.
 5. Reboot while locked → apps stay hidden **on their own** (flags persist); the daemon
    starts; lock is **not** re-applied.
 6. Verify `lockemd` is absent before the first user 0 PIN unlock (BFU). After

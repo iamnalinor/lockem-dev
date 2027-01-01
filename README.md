@@ -74,7 +74,9 @@ What keeps it safe to run:
   recording or practicing a combo), so it can't get stuck intercepting your presses; if the service
   crashes, the feature just stops until the next restart.
 - The WebUI excludes core Android packages and the launcher and dialer it can
-  identify when loading the list. Keyboards and VPN apps are selectable.
+  identify when loading the list. If either role is unknown, the WebUI asks
+  you to check your selection before saving new apps. Keyboards and VPN apps
+  are selectable.
   The daemon trusts the saved list, even after a change of defaults.
   The WebUI requires confirmation for system apps and root managers.
 
@@ -164,8 +166,9 @@ up to 32 actions, at most 256 packages and up to 511 UTF-8 bytes per custom comm
 
 **Unlock first before removing apps from the list.** `packages.list` is the only
 source for recovery. Unlock unhides and enables every listed package, even those
-disabled before lock. Removing a hidden app leaves it outside recovery until you
-add it back. If a package read fails, refresh the list before saving.
+disabled before lock. While a lock or recovery is pending, the WebUI blocks
+removals, including automatic removal of newly excluded apps. Unlock and retry
+**Save & apply**. If a package read fails, refresh the list before saving.
 
 The strip shows button presses as you record or practice. **Options → Where your
 buttons are** changes the drawing immediately and remembers the choice in this
