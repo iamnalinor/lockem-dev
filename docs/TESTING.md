@@ -109,6 +109,8 @@ Both jobs run whenever the Android matrix runs, including reduced runs.
   runner in an isolated container with Android 9's linker and Bionic libraries.
   It checks configuration parsing and shutdown via the disable flag. Android
   system services, evdev and the full boot sequence run in the x86_64 jobs.
+  The startup test sends TERM after 15 seconds and kills a stuck Docker client
+  5 seconds later. Cleanup uses the container ID to remove a surviving process.
   Local x86_64 reproduction uses `qemu-aarch64-static` with the same Android image.
 
 ### CI runtime coverage

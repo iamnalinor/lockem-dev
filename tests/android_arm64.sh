@@ -7,6 +7,9 @@ system=$(realpath "${2:?Android 9 ARM64 system image required}")
 tmp=$(mktemp -d)
 image=
 cleanup() {
+  # A killed Docker client can leave PID 1 running. Remove only our container.
+  set +e
+  if [[ -s $tmp/cid ]]; then docker rm -f "$(<"$tmp/cid")" >/dev/null 2>&1; fi
   if [[ -n $image ]]; then docker image rm "$image" >/dev/null; fi
   rm -rf "$tmp"
 }
@@ -31,7 +34,7 @@ echo hold_ms=725 > data/config
 echo org.example.demo > data/packages.list
 # After reading config, the input_open retry loop checks this flag before sleeping.
 touch data/disable
-timeout 15 docker run --rm --network none --read-only --cap-drop=ALL \
+timeout -k 5 15 docker run --cidfile "$tmp/cid" --rm --network none --read-only --cap-drop=ALL \
   --user "$(id -u):$(id -g)" -v "$tmp/data:/data/adb/lockem" "$image" "${cmd[@]}"
 grep -F 'config: 1 pkgs, hold_ms=725' data/lockem.log
 echo 'PASS: packaged ARM64 daemon loaded config and honored disable'
