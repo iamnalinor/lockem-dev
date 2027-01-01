@@ -25,6 +25,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate Magisk update metadata
+        shell: python
+        run: |
+          import json
+          from pathlib import Path
+
+          props = dict(line.split("=", 1) for line in Path("module.prop").read_text().splitlines()
+                       if "=" in line and not line.startswith("#"))
+          raw = "https://raw.githubusercontent.com/iamnalinor/lockem-dev/main"
+          version = props["version"]
+          update = json.loads(Path("update.json").read_text())
+          if props.get("updateJson") != f"{raw}/update.json":
+              raise SystemExit("Incorrect module.prop updateJson")
+          if type(update.get("versionCode")) is not int or update["versionCode"] != int(props["versionCode"]):
+              raise SystemExit("Expected an integer versionCode matching module.prop")
+          if update.get("version") != version or update.get("zipUrl") != (
+              f"https://github.com/iamnalinor/lockem-dev/releases/download/{version}/lockem-{version}.zip"
+          ):
+              raise SystemExit("Incorrect update.json version or release URL")
+          if update.get("changelog") != f"{raw}/CHANGELOG.md":
+              raise SystemExit("Missing or incorrect Magisk changelog URL")
+          if not Path("CHANGELOG.md").read_text().startswith(f"## {version}\n"):
+              raise SystemExit("Add the current version to the top of CHANGELOG.md")
       - name: Install linters
         run: sudo apt-get update && sudo apt-get install -y cppcheck shellcheck clang-format
       - name: clang-format

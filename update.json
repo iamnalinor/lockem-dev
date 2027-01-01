@@ -1,5 +1,6 @@
 {
   "version": "v0.3.0",
   "versionCode": 6,
-  "zipUrl": "https://github.com/iamnalinor/lockem-dev/releases/download/v0.3.0/lockem-v0.3.0.zip"
+  "zipUrl": "https://github.com/iamnalinor/lockem-dev/releases/download/v0.3.0/lockem-v0.3.0.zip",
+  "changelog": "https://raw.githubusercontent.com/iamnalinor/lockem-dev/main/CHANGELOG.md"
 }
