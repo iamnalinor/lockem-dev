@@ -406,51 +406,9 @@ static void do_lockdown(void) {
                            "STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN");
 }
 
-static int role_packages(const char *cmd, char *holders) {
-    char out[ROLE_LIST_SIZE];
-    if (run_capture(cmd, out, sizeof(out))) return 0;
-    /* Ignore resolve-activity metadata. Some ROMs separate holders with commas,
-       others with newlines. Normalization can only shorten the captured string. */
-    char *save = NULL;
-    size_t used = 0;
-    for (char *name = strtok_r(out, ",\r\n", &save); name; name = strtok_r(NULL, ",\r\n", &save)) {
-        name += strspn(name, " \t");
-        name[strcspn(name, "/")] = 0;
-        size_t n = strlen(name);
-        while (n && (name[n - 1] == ' ' || name[n - 1] == '\t')) name[--n] = 0;
-        if (!pkg_valid(name) || !strcmp(name, "null") || n >= 160) continue;
-        if (used) holders[used++] = ',';
-        memcpy(holders + used, name, n);
-        used += n;
-    }
-    holders[used] = 0;
-    return used > 0;
-}
-
-static void load_roles(roles_t *r) {
-    if (!role_packages(
-            "exec timeout 15 cmd role get-role-holders --user 0 android.app.role.HOME 2>/dev/null",
-            r->home) &&
-        !role_packages(
-            "exec timeout 15 pm resolve-activity --brief --user 0 -a android.intent.action.MAIN "
-            "-c android.intent.category.HOME 2>/dev/null",
-            r->home))
-        log_msg("WARNING: cannot determine active launcher");
-    if (!role_packages(
-            "exec timeout 15 settings --user 0 get secure default_input_method 2>/dev/null",
-            r->ime))
-        log_msg("WARNING: cannot determine active keyboard");
-    if (!role_packages("exec timeout 15 cmd role get-role-holders --user 0 android.app.role.DIALER "
-                       "2>/dev/null",
-                       r->dialer) &&
-        !role_packages("exec timeout 15 cmd telecom get-default-dialer 2>/dev/null", r->dialer) &&
-        !role_packages("exec timeout 15 telecom get-default-dialer 2>/dev/null", r->dialer))
-        log_msg("WARNING: cannot determine default dialer");
-}
-
-static int lock_one(const roles_t *roles, const char *pkg) {
-    if (!pkg_valid(pkg) || pkg_blocked(pkg) || pkg_critical(pkg, roles)) {
-        log_msg("skip invalid or protected pkg: %s", pkg);
+static int lock_one(const char *pkg) {
+    if (!pkg_valid(pkg)) {
+        log_msg("skip invalid pkg name");
         return 0;
     }
     /* DISABLED vs DISABLED_USER for user 0. Some ROMs reject the former. */
@@ -493,10 +451,8 @@ int act_lock(const config_t *c) {
     struct stat created, current;
     int failed = fstat(fd, &created) != 0;
     log_msg("LOCK (%d pkgs)", c->npkgs);
-    roles_t roles = {0};
-    if (c->npkgs) load_roles(&roles);
     for (int i = 0; i < c->npkgs && !stop_requested(); i++)
-        if (lock_one(&roles, c->pkgs[i])) failed = 1;
+        if (lock_one(c->pkgs[i])) failed = 1;
     if (!stop_requested() && c->opt_disable_devopts) {
         if (save_devopts_prev())
             run_logged("disable devopts",

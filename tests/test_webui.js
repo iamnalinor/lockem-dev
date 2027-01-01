@@ -291,13 +291,13 @@ async function main() {
     assert.equal(get("#app").dataset.chassis, l === "auto" ? "split" : l);
     assert(!run("dirty()"));
   }
-  assert.match(rows("apps"), /Show 2 more/);
+  assert.match(rows("apps"), /Show 3 more/);
   assert.match(rows("apps"), /data-app="app.hidden" checked/);
   get("#app").events.input({ target: { id: "search", value: "vpn" } });
   assert.match(rows("apps"), /app.vpn/);
   assert.doesNotMatch(rows("apps"), /Show .* more/);
   run("ui.query='';ui.open.apps=true;syncApps()");
-  for (const name of ["app.home", "app.home2", "app.ime", "app.dialer", "com.android.settings"]) {
+  for (const name of ["app.home", "app.home2", "app.dialer", "com.android.settings"]) {
     assert.doesNotMatch(rows("apps"), new RegExp('data-app="' + name + '"'));
     select(name);
     assert(!has(name));
@@ -305,12 +305,11 @@ async function main() {
   assert.doesNotMatch(rows("apps"), /protected/);
   select("com.topjohnwu.magisk");
   assert(!has("com.topjohnwu.magisk"));
-  const pkgSource = fs.readFileSync(path.join(__dirname, "../src/pkgname.c"), "utf8");
-  const blocklist = pkgSource
-    .match(/BLOCKLIST\[\]\s*=\s*\{([^}]+)\}/)[1]
-    .match(/"[^"]+"/g)
-    .map((s) => JSON.parse(s));
-  assert.deepEqual(Array.from(run("BLOCKLIST")).sort(), blocklist.sort());
+  assert(!commands.some((cmd) => cmd.includes("default_input_method")));
+  assert.match(rows("apps"), /data-app="app.ime"/);
+  select("app.ime");
+  assert(has("app.ime"));
+  select("app.ime", false);
   fail = "get-role-holders";
   diskList = "app.two\n";
   await click("refreshApps");
@@ -321,16 +320,27 @@ async function main() {
   await click("refreshApps");
   assert.doesNotMatch(rows("apps"), /data-app="app.one"/);
   fail = null;
-  diskList = "app.hidden\napp.ime\n";
+  const excluded = [
+    "app.home", "app.dialer", "android", "com.android.systemui", "com.android.settings",
+    "com.android.launcher3", "com.google.android.apps.nexuslauncher", "com.google.android.gms",
+    "com.android.phone", "com.android.shell",
+  ];
+  diskList = ["app.hidden", "app.ime", ...excluded].join("\n") + "\n";
   await click("refreshApps");
-  assert.match(rows("apps"), /data-remove-app="app.ime"/);
-  assert.match(rows("apps"), /protected/);
-  select("app.ime", false);
-  run("syncApps()");
-  assert.doesNotMatch(rows("apps"), /data-app="app.ime"/);
+  assert.match(rows("apps"), /data-app="app.ime" checked/);
+  for (const id of excluded) {
+    assert(!rows("apps").includes('data-app="' + id + '"'));
+    select(id);
+    assert(!has(id));
+  }
+  assert(!get("#saveBar").hidden, "offer to clean the saved list even with no other edits");
+  await click("discard");
+  assert(get("#saveBar").hidden);
+  assert(!has("app.home") && !has("com.android.systemui"));
+  assert.equal(writes.length, 0);
   select("app.one");
   await click("refreshApps");
-  assert(has("app.one") && !has("app.ime"));
+  assert(has("app.one") && has("app.ime"));
   select("app.hidden", false);
   await change({ id: "showSystem", checked: true });
   assert(has("app.one") && !has("app.hidden"));
@@ -395,7 +405,7 @@ async function main() {
   assert.match(diskConfig, /^lock_saved_at=\d+$/m);
   assert.doesNotMatch(diskConfig, /^unlock_saved_at=/m);
   assert.equal(diskConfig.match(/^lock_saved_at=(.+)$/m)[1], writes[0].match(/^lock_saved_at=(.+)$/m)[1]);
-  assert.equal(diskList, "app.one\nsys.app\n");
+  assert.equal(diskList, "app.ime\napp.one\nsys.app\n");
   assert.equal(paused, "boot_escape");
   assert(!get("#noteBoot").hidden && get("#saveBar").hidden);
   await toggle(true);

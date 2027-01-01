@@ -146,10 +146,10 @@ shell_notifications() {
   wait_until tags_match 0 0
 }
 
-package_protection() {
+package_actions() {
   local app missing=com.lockem.nonexistent.smoke
   [[ -z $(device pm list packages --user 0 "$missing") ]]
-  write_packages "$missing" "${roles[@]}" "${apps[@]}"
+  write_packages "$missing" "${apps[@]}"
   write_config
   start_daemon
   post "$boot"
@@ -159,7 +159,6 @@ package_protection() {
   wait_until tags_match 0 0
   for app in "${roles[@]}"; do
     [[ $(package_state "$app") == "${original[$app]}" ]]
-    device grep -F "'skip invalid or protected pkg: $app'" "$log"
   done
   for app in "${apps[@]}"; do device grep -F "'] locked: $app'" "$log"; done
   cli_unlock "${apps[@]}"
@@ -526,7 +525,7 @@ logcat_privacy() {
 section environment_and_install
 section webui_contracts
 section shell_notifications
-section package_protection
+section package_actions
 section custom_actions
 section evdev_and_practice
 section boot_escape

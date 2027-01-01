@@ -30,11 +30,6 @@ static const char *FAKE_SH =
     "  'lockemd --notifications all')\n"
     "    [ -n \"$FAKE_CANCEL_SLEEP\" ] && sleep \"$FAKE_CANCEL_SLEEP\"\n"
     "    echo cancel-verified >> " CALLS ";;\n"
-    "  'cmd role get-role-holders --user 0 android.app.role.HOME') echo \"$FAKE_HOME\";;\n"
-    "  'cmd role get-role-holders --user 0 android.app.role.DIALER') echo \"$FAKE_DIALER\";;\n"
-    "  'cmd telecom get-default-dialer') echo \"$FAKE_TELECOM\";;\n"
-    "  'pm resolve-activity --brief --user 0 '*) echo \"$FAKE_RESOLVE\";;\n"
-    "  'settings --user 0 get secure default_input_method') echo \"$FAKE_IME\";;\n"
     "  'dumpsys power') echo \"$FAKE_POWER\";;\n"
     "  'cmd vibrator'*)\n"
     "    case \" $* \" in *\" $FAKE_CMD_REJECT \"*) [ -n \"$FAKE_CMD_REJECT\" ] && exit 1;; esac\n"
@@ -43,7 +38,6 @@ static const char *FAKE_SH =
     "  'settings get'*) echo \"${FAKE_DEVOPTS:-null}\";;\n"
     "  'pm disable '*) echo \"Package $2 new state: disabled\";;\n"
     "  'dumpsys user'*) echo \"$FAKE_USERS\";;\n"
-    "  'telecom get-default-dialer') echo \"$FAKE_LEGACY_DIALER\";;\n"
     "esac\n"
     "exit 0\n";
 
@@ -87,12 +81,6 @@ static void reset(void) {
     unsetenv("FAKE_DEVOPTS");
     unsetenv("FAKE_USERS");
     unsetenv("FAKE_FAIL");
-    unsetenv("FAKE_HOME");
-    unsetenv("FAKE_RESOLVE");
-    unsetenv("FAKE_IME");
-    unsetenv("FAKE_DIALER");
-    unsetenv("FAKE_TELECOM");
-    unsetenv("FAKE_LEGACY_DIALER");
     unsetenv("FAKE_POWER");
 }
 
@@ -228,14 +216,18 @@ static void test_marker_failure(void) {
     remove(LOCKED_FILE);
 }
 
-static void test_lock_skips_invalid_and_blocked_pkgs(void) {
+static void test_lock_uses_saved_packages_without_role_queries(void) {
     reset();
     config_t c = base_cfg();
     add_pkg(&c, "com.x;reboot");
+    add_pkg(&c, "com.ime");
     add_pkg(&c, "com.android.systemui");
     act_lock(&c);
     CHECK(strstr(calls(), "com.x") == NULL);
-    CHECK(strstr(calls(), "systemui") == NULL);
+    CHECK(pos("pm|hide|com.android.systemui") >= 0);
+    CHECK(pos("pm|hide|com.ime") >= 0);
+    CHECK(!strstr(calls(), "get-role-holders") && !strstr(calls(), "resolve-activity"));
+    CHECK(!strstr(calls(), "default_input_method") && !strstr(calls(), "get-default-dialer"));
 }
 
 static void test_unlock_restores_each_pkg(void) {
@@ -541,45 +533,6 @@ static void test_profile_isolation(void) {
     CHECK(!strstr(calls(), "stop-user"));
 }
 
-static void test_roles_and_fallback(void) {
-    reset();
-    config_t c = base_cfg();
-    add_pkg(&c, "com.home");
-    add_pkg(&c, "com.ime");
-    add_pkg(&c, "com.dialer");
-    add_pkg(&c, "com.vpn");
-    add_pkg(&c, "com.second");
-    add_pkg(&c, "com.calls");
-    setenv("FAKE_HOME", "com.home, com.second", 1);
-    setenv("FAKE_IME", "com.ime/.Service", 1);
-    setenv("FAKE_DIALER", "com.dialer\ncom.calls", 1);
-    act_lock(&c);
-    CHECK(!strstr(calls(), "com.home") && !strstr(calls(), "com.ime") &&
-          !strstr(calls(), "com.dialer"));
-    CHECK(!strstr(calls(), "com.second") && !strstr(calls(), "com.calls"));
-    CHECK(pos("pm|hide|com.vpn") >= 0);
-    reset();
-    setenv("FAKE_FAIL", "cmd role", 1);
-    setenv("FAKE_RESOLVE", "priority=0\ncom.home/.Launch", 1);
-    act_lock(&c);
-    CHECK(!strstr(calls(), "com.home"));
-    CHECK(pos("pm|hide|com.vpn") >= 0);
-    CHECK(file_has(LOG_FILE, "WARNING: cannot determine default dialer"));
-    clear_calls();
-    setenv("FAKE_TELECOM", "com.calls", 1);
-    act_lock(&c);
-    CHECK(pos("cmd|telecom|get-default-dialer") >= 0);
-    CHECK(pos("telecom|get-default-dialer") < 0);
-    CHECK(!strstr(calls(), "com.calls"));
-    clear_calls();
-    setenv("FAKE_TELECOM", "Unknown command: get-default-dialer", 1);
-    setenv("FAKE_LEGACY_DIALER", "diagnostic: com.vpn\ncom.calls", 1);
-    act_lock(&c);
-    CHECK(pos("telecom|get-default-dialer") > pos("cmd|telecom|get-default-dialer"));
-    CHECK(!strstr(calls(), "com.calls"));
-    CHECK(pos("pm|hide|com.vpn") >= 0);
-}
-
 static void test_devopts_errors_and_emergency(void) {
     reset();
     config_t c = base_cfg();
@@ -673,12 +626,11 @@ int main(void) {
     RUN(test_screen_probe);
     RUN(test_failed_pm);
     RUN(test_devopts_errors_and_emergency);
-    RUN(test_roles_and_fallback);
     RUN(test_profile_isolation);
     RUN(test_lock_hides_and_stops_each_pkg);
     RUN(test_notification_barrier);
     RUN(test_marker_failure);
-    RUN(test_lock_skips_invalid_and_blocked_pkgs);
+    RUN(test_lock_uses_saved_packages_without_role_queries);
     RUN(test_unlock_restores_each_pkg);
     RUN(test_lockdown_and_private_space);
     RUN(test_devopts_disabled_then_restored);

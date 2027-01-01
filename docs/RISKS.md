@@ -35,12 +35,9 @@ adversary.
 ## 2. Risks of installing the module
 
 - **It's a root module.** In general a misbehaving root module can break boot.
-  lockem is built specifically to avoid that: it never blocks boot, it restarts
-  its background service with backoff (and gives up if it keeps crashing so it
-  can't burn your battery), and it refuses to hide core system apps (Android
-  system, SystemUI, Settings, Google Play services, Phone). The
-  realistic risk of a bootloop is low — but you're still accepting the usual
-  risks of a rooted, bootloader-unlocked phone.
+  Lockem starts its daemon after boot and the first unlock. The supervisor
+  stops after eight rapid exits. This limits crash loops in the daemon.
+  The module still depends on Magisk mounts, SELinux and your ROM.
 - **Your combo and hidden list are plaintext.** See section 1. Don't treat lockem
   as a vault.
 - **Lockdown on lock** is off on new installs. Upgrades keep your choice.
@@ -52,7 +49,7 @@ adversary.
   root if you know exactly what the command does. Prefer the safer `shell` option.
 - **App hiding is aggressive.** lockem fully disables each hidden app so it
   disappears from Settings → Apps entirely (not just from the launcher); unlocking
-  re-enables it. Don't add system or critical apps — lockem blocks the obvious
+  re-enables it. Don't add system or critical apps — the WebUI excludes the obvious
   ones and makes you explicitly confirm before selecting a system/Magisk app.
 - **Hiding Developer Options keeps adb on.** lockem deliberately leaves adb
   enabled so the adb recovery route below still works.
@@ -62,9 +59,18 @@ adversary.
 can strand the app. Add it back and retry Unlock. A failed `settings get` prevents a
 Developer Options change. Failed restores keep `state` for another attempt.
 
-The launcher, current keyboard and default dialer are protected when Android returns
-their identities. Missing roles produce warnings and leave the fixed blocklist in
-effect. VPN apps remain selectable. Force-stop targets user 0. Only an explicit
+Only the WebUI filters core packages and the active launcher and dialer when
+Android identifies them. The daemon accepts all syntactically valid package names
+in the saved list, including old entries and manual edits. Check your list before
+upgrading. A change of defaults takes effect in the picker on refresh. Existing
+entries on disk change only when you save. Hiding your only keyboard may leave
+you unable to type. VPN apps are selectable.
+
+Android writes package restrictions asynchronously. A reboot immediately after
+a lock or unlock can leave the prior package state on disk even when the Lockem
+marker changed. Verify the actual app state after such a restart.
+
+Force-stop targets user 0. Only an explicit
 `android.os.usertype.profile.PRIVATE` profile belonging to user 0 is stopped.
 With auto-lock enabled, Lockem checks power every 15 seconds, about 500 ms
 after Power is released, and at the sleep timeout. It can miss a short sleep

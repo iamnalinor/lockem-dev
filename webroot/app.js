@@ -431,8 +431,7 @@ async function resolveLabels(names) {
   return labels;
 }
 
-// Kept in sync with src/pkgname.c by tests/test_webui.js. The daemon checks
-// roles again when locking because the user can change defaults at any time.
+// The daemon acts on the saved list without resolving roles at lock time.
 const BLOCKLIST = new Set([
   "android",
   "com.android.systemui",
@@ -457,23 +456,18 @@ async function rolePackages(command, ...fallbacks) {
 }
 
 async function protectedPackages() {
-  const [home, keyboard, dialer] = await Promise.all([
+  const [home, dialer] = await Promise.all([
     rolePackages(
       "cmd role get-role-holders --user 0 android.app.role.HOME",
       "pm resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME",
     ),
-    rolePackages("settings --user 0 get secure default_input_method"),
     rolePackages(
       "cmd role get-role-holders --user 0 android.app.role.DIALER",
       "cmd telecom get-default-dialer",
       "telecom get-default-dialer",
     ),
   ]);
-  const roles = new Map(Array.from(BLOCKLIST, (name) => [name, "core Android"]));
-  home.forEach((name) => roles.set(name, "your launcher"));
-  keyboard.forEach((name) => roles.set(name, "your keyboard"));
-  dialer.forEach((name) => roles.set(name, "your dialer"));
-  return roles;
+  return new Set([...BLOCKLIST, ...home, ...dialer]);
 }
 
 function hasPrivateSpace(dump) {
@@ -538,26 +532,28 @@ async function loadPackages(refresh = false) {
         .filter((s) => s && s[0] !== "#"),
     ),
   ];
-  // Never drop hidden packages or the user's pending selections during a refresh.
+  // Keep hidden apps and drafts, excluding packages now reserved by Android.
+  const allowed = (id) => !protectedApps.has(id);
   if (!ui.appsLoaded || !dirty()) {
     S.saved.apps = saved;
     S.draft.apps = [...saved];
     ui.appsLoaded = true;
   }
-  const draftSelected = new Set(S.draft.apps);
-  const all = new Set([...packages(inst), ...draftSelected, ...S.saved.apps]);
+  ui.excluded = saved.some((id) => !allowed(id));
+  S.saved.apps = S.saved.apps.filter(allowed);
+  S.draft.apps = S.draft.apps.filter(allowed);
+  const all = new Set([...packages(inst), ...S.draft.apps, ...S.saved.apps]);
   packages(sys).forEach((id) => {
     systemPackages.add(id);
     all.add(id);
   });
   if (hidden) all.add(hidden);
-  const names = [...all].sort();
+  const names = [...all].filter(allowed).sort();
   const labels = await resolveLabels(names);
   if (sequence !== loadSequence) return;
   apps = names.map((id) => ({
     id,
     label: labels[id] || id,
-    why: protectedApps.get(id),
     group: MAGISK_PKGS.has(id) || hidden === id ? "magisk" : systemPackages.has(id) ? "system" : "apps",
   }));
   packagesReady = true;
@@ -581,12 +577,9 @@ const iconColors = [
 function appRow(a) {
   const checked = S.draft.apps.includes(a.id);
   const color = iconColors[a.label.codePointAt(0) % iconColors.length];
-  const tag = a.why ? "div" : "label";
-  const remove =
-    a.why && checked ? `<button class="link" data-remove-app="${esc(a.id)}">Remove</button>` : "";
-  return `<${tag} class="app${a.why ? " protected" : ""}"><input type="checkbox" class="box" data-app="${esc(a.id)}" ${checked ? "checked" : ""} ${a.why ? "disabled" : ""} aria-label="${esc(a.label)}">
+  return `<label class="app"><input type="checkbox" class="box" data-app="${esc(a.id)}" ${checked ? "checked" : ""} aria-label="${esc(a.label)}">
     <span class="app-icon" style="background:${color}" aria-hidden="true">${esc(Array.from(a.label)[0].toUpperCase())}</span>
-    <span><span class="app-name">${esc(a.label)}</span>${a.label === a.id ? "" : `<span class="app-id">${esc(a.id)}</span>`}</span>${a.why ? `<span class="app-why"><b>protected</b>${a.why}${remove}</span>` : ""}</${tag}>`;
+    <span><span class="app-name">${esc(a.label)}</span>${a.label === a.id ? "" : `<span class="app-id">${esc(a.id)}</span>`}</span></label>`;
 }
 function syncApps() {
   const q = ui.query.trim().toLowerCase(),
@@ -598,7 +591,6 @@ function syncApps() {
       .filter(
         (a) =>
           a.group === g &&
-          (!a.why || S.draft.apps.includes(a.id)) &&
           (!q || (a.label + " " + a.id).toLowerCase().includes(q)),
       )
       .sort((a, b) => first(a) - first(b) || a.label.localeCompare(b.label));
@@ -634,7 +626,7 @@ function syncApps() {
 }
 function selectApp(id, checked) {
   const a = apps.find((p) => p.id === id);
-  if (!packagesReady || !a || (checked && a.why)) return false;
+  if (!packagesReady || !a) return false;
   if (checked && a.group !== "apps") {
     try {
       if (
@@ -683,14 +675,16 @@ function syncOptions() {
 function syncSave() {
   const empty = ["lock", "unlock"].find((k) => !S.draft[k].length),
     bad = invalidNumber();
-  $("#saveBar").hidden = view !== "set" || !!ui.rec || !dirty() || S.err || S.nobridge;
+  $("#saveBar").hidden = view !== "set" || !!ui.rec || (!dirty() && !ui.excluded) || S.err || S.nobridge;
   $("#saveText").innerHTML = pendingReload
     ? "<b>Save incomplete.</b> Retry Save &amp; apply."
     : empty
       ? `<b>Your ${empty} combo is empty.</b> Add one before saving.`
       : bad
         ? "<b>Check the number outlined in red.</b>"
-        : "<b>Unsaved changes.</b> Not applied until you save.";
+        : ui.excluded
+          ? "Unlock first. Saving will remove protected apps from the saved list."
+          : "<b>Unsaved changes.</b> Not applied until you save.";
   syncBusy();
 }
 
@@ -1111,6 +1105,7 @@ async function save() {
     if (!(await writeFile(PKG, d.apps.join("\n") + "\n")))
       return toast("Save incomplete. Check root permissions and retry.");
     S.saved = d;
+    ui.excluded = false;
     if (!d.remind && S.dead) await cancelNotice("combo");
     if ((await sh(RELOAD)).errno)
       return toast("Saved to disk, but failed to signal daemon. Retry Save & apply.");
@@ -1200,6 +1195,7 @@ const DO = {
     await loadLog();
   },
   discard() {
+    ui.excluded = false;
     S.draft = clone(S.saved);
     ui.settled = null;
     syncSettings();
@@ -1214,11 +1210,6 @@ app.addEventListener("click", (e) => {
     return toast(
       active ? "Stop recording first." : !S.on ? "Turn on locking first." : "Action unavailable right now.",
     );
-  }
-  const remove = t.closest("[data-remove-app]");
-  if (remove) {
-    selectApp(remove.dataset.removeApp, false);
-    return syncApps();
   }
   const b = t.closest("[data-do]");
   if (b) return DO[b.dataset.do](b);
