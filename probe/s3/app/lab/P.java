@@ -10,7 +10,7 @@ public class P extends ContentProvider {
  public boolean onCreate(){return true;}
  public Bundle call(String m,String arg,Bundle x){
   int uid=Binder.getCallingUid(),pid=Binder.getCallingPid();
-  L.log("provider "+m+" from uid="+uid+" pid="+pid+" package="+getCallingPackage()+" appPid="+Process.myPid());
+  L.log("provider "+m+" from uid="+uid+" pid="+pid+" package="+getCallingPackage()+" appPid="+android.os.Process.myPid());
   Bundle r=new Bundle();
   r.putInt("sawUid",uid);
   if(x==null)return r;

@@ -19,17 +19,17 @@ public class Helper {
     protected boolean onTransact(int c,Parcel d,Parcel r,int f){
      if(c!=1)return false;
      System.out.println("daemon binder got "+d.readString()+" from uid="+Binder.getCallingUid()+" pid="+Binder.getCallingPid());
-     r.writeString("pong from pid "+Process.myPid());return true;}});
+     r.writeString("pong from pid "+android.os.Process.myPid());return true;}});
    Bundle out=null;
    for(Method m:p.getClass().getMethods()){
     if(!m.getName().equals("call"))continue;
     Class<?>[] t=m.getParameterTypes();
     if(Build.VERSION.SDK_INT>=31&&t[0].getSimpleName().equals("AttributionSource"))
-     out=(Bundle)m.invoke(p,new AttributionSource.Builder(Process.myUid()).setPackageName("com.android.shell").build(),a[1],a[0],null,x);
+     out=(Bundle)m.invoke(p,new AttributionSource.Builder(android.os.Process.myUid()).setPackageName("com.android.shell").build(),a[1],a[0],null,x);
     else if(Build.VERSION.SDK_INT==30&&t.length==6)
      out=(Bundle)m.invoke(p,"com.android.shell",null,a[1],a[0],null,x);
    }
-   System.out.println("helper "+a[0]+" pid="+Process.myPid()+" result="+out);
+   System.out.println("helper "+a[0]+" pid="+android.os.Process.myPid()+" result="+out);
    if(a[0].equals("binder")){
     out.getBinder("app").linkToDeath(()->System.out.println("daemon noticed app death"),0);
     Thread.sleep(Long.parseLong(a[2])*1000);

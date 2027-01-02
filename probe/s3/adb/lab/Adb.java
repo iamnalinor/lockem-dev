@@ -104,7 +104,7 @@ public class Adb extends AbsAdbConnectionManager {
   if(!connect())return;
   try{log("start daemon: "+sh(ctx.getApplicationInfo().nativeLibraryDir+"/liblabd.so beat "+PORT));}catch(Exception e){log("start failed "+e);}
  }
- static void close(){try{get().disconnect();log("disconnected");}catch(Exception e){log("disconnect "+e);}}
+ static void bye(){try{get().disconnect();log("disconnected");}catch(Exception e){log("disconnect "+e);}}
  /** Samples the daemon and the switches for a fixed window and logs every change. */
  static void watch(String tag,int seconds)throws Exception{
   long t=System.nanoTime();String last="";
@@ -125,34 +125,34 @@ public class Adb extends AbsAdbConnectionManager {
     break;}
    case "connect":log("connect result="+connect());if(get().isConnected())log("shell says: "+sh("id; cat /proc/self/attr/current"));break;
    case "open":daemon();watch("open",3);break;
-   case "close":close();watch("after disconnect",8);break;
+   case "close":bye();watch("after disconnect",8);break;
    case "burst":{
     if(!connect())break;
     long t=System.nanoTime();
     String r=sh(ctx.getApplicationInfo().nativeLibraryDir+"/liblabd.so beat "+PORT);
-    close();
+    bye();
     log("burst "+r+" start+disconnect ms="+(System.nanoTime()-t)/1000000);
     watch("burst",10);break;}
    case "state":watch("state",Integer.parseInt(a[2]));break;
    case "usb0":
-    daemon();close();
+    daemon();bye();
     put("adb_enabled",0);watch("usb0 wifi1",8);
-    log("wireless still serves="+connect());close();
+    log("wireless still serves="+connect());bye();
     put("adb_enabled",1);watch("usb back",6);break;
    case "wifi0":
-    daemon();close();
+    daemon();bye();
     put("adb_wifi_enabled",0);watch("usb1 wifi0",8);
     put("adb_wifi_enabled",1);watch("wifi back",8);break;
    case "dev0":
-    daemon();close();
+    daemon();bye();
     put("development_settings_enabled",0);watch("dev0",6);
     put("development_settings_enabled",1);break;
    case "both0":
-    daemon();close();
+    daemon();bye();
     put("adb_enabled",0);put("adb_wifi_enabled",0);watch("both0",8);
     put("adb_enabled",1);watch("both0 then usb1",5);break;
    case "loss":
-    daemon();close();
+    daemon();bye();
     put("adb_enabled",0);watch("usb0 then network lost",25);
     put("adb_enabled",1);watch("usb back",5);break;
   }

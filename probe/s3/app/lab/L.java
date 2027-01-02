@@ -18,7 +18,7 @@ public class L extends android.app.Activity {
   new Thread(()->{
    try{
     String[] a=op.split(",");
-    log(pkg+" uid="+Process.myUid()+" op="+op);
+    log(pkg+" uid="+android.os.Process.myUid()+" op="+op);
     if(a[0].equals("dial"))dial(a[1],a[2]);
     else if(a[0].equals("listen"))listen(a[1]);
     else if(a[0].equals("call"))call(a[1]);
