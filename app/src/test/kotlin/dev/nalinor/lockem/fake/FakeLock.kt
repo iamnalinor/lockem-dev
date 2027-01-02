@@ -23,9 +23,14 @@ import dev.nalinor.lockem.core.SettingsStore
 import dev.nalinor.lockem.core.SettingsUpdate
 import dev.nalinor.lockem.core.UnlockReason
 import dev.nalinor.lockem.hide.HideResult
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+
+private const val PREPARE_MS = 2_000L
 
 /**
  * Follows the contract of [LockEngine] in memory, as in Light, with [apps] as the chosen ones, and plays
@@ -45,8 +50,8 @@ class FakeLockEngine(
     override var hasAccess = true
     override var diskWorks = true
     override val extras = mutableListOf<LockExtra>()
-    val unknown = mutableSetOf<String>()
-    var same = false
+    private val unknown = mutableSetOf<String>()
+    private var same = false
     var hideSelf = true
 
     override fun unknownPresence(app: String) {
@@ -102,7 +107,10 @@ class FakeLockEngine(
                 return@withLock refuse(Refusal.NOT_SAVED, request)
             }
             request?.answer?.invoke()
-            hideAll(hidesSelf = reason != LockReason.BUTTON && hideSelf && now.trial == null)
+            if (now.trial == null) withTimeoutOrNull(PREPARE_MS) { runExtras { prepare(next.held) } }
+            val result = hideAll(hidesSelf = reason != LockReason.BUTTON && hideSelf && now.trial == null)
+            if (now.trial == null) runExtras { onLock() }
+            result
         }
 
     override suspend fun unlock(
@@ -194,9 +202,9 @@ class FakeLockEngine(
             val now = status.value
             val release = now.release
             val switched = release?.verified == true && isSwitched(now.leaving, release)
-            val canCancel = release == null && !now.damaged
+            val canCancel = now.leaving != null && release == null && !now.damaged
             val after = now.copy(leaving = null, release = null, damaged = false)
-            hasAccess && (canCancel || switched) && change(after)
+            hasSettings && hasAccess && (canCancel || switched) && change(after)
         }
 
     override suspend fun giveUpRights(
@@ -206,7 +214,7 @@ class FakeLockEngine(
         queue.withLock {
             val now = status.value
             val forced = force && now.leaving == Leaving.RESET
-            val allowed = now.leaving != null && (forced || !(now.mustReturn || mayOweMore(now)))
+            val allowed = now.leaving != null && (forced || (!force && !now.mustReturn && !mayOweMore(now)))
             if (!allowed) return@withLock false
             val release = now.release?.copy(verified = false) ?: RightsRelease(mode.takeIf { hasSettings })
             val isStepDone = isSwitched(now.leaving, release)
@@ -232,7 +240,7 @@ class FakeLockEngine(
     ): LockStatus = copy(heldByMode = if (apps.isEmpty()) heldByMode - owner else heldByMode + (owner to apps))
 
     private fun newcomers(now: LockStatus): Set<String> =
-        chosen(now).filterTo(mutableSetOf()) { it !in hidden && it !in protection }
+        chosen(now).filterTo(mutableSetOf()) { it !in hidden && it !in protection && it !in unknown }
 
     private fun chosen(now: LockStatus): Set<String> = now.trial?.let { setOf(it) } ?: apps
 
@@ -258,7 +266,8 @@ class FakeLockEngine(
     ): Boolean {
         val isCombo = reason == LockReason.COMBO
         val isSelfInView = now.state == LockState.LOCKED && !now.selfHidden
-        return if (now.trial != null) now.isUnlocked && isCombo else now.isUnlocked || (isSelfInView && isCombo)
+        if (now.trial != null) return now.isUnlocked && isCombo
+        return now.isUnlocked || (isSelfInView && isCombo && hideSelf && !same)
     }
 
     private fun isNothingToReturn(reason: UnlockReason): Boolean {
@@ -318,7 +327,7 @@ class FakeLockEngine(
 
     private fun hideAll(hidesSelf: Boolean): LockReport {
         val now = status.value
-        val results = (now.held + chosen(now).filter { it in protection }).associateWith(::hide)
+        val results = (now.held + chosen(now).filter { it in protection || it in unknown }).associateWith(::hide)
         val gone = results.filterValues { it == HideResult.Gone }.keys
         val failed = results.filterValues { it != HideResult.Done && it != HideResult.Gone }
         val report = if (failed.isEmpty()) LockReport.Completed else LockReport.Partial(failed)
@@ -336,6 +345,7 @@ class FakeLockEngine(
     }
 
     private fun hide(app: String): HideResult {
+        if (app in unknown) return HideResult.Unknown
         val result = protection[app]?.let { HideResult.Skipped(it) } ?: failures[app] ?: HideResult.Done
         if (result == HideResult.Done) hidden += app
         return result
@@ -378,8 +388,22 @@ class FakeLockEngine(
         val saved = if (diskWorks) saveReturn() else pending.isEmpty() && onDisk.status == status.value
         if (saved) answerPending()
         val result = showAll(saved, previous)
+        val returned = (now.held - status.value.held).filterTo(mutableSetOf()) { it !in failures }
+        if (now.trial == null && returned.isNotEmpty()) runExtras { onUnlock(returned) }
         if (!saved && result == LockReport.Completed) answerPending()
         return result
+    }
+
+    // Extras are allowed to fail without cancelling subsequent callbacks.
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun runExtras(action: suspend LockExtra.() -> Unit) {
+        for (extra in extras) {
+            try {
+                extra.action()
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+            }
+        }
     }
 
     private fun saveReturn(): Boolean {

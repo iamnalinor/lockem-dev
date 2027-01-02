@@ -179,5 +179,5 @@ private fun canSwitch(
 ): Boolean =
     now.leaving == Leaving.MODE_CHANGE &&
         now.release?.verified == true &&
-        now.release.from == old.mode &&
+        (old.mode == null || now.release.from == old.mode) &&
         !now.mustReturn
