@@ -5,7 +5,7 @@ import dev.nalinor.lockem.daemon.PrivilegedShell
 private val ownerComponent = Regex("""Device Owner:\s+admin=ComponentInfo\{([^/\s]+)/""")
 private val user = Regex("""UserInfo\{(\d+):.*""")
 private val accountCount = Regex("""Accounts: (\d+)""")
-private val accountRow = Regex("""Account \{name=(.+), type=([^{}]+)}""")
+private val accountRow = Regex("""Account \{name=(.+), type=([^{}]+)\}""")
 
 internal class Unreadable : Exception()
 
