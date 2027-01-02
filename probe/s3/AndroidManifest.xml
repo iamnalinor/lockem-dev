@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="PKG">
+<uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36"/>
+<uses-permission android:name="android.permission.INTERNET"/>
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+<uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+<uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
+<queries><provider android:authorities="probe.app.open;probe.app.guard"/></queries>
+<application android:label="CI probe" android:extractNativeLibs="true" android:debuggable="false">
+<activity android:name="lab.L" android:exported="true"/>
+<receiver android:name="lab.R" android:exported="true"/>
+<provider android:name="lab.P" android:authorities="PKG.open" android:exported="true"/>
+<provider android:name="lab.G" android:authorities="PKG.guard" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
+</application></manifest>

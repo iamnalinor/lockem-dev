@@ -1,69 +1,44 @@
 name: Disposable probes
 on:
   push:
-    branches: ['probe/**']
+    branches: ['probe/step-3']
 permissions:
   contents: read
+concurrency:
+  group: probe-step-3
+  cancel-in-progress: true
 jobs:
-  scope:
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    outputs:
-      experiments: ${{ steps.diff.outputs.experiments }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - id: diff
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          for f in probe/*.sh; do bash -n "$f"; done
-          if git rev-parse --verify "$BEFORE^{commit}" >/dev/null 2>&1 && git diff --quiet "$BEFORE" HEAD -- probe; then
-            echo 'experiments=false' >>"$GITHUB_OUTPUT"
-          else
-            echo 'experiments=true' >>"$GITHUB_OUTPUT"
-          fi
-  boot:
-    needs: scope
-    if: needs.scope.outputs.experiments == 'true'
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
-        kind: [magisk, arm]
+        # Finished questions are removed here; earlier runs are linked from context/decisions.md.
+        include:
+          - {check: link, api: '30'}
+          - {check: link, api: '37.0'}
+          - {check: keys, api: '30'}
+          - {check: keys, api: '37.0'}
+          - {check: wifi, api: '30'}
+          - {check: wifi, api: '37.0'}
+          - {check: org, api: '31'}
+          - {check: org, api: '34'}
+          - {check: org, api: '37.0'}
+    name: ${{ matrix.check }} ${{ matrix.api }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - run: |
-          sudo chown "$(id -u)" /dev/kvm
-          bash probe/${{ matrix.kind }}.sh
-  check:
-    needs: scope
-    if: needs.scope.outputs.experiments == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        api: ['30', '31', '32', '33', '34', '35', '36', '37.0']
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
+          for f in probe/s3/*.sh; do bash -n "$f"; done
+          bash probe/s3/build.sh ${{ matrix.check == 'wifi' && 'adb' || '' }}
       - run: |
           sudo chown "$(id -u)" /dev/kvm
-          bash probe/build.sh
-      - run: bash probe/legacy.sh
-        if: matrix.api == '30'
-      - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808
-        if: matrix.api != '30'
+          bash probe/s3/boot.sh ${{ matrix.api }} ${{ matrix.check }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && matrix.check == 'org'
         with:
-          api-level: ${{ matrix.api }}
-          arch: x86_64
-          target: default
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
-          script: bash probe/check.sh
+          name: org-${{ matrix.api }}
+          path: probe/s3/out/shots
+          retention-days: 7

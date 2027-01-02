@@ -1,0 +1,72 @@
+install app
+s logcat -G 8M; s logcat -c
+s pm grant probe.app android.permission.WRITE_SECURE_SETTINGS
+s settings put global development_settings_enabled 1
+dump(){ s rm -f /sdcard/u.xml; s uiautomator dump /sdcard/u.xml >/dev/null 2>&1 || true; s cat /sdcard/u.xml >out/u.xml 2>/dev/null || true; }
+ui(){ python3 -I ui.py out/u.xml "$@"; }
+tap(){ local xy; dump; xy=$(ui tap "$1"); [[ -n $xy ]] && s input tap $xy; }
+switches(){ echo "adb_enabled=$(s settings get global adb_enabled) adb_wifi_enabled=$(s settings get global adb_wifi_enabled) tls_server=$(s getprop persist.adb.tls_server.enable) tls_port=$(s getprop service.adb.tls.port)"; }
+connected(){ s cmd wifi status | grep -q 'Wifi is connected'; }
+notes(){ s dumpsys notification --noredact | grep -iE 'NotificationRecord.*pkg=android|android.title=' | grep -iE 'debug|adb' || echo '  no debugging notification'; }
+allow(){ # accepts "Always allow on this network"
+  await 15 sh -c 'timeout 10 adb shell dumpsys window </dev/null | grep mCurrentFocus | grep -q WifiDebugging' || { echo 'no network dialog'; return 0; }
+  dump; ui text; local c; c=$(ui check); [[ -n $c ]] && s input tap $c; tap 'Allow' ; }
+tls(){ local p; p=$(s getprop service.adb.tls.port); [[ -n $p && $p != 0 && $p != -1 ]]; }
+
+title 'wireless debugging on'
+s svc wifi enable; await 40 connected; s cmd wifi status | grep -oE 'SSID: [^,]*' | head -1
+switches; s settings put global adb_wifi_enabled 1; allow
+await 20 tls || true; switches
+s getprop | grep -iE 'adb|mdns' || true
+
+title 'control: connect before pairing'
+W=60 op app adb,connect
+
+title 'pairing dialog'
+pairing(){
+  s am force-stop com.android.settings
+  s am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless >/dev/null
+  local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if tap 'Wireless debugging'; then break; fi
+    s input swipe 160 500 160 200 300
+  done
+  await 15 tap 'Pair device with pairing code' || { dump; ui text; return 1; }
+  await 15 code || { ui text; return 1; }
+}
+code(){ dump; read -r CODE ADDR <<<"$(ui pair)" || true; [[ $CODE =~ ^[0-9]{6}$ ]]; }
+bcast(){ serial=$((serial+1)); local b; b=$(lab | wc -l); s am broadcast -f 0x20 -n probe.app/lab.R --es op "$1" --es nonce "n$serial" >/dev/null; await 50 has "done n$serial" || true; lab | tail -n +$((b+1)) | sed 's/^/  [app] /'; }
+pairing && { echo "dialog shows a six-digit code and $ADDR"
+  echo '-- control: wrong code'; bcast "adb,pair,$(printf %06d $(( (10#$CODE + 1) % 1000000 )))"
+  dump; ui text; }
+pairing && { echo "second dialog at $ADDR"; bcast "adb,pair,$CODE"; dump; ui text; }
+
+title 'connect and run a command'
+W=60 op app adb,connect
+echo '-- notification while connected'; notes
+
+title 'start the daemon and disconnect'
+op app adb,open; notes
+W=40 op app adb,close
+await 10 sh -c '! timeout 10 adb shell dumpsys notification --noredact </dev/null | grep -qi "wireless debugging connected"' && echo '-- notification after disconnect'; notes
+s ps -A -o PID,PPID,USER,LABEL,ARGS | grep 'beat' | grep -v grep || true
+P=$(s pidof liblabd.so | tr -d '\r'); s cat "/proc/$P/cgroup" || true
+title 'start and disconnect at once'
+s kill -9 "$P"; W=50 op app adb,burst; notes
+
+title 'which switches kill it'
+W=70 op app adb,usb0; switches
+W=70 op app adb,wifi0; switches
+W=50 op app adb,dev0
+title 'Wi-Fi lost, USB debugging on'
+( sleep 4; s svc wifi disable ) & W=40 op app adb,state,20; switches
+s svc wifi enable; await 40 connected; await 20 tls || true; switches
+echo '-- after the network is back'; W=30 op app adb,state,10
+s settings put global adb_wifi_enabled 1; await 15 tls || true; switches
+title 'control: both switches off'
+W=70 op app adb,both0; timeout 60 adb wait-for-device; switches
+s settings put global adb_wifi_enabled 1; await 15 tls || true
+title 'Wi-Fi lost while USB debugging is off'
+( sleep 9; timeout 20 adb shell svc wifi disable </dev/null || echo 'rig lost its own adb' ) & 
+W=90 op app adb,loss; timeout 60 adb wait-for-device; switches
+lab | tail -45 | grep -E 'usb0|usb back|put' | sed 's/^/  (log) /'
+echo '-- framework log'; s logcat -d -s AdbService:D AdbDebuggingManager:D | grep -iE 'setAdbEnabled|wifi|disconnect|network' | tail -40
