@@ -26,6 +26,9 @@ ABIS = {"arm64-v8a": 183, "x86_64": 62}
 PERMISSIONS = {"android.permission.QUERY_ALL_PACKAGES"}
 # The daemon is a program under the name of a library: Android unpacks nothing else.
 DAEMON = "liblockemd.so"
+LOADER = "/system/bin/linker64"
+# It runs as root or ADB, so it loads nothing but Android's own libraries.
+SYSTEM_LIBRARIES = {"libc.so", "libdl.so", "libm.so"}
 # Every component another app or the shell can reach, with the permission that guards it.
 EXPORTED = {
     ("activity", MAIN_ACTIVITY): None,
@@ -81,15 +84,40 @@ def _label_problems(flavor, badging):
     return found
 
 
-def _is_program(data):
-    """Position-independent, as Android demands, and with an entry for the system's loader."""
-    if data[:6] != b"\x7fELF\x02\x01":
-        return False
-    (kind,) = struct.unpack_from("<H", data, 16)
+def _segments(data):
+    """(type, place in the file, address, size in the file) of each segment."""
     (offset,) = struct.unpack_from("<Q", data, 32)
     size, count = struct.unpack_from("<HH", data, 54)
-    types = {struct.unpack_from("<I", data, offset + index * size)[0] for index in range(count)}
-    return kind == 3 and 3 in types  # ET_DYN with PT_INTERP
+    for start in range(offset, offset + size * count, size):
+        kind, _, place, address, _, length = struct.unpack_from("<IIQQQQ", data, start)
+        yield kind, place, address, length
+
+
+def _text(data, start):
+    return data[start : data.index(b"\0", start)].decode("ascii", "replace")
+
+
+def _program_problem(data):
+    """Position-independent, as Android demands, for the system's loader, and with only its own libraries."""
+    if data[:6] != b"\x7fELF\x02\x01":
+        return "is not a program"
+    segments = list(_segments(data))
+    loaders = [_text(data, place) for kind, place, _, _ in segments if kind == 3]  # PT_INTERP
+    if struct.unpack_from("<H", data, 16)[0] != 3 or not loaders:  # ET_DYN
+        return "is not a program"
+    if loaders != [LOADER]:
+        return f"wants the loader {loaders[0]}"
+    dynamic = []
+    for kind, place, _, length in segments:
+        if kind == 2:  # PT_DYNAMIC
+            dynamic += struct.iter_unpack("<QQ", data[place : place + length - length % 16])
+    # A library has neither flag, even one with a loader.
+    if not any(tag == 0x6FFFFFFB and value & 0x08000000 for tag, value in dynamic):  # DT_FLAGS_1, DF_1_PIE
+        return "is a library, not a program"
+    names = next((value for tag, value in dynamic if tag == 5), 0)  # DT_STRTAB
+    base = next((place - at for kind, place, at, length in segments if kind == 1 and at <= names < at + length), 0)
+    needed = {_text(data, base + names + value) for tag, value in dynamic if tag == 1}  # DT_NEEDED
+    return f"needs {sorted(needed - SYSTEM_LIBRARIES)}" if needed - SYSTEM_LIBRARIES else None
 
 
 def _load_alignments(data):
@@ -119,8 +147,8 @@ def _native_problems(native_libs):
     for abi, names in sorted(by_abi.items()):
         if DAEMON not in names:
             found.append(f"no daemon for {abi}")
-        elif not _is_program(native_libs[f"lib/{abi}/{DAEMON}"]):
-            found.append(f"the daemon for {abi} is not a program")
+        elif problem := _program_problem(native_libs[f"lib/{abi}/{DAEMON}"]):
+            found.append(f"the daemon for {abi} {problem}")
     for path, data in sorted(native_libs.items()):
         alignments = _load_alignments(data)
         if not alignments or min(alignments) < PAGE:

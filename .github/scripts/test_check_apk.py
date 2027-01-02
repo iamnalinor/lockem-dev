@@ -49,19 +49,29 @@ def badging(system="Quick Gestures", launcher="Lockem"):
     )
 
 
-def elf(align, machine=62, kind=3, interpreter=True):
-    """A 64-bit little-endian ELF header with one loadable segment and the name of the loader."""
+def elf(align, machine=62, kind=3, loader="/system/bin/linker64", pie=True, needed=("libc.so",)):
+    """A 64-bit little-endian program: one loadable segment with the name of its loader and its libraries."""
+    names = b"\0" + b"".join(name.encode() + b"\0" for name in (loader or "", *needed))
+    start = 64 + 3 * 56
+    dynamic = [(5, 0x10000 + start), (0x6FFFFFFB, 0x08000001 if pie else 1)]
+    dynamic += [(1, names.index(b"\0" + name.encode() + b"\0") + 1) for name in needed] + [(0, 0)]
+    table = b"".join(struct.pack("<QQ", *entry) for entry in dynamic)
+    size = start + len(names) + len(table)
+
+    def segment(what, place, length, alignment=1):
+        return struct.pack("<IIQQQQQQ", what, 4, place, 0x10000 + place, 0, length, length, alignment)
+
     header = bytearray(64)
     header[:6] = b"\x7fELF\x02\x01"
     struct.pack_into("<HH", header, 16, kind, machine)
     struct.pack_into("<Q", header, 32, 64)  # program header offset
-    struct.pack_into("<HH", header, 54, 56, 2)  # entry size, count
-    segment = bytearray(56)
-    struct.pack_into("<I", segment, 0, 1)  # PT_LOAD
-    struct.pack_into("<Q", segment, 48, align)
-    loader = bytearray(56)
-    struct.pack_into("<I", loader, 0, 3 if interpreter else 4)  # PT_INTERP or PT_NOTE
-    return bytes(header + segment + loader)
+    struct.pack_into("<HH", header, 54, 56, 3)  # entry size, count
+    segments = (
+        segment(1, 0, size, align)  # PT_LOAD
+        + segment(3 if loader else 4, start + 1, len(loader or "") + 1)  # PT_INTERP or PT_NOTE
+        + segment(2, start + len(names), len(table))  # PT_DYNAMIC
+    )
+    return bytes(header + segments + names + table)
 
 
 MACHINES = {"arm64-v8a": 183, "x86_64": 62}
@@ -184,9 +194,16 @@ class ProblemsTest(unittest.TestCase):
         self.assertEqual(found, ["no daemon for arm64-v8a", "no daemon for x86_64"])
 
     def test_daemon_must_be_a_position_independent_program(self):
-        for wrong in ({"kind": 2}, {"interpreter": False}):
-            native = libs() | {"lib/x86_64/liblockemd.so": elf(0x4000, MACHINES["x86_64"], **wrong)}
-            self.assertOneProblem(self.check(native=native), "the daemon for x86_64 is not a program")
+        for wrong, word in (
+            ({"kind": 2}, "is not a program"),
+            ({"loader": None}, "is not a program"),
+            ({"pie": False}, "is a library, not a program"),
+            ({"loader": "/data/local/tmp/linker"}, "wants the loader /data/local/tmp/linker"),
+            ({"needed": ("libc.so", "libevil.so")}, "needs ['libevil.so']"),
+        ):
+            with self.subTest(wrong):
+                native = libs() | {"lib/x86_64/liblockemd.so": elf(0x4000, MACHINES["x86_64"], **wrong)}
+                self.assertOneProblem(self.check(native=native), f"the daemon for x86_64 {word}")
 
     def test_dev_must_be_signed_with_the_committed_key(self):
         self.assertOneProblem(self.check(certificates=signed(OTHER_CERTIFICATE)), OTHER_CERTIFICATE)
