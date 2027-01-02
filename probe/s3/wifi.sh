@@ -32,16 +32,17 @@ W=60 op app adb,connect
 
 title 'pairing dialog'
 pairing(){
-  s am start -W -a android.settings.SETTINGS >/dev/null; sleep 2  # opening Settings is what enables its developer page
+  s am start -W -a android.settings.DEVICE_INFO_SETTINGS >/dev/null; sleep 2  # any SettingsActivity page enables the developer page on resume
   s am force-stop com.android.settings
   s am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless | grep -E 'Status|Activity|Error'
   local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     if tap 'Wireless debugging'; then break; fi
     s input swipe 160 500 160 200 300
   done
-  await 15 tap 'Pair device with pairing code' || { dump; ui text; s dumpsys window | grep mCurrentFocus; s logcat -d -b crash | tail -25; return 1; }
+  await 30 pairrow || { dump; ui text; s dumpsys window | grep mCurrentFocus; s logcat -d -b crash | tail -25; return 1; }
   await 15 code || { ui text; return 1; }
 }
+pairrow(){ tap 'Pair device with pairing code' && return; s input swipe 160 500 160 250 300; return 1; }
 code(){ dump; read -r CODE ADDR <<<"$(ui pair)" || true; [[ $CODE =~ ^[0-9]{6}$ ]]; }
 bcast(){ serial=$((serial+1)); local b; b=$(lab | wc -l); s am broadcast -f 0x20 -n probe.app/lab.R --es op "$1" --es nonce "n$serial" >/dev/null; await 50 has "done n$serial" || true; lab | tail -n +$((b+1)) | sed 's/^/  [app] /'; }
 pairing && { echo "dialog shows a six-digit code and $ADDR"
