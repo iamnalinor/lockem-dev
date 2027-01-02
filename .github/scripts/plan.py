@@ -116,10 +116,17 @@ def _changed(revisions):
     return diff.stdout.splitlines()
 
 
-def _since(commit):
-    """Files changed since a commit, or None when that commit is not part of this branch's history."""
-    head = os.environ["HEAD_SHA"]
-    if not commit or subprocess.run(["git", "merge-base", "--is-ancestor", commit, head]).returncode != 0:
+def _is_ancestor(older, newer):
+    return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer]).returncode == 0
+
+
+def _since(commit, head, base):
+    """Files changed since a green commit, or None when that run does not vouch for the current merge.
+
+    A run tests the branch merged into its base. If the green commit does not contain today's base,
+    the base has moved and the merge result is new.
+    """
+    if not commit or not _is_ancestor(commit, head) or not _is_ancestor(base, commit):
         return None
     return _changed(f"{commit}..{head}")
 
@@ -129,7 +136,8 @@ def main():
     files, since_green = [], None
     if event == "pull_request":
         files = _changed(f"{os.environ['BASE_SHA']}...{os.environ['HEAD_SHA']}")
-        since_green = _since(os.environ["LAST_GREEN_SHA"])
+        # The checkout is the merge commit, so its first parent is the base this run really tests.
+        since_green = _since(os.environ["LAST_GREEN_SHA"], os.environ["HEAD_SHA"], "HEAD^1")
     chosen = select(
         event,
         files,

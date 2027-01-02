@@ -1,4 +1,8 @@
+import os
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 import plan
 
@@ -107,6 +111,47 @@ class SelectTest(unittest.TestCase):
         self.assertTrue(chosen["app"])
         self.assertEqual(apis(chosen["e2e_matrix"]), ["30", "37.0"])
         self.assertEqual(len(chosen["module_matrix"]["include"]), 2)
+
+
+class SinceTest(unittest.TestCase):
+    """The shortcut for notes is valid only if the green run tested the same base branch."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(directory.name)
+        self.git("init", "-q", "-b", "main")
+        self.base = self.commit("app.txt")
+        self.git("switch", "-q", "-c", "feature")
+        self.green = self.commit("feature.txt")
+        self.head = self.commit("notes.txt")
+
+    def git(self, *args):
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false")
+        return subprocess.run(["git", *identity, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name):
+        Path(name).write_text(name, encoding="utf-8")
+        self.git("add", name)
+        self.git("commit", "-q", "-m", name)
+        return self.git("rev-parse", "HEAD")
+
+    def test_lists_what_changed_since_the_green_run(self):
+        self.assertEqual(plan._since(self.green, self.head, self.base), ["notes.txt"])
+
+    def test_a_moved_base_cancels_the_shortcut(self):
+        self.git("switch", "-q", "main")
+        moved = self.commit("dependency.txt")
+        self.assertIsNone(plan._since(self.green, self.head, moved))
+
+    def test_a_green_run_outside_this_history_does_not_count(self):
+        self.git("switch", "-q", "-c", "other", self.base)
+        other = self.commit("other.txt")
+        self.assertIsNone(plan._since(other, self.head, self.base))
+
+    def test_no_green_run(self):
+        self.assertIsNone(plan._since("", self.head, self.base))
 
 
 if __name__ == "__main__":

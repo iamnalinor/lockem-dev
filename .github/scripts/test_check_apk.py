@@ -1,5 +1,9 @@
 import struct
+import subprocess
+import tempfile
 import unittest
+import zipfile
+from pathlib import Path
 
 import check_apk
 
@@ -42,10 +46,11 @@ def badging(system="Quick Gestures", launcher="Lockem"):
     )
 
 
-def elf(align):
+def elf(align, machine=62):
     """A 64-bit little-endian ELF header with one loadable segment."""
     header = bytearray(64)
     header[:6] = b"\x7fELF\x02\x01"
+    struct.pack_into("<H", header, 18, machine)
     struct.pack_into("<Q", header, 32, 64)  # program header offset
     struct.pack_into("<HH", header, 54, 56, 1)  # entry size, count
     segment = bytearray(56)
@@ -54,12 +59,15 @@ def elf(align):
     return bytes(header + segment)
 
 
+MACHINES = {"arm64-v8a": 183, "x86_64": 62}
+
+
 def libs(align=0x4000, abis=("arm64-v8a", "x86_64")):
-    return {f"lib/{abi}/libpath.so": elf(align) for abi in abis}
+    return {f"lib/{abi}/libpath.so": elf(align, MACHINES.get(abi, 40)) for abi in abis}
 
 
 def signed(*digests):
-    """What apksigner prints about the certificates; it prints nothing like this for an unsigned APK."""
+    """What apksigner prints about the certificates of a signed APK."""
     return "".join(
         f"Signer #{number} certificate DN: CN=x\n"
         f"Signer #{number} certificate SHA-256 digest: {digest}\n"
@@ -73,8 +81,8 @@ OTHER_CERTIFICATE = "ab" * 32
 
 class ProblemsTest(unittest.TestCase):
     def check(self, flavor="github", build="dev", xml=None, labels=None, native=None, certificates=None):
-        if certificates is None:
-            certificates = signed(check_apk.DEV_CERTIFICATE) if build == "dev" else ""
+        if certificates is None and build == "dev":
+            certificates = signed(check_apk.DEV_CERTIFICATE)
         return check_apk.problems(
             flavor,
             build,
@@ -137,6 +145,12 @@ class ProblemsTest(unittest.TestCase):
         )
         self.assertOneProblem(self.check(xml=xml), "android.permission.INTERNET")
 
+    def test_rejects_a_new_permission_in_any_form(self):
+        for tag in ("uses-permission-sdk-23", "uses-permission-sdk-m", "permission-tree"):
+            added = f'<{tag} android:name="android.permission.INTERNET" />'
+            xml = manifest().replace("<application", f"{added}\n<application")
+            self.assertOneProblem(self.check(xml=xml), "android.permission.INTERNET")
+
     def test_rejects_a_new_exported_component(self):
         xml = manifest(extra='<service android:name="dev.nalinor.lockem.Open" android:exported="true" />')
         self.assertOneProblem(self.check(xml=xml), "dev.nalinor.lockem.Open")
@@ -150,21 +164,18 @@ class ProblemsTest(unittest.TestCase):
         self.assertOneProblem(self.check(certificates=signed(OTHER_CERTIFICATE)), OTHER_CERTIFICATE)
 
     def test_dev_must_be_signed(self):
-        self.assertOneProblem(self.check(certificates=""), "dev certificate")
+        found = check_apk.problems("github", "dev", manifest(), badging(), libs(), None)
+        self.assertOneProblem(found, "dev certificate")
 
     def test_dev_must_have_no_second_signer(self):
         certificates = signed(check_apk.DEV_CERTIFICATE, OTHER_CERTIFICATE)
         self.assertOneProblem(self.check(certificates=certificates), "dev certificate")
 
-    def test_release_must_not_be_signed_with_the_dev_key(self):
+    def test_release_must_be_unsigned_until_there_is_a_release_key(self):
         xml = manifest(application="")
-        found = self.check(build="release", xml=xml, certificates=signed(check_apk.DEV_CERTIFICATE))
-        self.assertOneProblem(found, "public dev key")
-
-    def test_release_may_be_signed_with_another_key(self):
-        xml = manifest(application="")
-        found = self.check(build="release", xml=xml, certificates=signed(OTHER_CERTIFICATE))
-        self.assertEqual(found, [])
+        for certificates in (signed(check_apk.DEV_CERTIFICATE), signed(OTHER_CERTIFICATE), "unknown output"):
+            found = self.check(build="release", xml=xml, certificates=certificates)
+            self.assertOneProblem(found, "must be unsigned")
 
     def test_needs_both_abis(self):
         self.assertOneProblem(self.check(native=libs(abis=("arm64-v8a",))), "x86_64")
@@ -173,10 +184,52 @@ class ProblemsTest(unittest.TestCase):
         native = libs(abis=("arm64-v8a", "x86_64", "armeabi-v7a"))
         self.assertOneProblem(self.check(native=native), "armeabi-v7a")
 
+    def test_rejects_a_library_built_for_the_other_abi(self):
+        native = libs() | {"lib/arm64-v8a/libpath.so": elf(0x4000, MACHINES["x86_64"])}
+        self.assertOneProblem(self.check(native=native), "arm64-v8a")
+
     def test_needs_16_kb_segments(self):
         found = self.check(native=libs(align=0x1000))
         self.assertEqual(len(found), 2, found)
         self.assertIn("16 KB", found[0])
+
+
+class SignatureTest(unittest.TestCase):
+    """Real ZIP files, so that a failing tool is never mistaken for a missing signature."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.apk = Path(directory.name) / "app.apk"
+
+    def write(self, *names):
+        with zipfile.ZipFile(self.apk, "w") as archive:
+            for name in names:
+                archive.writestr(name, "x")
+
+    def add_signing_block(self):
+        data = self.apk.read_bytes()
+        end = data.rindex(b"PK\x05\x06")
+        start = struct.unpack_from("<I", data, end + 16)[0]
+        block = b"\0" * 16 + b"APK Sig Block 42"
+        tail = bytearray(data[start:])
+        struct.pack_into("<I", tail, end - start + 16, start + len(block))
+        self.apk.write_bytes(data[:start] + block + tail)
+
+    def test_an_unsigned_apk_needs_no_tool(self):
+        self.write("classes.dex")
+        self.assertIsNone(check_apk._certificates("/bin/false", str(self.apk)))
+
+    def test_a_tool_failure_on_a_signed_apk_is_an_error(self):
+        self.write("classes.dex")
+        self.add_signing_block()
+        with self.assertRaises(subprocess.CalledProcessError):
+            check_apk._certificates("/bin/false", str(self.apk))
+
+    def test_an_old_style_signature_counts(self):
+        self.write("classes.dex", "META-INF/CERT.RSA")
+        with self.assertRaises(subprocess.CalledProcessError):
+            check_apk._certificates("/bin/false", str(self.apk))
 
 
 if __name__ == "__main__":
