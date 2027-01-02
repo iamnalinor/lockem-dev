@@ -4,6 +4,7 @@ import dev.nalinor.lockem.contract.DaemonClientContract
 import dev.nalinor.lockem.core.AutoLock
 import dev.nalinor.lockem.core.ComboText
 import dev.nalinor.lockem.core.KeyFeed
+import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.hide.HideResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -55,12 +56,12 @@ class SocketDaemonClientTest : DaemonClientContract() {
             assertEquals(HideResult.Done, client.hide(A))
             assertEquals(setOf(A), rig.held)
             rig.failures[A] = HideResult.Failed("Shell cannot change «чат» 1")
-            assertEquals(HideResult.Failed("Shell cannot change «чат» 1"), client.show(A))
+            assertEquals(HideResult.Failed("Shell cannot change «чат» 1"), client.show(Mode.LIGHT, A))
             rig.failures[A] = HideResult.Unknown
-            assertEquals(HideResult.Unknown, client.show(A))
+            assertEquals(HideResult.Unknown, client.show(Mode.LIGHT, A))
             assertEquals(setOf(A), rig.held)
             rig.failures[A] = HideResult.Gone
-            assertEquals(HideResult.Gone, client.show(A))
+            assertEquals(HideResult.Gone, client.show(Mode.LIGHT, A))
             assertEquals(emptySet<String>(), rig.held)
             assertEquals(listOf("hide $A", "show $A", "show $A", "show $A"), rig.ran.toList())
         }
@@ -131,9 +132,9 @@ class SocketDaemonClientTest : DaemonClientContract() {
             rig.connect(DaemonAbility.RETURN_ONLY)
             assertEquals(DaemonAbility.RETURN_ONLY, ready.ability)
             assertEquals(setOf(A, HELD), ready.held)
-            assertEquals(HideResult.Done, client.show(A))
+            assertEquals(HideResult.Done, client.show(Mode.LIGHT, A))
             assertEquals(DaemonAbility.RETURN_ONLY, ready.ability)
-            assertEquals(HideResult.Done, client.show(HELD))
+            assertEquals(HideResult.Done, client.show(Mode.LIGHT, HELD))
             rig.waitForExit()
         }
 

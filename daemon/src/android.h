@@ -38,10 +38,12 @@ bool user_unlocked(void);
    when it did not run. The caller limits the time. */
 int courier_run(const char *apk, const char *const *arguments, char *out, size_t size);
 
-#define COURIER_IDENTITY "identity" /* <package>: prints the certificate and the APK */
-#define COURIER_VERIFY "verify"     /* <package> <certificate>: prints the APK */
-#define COURIER_ATTACH "attach"     /* <package> <certificate> <fd> */
-#define COURIER_HOLD "hold"         /* <package> <certificate>, until it is killed */
+#define COURIER_IDENTITY "identity" /* <package>: prints the certificate, then as verify */
+#define COURIER_VERIFY                                                                             \
+    "verify"                    /* <package> <certificate>: prints the time of the installation    \
+                                   and the APK */
+#define COURIER_ATTACH "attach" /* <package> <certificate> <fd> */
+#define COURIER_HOLD "hold"     /* <package> <certificate>, until it is killed */
 #define COURIER_EXIT_UNTRUSTED 3
 #define COURIER_EXIT_GONE 4
 

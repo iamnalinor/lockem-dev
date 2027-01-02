@@ -1,4 +1,5 @@
 #include "state.h"
+#include "file.h"
 #include "message.h"
 #include "pkgname.h"
 #include <errno.h>
@@ -16,6 +17,13 @@ enum {
 };
 /* Only in this file, root: the boot that already had its volume window. */
 #define STATE_BOOT "boot"
+/* The installation that the settings came from. */
+#define STATE_INSTALLED "installed"
+/* How many `chosen` there are. Without it nobody has ever sent the list. */
+#define STATE_LIST "list"
+/* Only in FILE_TARGETS: list_source_t. */
+#define TARGETS_FROM "from"
+#define TARGETS_NEW FILE_TARGETS ".new"
 #define STATE_NEW FILE_STATE ".new"
 #define STATE_BEFORE FILE_STATE ".old"
 
@@ -62,10 +70,18 @@ static int write_lines(const core_t *core, FILE *out) {
         }
         fprintf(out, MSG_ARM " %" PRId64 " %s\n", core->turn, target_word(core->target));
         lines++;
+        if (core->installed) {
+            fprintf(out, STATE_INSTALLED " %" PRId64 "\n", core->installed);
+            lines++;
+        }
         if (core->boot_id[0]) {
             fprintf(out, STATE_BOOT " %s\n", core->boot_id);
             lines++;
         }
+    }
+    if (core->chosen_known) {
+        fprintf(out, STATE_LIST " %d\n", core->chosen.count);
+        lines++;
     }
     for (int i = 0; i < core->chosen.count; i++, lines++)
         fprintf(out, MSG_CHOSEN " %s\n", core->chosen.names[i]);
@@ -73,9 +89,9 @@ static int write_lines(const core_t *core, FILE *out) {
 }
 
 static bool write_file(int folder, const char *name, const char *data, size_t size) {
-    int fd = openat(folder, name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    int fd = file_open(folder, name, O_WRONLY | O_CREAT);
     if (fd < 0) return false;
-    bool good = true;
+    bool good = ftruncate(fd, 0) == 0;
     while (size && good) {
         ssize_t written = write(fd, data, size);
         if (written < 0 && errno == EINTR) continue;
@@ -88,10 +104,11 @@ static bool write_file(int folder, const char *name, const char *data, size_t si
     return close(fd) == 0 && good;
 }
 
-/* NULL when the file cannot be read. *missing: there is no such file. */
-static char *read_file(int folder, const char *name, size_t *size, bool *missing) {
-    int fd = openat(folder, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    *missing = fd < 0 && errno == ENOENT;
+/* NULL when the file cannot be read: *error is ENOENT when there is none, EPERM when it is not
+ * ours. */
+static char *read_file(int folder, const char *name, size_t *size, int *error) {
+    int fd = file_open(folder, name, O_RDONLY);
+    *error = fd >= 0 ? 0 : errno == ENOENT ? ENOENT : EPERM;
     if (fd < 0) return NULL;
     struct stat info;
     char *data = NULL;
@@ -109,21 +126,29 @@ static char *read_file(int folder, const char *name, size_t *size, bool *missing
     return data;
 }
 
-bool state_save(const core_t *core, int folder) {
+typedef int (*lines_t)(const core_t *core, FILE *out);
+
+/* The lines and the last one, which proves that they are all there. */
+static bool write_with_end(const core_t *core, lines_t write_these, int folder, const char *name) {
     char *data = NULL;
     size_t size = 0;
     FILE *out = open_memstream(&data, &size);
     if (!out) return false;
-    int lines = write_lines(core, out);
+    int lines = write_these(core, out);
     if (fflush(out) == 0)
         fprintf(out, STATE_END " %d %08" PRIx32 "\n", lines, crc32_of(data, size));
     bool good = !ferror(out);
-    good = fclose(out) == 0 && good && write_file(folder, STATE_NEW, data, size);
+    good = fclose(out) == 0 && good && write_file(folder, name, data, size);
     free(data);
+    return good;
+}
 
-    bool missing;
+bool state_save(const core_t *core, int folder) {
+    bool good = write_with_end(core, write_lines, folder, STATE_NEW);
+    int error;
     size_t before_size;
-    char *before = read_file(folder, FILE_STATE, &before_size, &missing);
+    char *before = read_file(folder, FILE_STATE, &before_size, &error);
+    if (error == EPERM) good = false;
     if (good && before) good = write_file(folder, STATE_BEFORE, before, before_size);
     free(before);
 
@@ -177,7 +202,7 @@ static bool read_arm(core_t *core, const message_t *message) {
 }
 
 /* Words of a newer daemon are skipped: what has to be returned has the same words in all. */
-static bool read_line(core_t *core, char *line) {
+static bool read_line(core_t *core, char *line, int *listed) {
     message_t message;
     if (!message_read(line, &message)) return false;
     const char *word = message.word;
@@ -195,7 +220,16 @@ static bool read_line(core_t *core, char *line) {
         core->alone.active = true;
         return true;
     }
+    if (!strcmp(word, STATE_LIST)) {
+        int64_t count;
+        if (message.count != 1 || !number_read(field[0], 0, PROTO_HELD_MAX, &count)) return false;
+        core->chosen_known = true;
+        *listed = (int)count;
+        return true;
+    }
     if (core->mode != MODE_IS_ROOT) return true;
+    if (!strcmp(word, STATE_INSTALLED))
+        return message.count == 1 && number_read(field[0], 0, INT64_MAX, &core->installed);
     if (!strcmp(word, MSG_CONFIG)) return read_config(core, &message);
     if (!strcmp(word, MSG_ARM)) return read_arm(core, &message);
     if (!strcmp(word, STATE_BOOT) && message.count == 1)
@@ -205,6 +239,8 @@ static bool read_line(core_t *core, char *line) {
 
 static void clear(core_t *core) {
     core->held.count = core->chosen.count = 0;
+    core->chosen_known = false;
+    core->installed = 0;
     core->alone = (alone_t){0};
     core->config = (config_t){.lock_text = "-", .unlock_text = "-"};
     core->turn = 0;
@@ -212,15 +248,17 @@ static void clear(core_t *core) {
     core->boot_id[0] = '\0';
 }
 
-static bool load(core_t *core, int folder, const char *name, bool *missing) {
+static bool load(core_t *core, int folder, const char *name, int *error) {
     size_t size;
-    char *data = read_file(folder, name, &size, missing);
+    char *data = read_file(folder, name, &size, error);
     bool good = data && check_end(data, size);
     clear(core);
     if (good) {
         char *rest = data;
+        int listed = 0;
         for (char *line = strsep(&rest, "\n"); line && good; line = strsep(&rest, "\n"))
-            if (*line) good = read_line(core, line);
+            if (*line) good = read_line(core, line, &listed);
+        if (core->chosen_known && listed != core->chosen.count) good = false;
     }
     free(data);
     if (!good) clear(core);
@@ -228,11 +266,58 @@ static bool load(core_t *core, int folder, const char *name, bool *missing) {
 }
 
 state_result_t state_load(core_t *core, int folder) {
-    bool missing, missing_before;
-    if (load(core, folder, FILE_STATE, &missing)) return STATE_READ;
-    bool before = load(core, folder, STATE_BEFORE, &missing_before);
-    if (missing && missing_before) return STATE_MISSING;
+    int error, error_before;
+    /* Looked at first: a good file does not make a strange one next to it harmless. */
+    bool before = load(core, folder, STATE_BEFORE, &error_before);
+    bool good = error_before != EPERM && load(core, folder, FILE_STATE, &error);
+    if (good) return STATE_READ;
+    if (error_before == EPERM || error == EPERM) {
+        clear(core);
+        return STATE_REFUSED;
+    }
+    if (before) load(core, folder, STATE_BEFORE, &error_before);
+    if (error == ENOENT && error_before == ENOENT) return STATE_MISSING;
     /* The copy is one step behind and nobody knows which one, so only the way back is open. */
     core->target = LISTEN_UNLOCK;
     return before ? STATE_OLD : STATE_DAMAGED;
+}
+
+/* ---- what the command from a computer waits for ---- */
+
+static int write_targets(const core_t *core, FILE *out) {
+    fprintf(out, TARGETS_FROM " %d\n", (int)core->targets_from);
+    for (int i = 0; i < core->targets.count; i++)
+        fprintf(out, MSG_HELD " %s\n", core->targets.names[i]);
+    return core->targets.count + 1;
+}
+
+bool targets_save(const core_t *core, int folder) {
+    return write_with_end(core, write_targets, folder, TARGETS_NEW) &&
+           renameat(folder, TARGETS_NEW, folder, FILE_TARGETS) == 0;
+}
+
+static bool read_target(char *line, app_list_t *targets, list_source_t *from) {
+    message_t message;
+    int64_t source;
+    if (!message_read(line, &message) || message.count != 1) return false;
+    if (!strcmp(message.word, MSG_HELD))
+        return pkg_valid(message.fields[0]) && apps_add(targets, message.fields[0]);
+    if (strcmp(message.word, TARGETS_FROM) != 0 ||
+        !number_read(message.fields[0], LIST_NONE, LIST_APP, &source))
+        return false;
+    *from = (list_source_t)source;
+    return true;
+}
+
+bool targets_load(int folder, app_list_t *targets, list_source_t *from) {
+    int error;
+    size_t size;
+    char *data = read_file(folder, FILE_TARGETS, &size, &error);
+    bool good = data && check_end(data, size);
+    targets->count = 0;
+    char *rest = data;
+    for (char *line = good ? strsep(&rest, "\n") : NULL; line && good; line = strsep(&rest, "\n"))
+        if (*line) good = read_target(line, targets, from);
+    free(data);
+    return good;
 }

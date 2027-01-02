@@ -47,7 +47,7 @@ typedef struct {
     void (*grab)(void *context, bool on);
     bool (*save)(void *context);      /* the state file, see state.h */
     void (*forget)(void *context);    /* delete all the daemon's files */
-    void (*recovered)(void *context); /* delete FILE_RECOVER */
+    void (*recovered)(void *context); /* write down the targets and delete FILE_RECOVER */
     void (*leave)(void *context, int exit_code);
 } core_ops_t;
 
@@ -59,6 +59,9 @@ typedef struct {
     bool vibrate;
     auto_lock_t auto_lock;
 } config_t;
+
+/* Where the list of a command from a computer came from. */
+typedef enum { LIST_NONE, LIST_COPY, LIST_APP } list_source_t;
 
 typedef struct {
     bool active;
@@ -104,7 +107,9 @@ typedef struct {
     /* What the state file keeps. */
     app_list_t held;
     app_list_t chosen;
+    bool chosen_known; /* an empty list is a list too */
     config_t config;
+    int64_t installed; /* root: the installation of Lockem that sent the settings, 0 unknown */
     int64_t turn;
     listen_t target;
     alone_t alone;
@@ -113,6 +118,8 @@ typedef struct {
     core_session_t session;
     bool app_speaks_ours;
     bool armed;              /* since this session began */
+    bool owes_arm;           /* the app took over and has not said what is next */
+    bool sent_away;          /* another daemon still returns its apps */
     int64_t session_ends_at; /* without an answer, -1 when nothing is expected */
     int64_t call_at;         /* -1 when no call is planned */
     int calls_failed;
@@ -128,7 +135,10 @@ typedef struct {
     bool return_self_done;
     char bye[16];
     int orphan_exit;
-    bool recover_waits; /* for a list of apps from Lockem */
+    bool recover_waits; /* until the return that runs already ends */
+    /* What the command from a computer has to see come back. */
+    app_list_t targets;
+    list_source_t targets_from;
 
     command_t queue[CORE_QUEUE];
     int queued;

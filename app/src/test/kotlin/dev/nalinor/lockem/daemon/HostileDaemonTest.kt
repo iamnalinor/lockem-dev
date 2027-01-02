@@ -115,8 +115,10 @@ class HostileDaemonTest {
             assertEquals("hello 1 7", peer.hear())
             val ready = under.waitFor { it is DaemonConnection.Ready } as DaemonConnection.Ready
             assertEquals(DaemonAbility.RETURN_ONLY, ready.ability)
+            assertEquals("arm 0 none", peer.hear())
             client.arm(ready.session, turn = 1, ComboTarget.LOCK)
-            assertEquals("arm 1 lock", peer.hear())
+            client.arm(ready.session, turn = 1, ComboTarget.UNLOCK)
+            assertEquals("arm 1 unlock", peer.hear())
             assertEquals(HideResult.NoAccess, client.hide("app.a"))
         }
 
@@ -141,12 +143,44 @@ class HostileDaemonTest {
         wanted.say("hello 1 7 root app $ID", "ready 0 1")
         assertEquals("bye busy", wanted.hear())
         runBlocking {
-            val show = Thread { runBlocking { client.show("app.a") } }.apply { start() }
+            val show = Thread { runBlocking { client.show(Mode.LIGHT, "app.a") } }.apply { start() }
+            assertEquals("arm 0 none", holding.hear())
             assertEquals("show 1 app.a", holding.hear())
             holding.say("result 1 ok")
             show.join()
         }
         assertEquals("bye mode", holding.hear())
+    }
+
+    @Test
+    fun appKnowsAboutADebtThatTheDaemonHasForgotten() {
+        under.mode = Mode.ROOT
+        under.debts[Mode.LIGHT] = setOf("app.a")
+        val peer = greeted()
+        val ready = client.connection.value as DaemonConnection.Ready
+        assertEquals(DaemonAbility.RETURN_ONLY, ready.ability)
+        assertEquals(Mode.LIGHT, ready.mode)
+        assertEquals("arm 0 none", peer.hear())
+        assertEquals(HideResult.NoAccess, runBlocking { client.show(Mode.ROOT, "app.a") })
+    }
+
+    @Test
+    fun previousModeWaitsWhileThisOneHasSomethingToReturn() {
+        under.debts[Mode.LIGHT] = setOf("app.a")
+        val first = greeted()
+        val other = Peer(uid = 0)
+        other.say("hello 1 7 root app $ID", "held app.b", "ready 0 1")
+        assertEquals("bye busy", other.hear())
+        runBlocking {
+            val show = Thread { runBlocking { client.show(Mode.LIGHT, "app.a") } }.apply { start() }
+            assertEquals("show 1 app.a", first.hear())
+            first.say("result 1 ok")
+            show.join()
+        }
+        val again = Peer(uid = 0)
+        again.say("hello 1 7 root app $ID", "held app.b", "ready 0 1")
+        assertEquals("hello 1 7", again.hear())
+        assertEquals("bye busy", first.hear())
     }
 
     private companion object {

@@ -169,6 +169,52 @@ static void test_two_full_lists_fit(void) {
     CHECK(core.held.count == PROTO_HELD_LIMIT && core.chosen.count == PROTO_HELD_MAX);
 }
 
+static void test_empty_list_is_known(void) {
+    static const run_mode_t modes[] = {MODE_IS_LIGHT, MODE_IS_ROOT};
+    for (int i = 0; i < 2; i++) {
+        clean_folder();
+        begin(modes[i]);
+        CHECK(state_save(&core, folder));
+        CHECK(state_load(&core, folder) == STATE_READ && !core.chosen_known);
+        core.chosen_known = true;
+        CHECK(state_save(&core, folder));
+        begin(modes[i]);
+        CHECK(state_load(&core, folder) == STATE_READ && core.chosen_known);
+    }
+}
+
+static void test_strange_files_are_not_an_empty_list(void) {
+    static const char *const names[] = {"state", "state.old"};
+    for (int i = 0; i < 2; i++) {
+        clean_folder();
+        begin(MODE_IS_LIGHT);
+        CHECK(apps_add(&core.held, "app.a"));
+        CHECK(state_save(&core, folder) && state_save(&core, folder));
+        CHECK(fchmodat(folder, names[i], 0644, 0) == 0);
+        CHECK(state_load(&core, folder) == STATE_REFUSED);
+        CHECK(!state_save(&core, folder));
+        struct stat info;
+        CHECK(fstatat(folder, names[i], &info, 0) == 0 && (info.st_mode & 0777) == 0644);
+    }
+}
+
+static void test_targets(void) {
+    clean_folder();
+    begin(MODE_IS_LIGHT);
+    app_list_t *targets = calloc(1, sizeof *targets);
+    list_source_t from = LIST_NONE;
+    CHECK(!targets_load(folder, targets, &from));
+    core.targets_from = LIST_COPY;
+    CHECK(apps_add(&core.targets, "app.a") && apps_add(&core.targets, "app.b"));
+    CHECK(targets_save(&core, folder));
+    CHECK(targets_load(folder, targets, &from));
+    CHECK(from == LIST_COPY && targets->count == 2 && apps_have(targets, "app.b"));
+    write_raw("targets", "from 1\nheld app.a\n");
+    CHECK(!targets_load(folder, targets, &from));
+    CHECK(unlinkat(folder, "targets", 0) == 0);
+    free(targets);
+}
+
 int main(void) {
     CHECK(mkdtemp(path) != NULL);
     folder = open(path, O_RDONLY | O_DIRECTORY);
@@ -182,6 +228,9 @@ int main(void) {
     RUN(test_reads_the_file_of_a_newer_daemon);
     RUN(test_failed_write_keeps_the_previous_file);
     RUN(test_two_full_lists_fit);
+    RUN(test_empty_list_is_known);
+    RUN(test_strange_files_are_not_an_empty_list);
+    RUN(test_targets);
     clean_folder();
     close(folder);
     CHECK(rmdir(path) == 0);

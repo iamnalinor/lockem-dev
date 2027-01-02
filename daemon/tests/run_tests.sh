@@ -35,7 +35,9 @@ check pkgname pkgname
 check protocol pkgname
 check targets combo
 check message message
-check state state core message combo pkgname
+check file file
+check guard guard
+check state state file core message combo pkgname
 check core core message combo pkgname
 check android android core message combo pkgname
 check keys keys -Wl,--wrap=ioctl

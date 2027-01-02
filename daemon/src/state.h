@@ -9,6 +9,7 @@ typedef enum {
     STATE_READ,
     STATE_OLD,     /* the file was damaged, the copy before it was not */
     STATE_DAMAGED, /* both are damaged */
+    STATE_REFUSED, /* one of them is not our file, see file.h */
 } state_result_t;
 
 uint32_t crc32_of(const void *data, size_t size);
@@ -19,5 +20,9 @@ bool state_save(const core_t *core, int folder);
 /* Fills in the part of the core that the file keeps. Unless it returns STATE_READ, the daemon only
    returns apps: the target is unlock. */
 state_result_t state_load(core_t *core, int folder);
+
+/* FILE_TARGETS. */
+bool targets_save(const core_t *core, int folder);
+bool targets_load(int folder, app_list_t *targets, list_source_t *from);
 
 #endif

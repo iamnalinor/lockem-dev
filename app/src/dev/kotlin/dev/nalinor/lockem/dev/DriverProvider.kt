@@ -55,11 +55,11 @@ class DriverProvider : ContentProvider() {
                 events += "log $event $code"
             }
         }
-    private val client = SocketDaemonClient(VERSION, { mode }, log, scope)
+    private val client = SocketDaemonClient(VERSION, { mode }, { if (it == mode) held else emptySet() }, log, scope)
     private val saved: SharedPreferences by lazy {
         requireNotNull(context).getSharedPreferences("driver", Context.MODE_PRIVATE)
     }
-    private val hider by lazy { DaemonHider(requireNotNull(context), client) }
+    private val hider by lazy { DaemonHider(requireNotNull(context), client, mode ?: Mode.LIGHT) }
 
     private val mode get() = text("mode")?.let(Mode::valueOf)
     private val apps get() = names("apps")
@@ -102,11 +102,16 @@ class DriverProvider : ContentProvider() {
 
             is DaemonEvent.Trigger -> {
                 events += "trigger ${event.action} ${event.cause} ${event.id.sequence}"
-                if (!answers) return
+                // Without its own list the app leaves this one to the daemon.
+                if (!answers || (event.cause == TriggerCause.COMPUTER && config() == null)) return
                 if (event.action == TriggerAction.LOCK ||
                     event.cause == TriggerCause.COMPUTER
                 ) {
                     save("held", held + apps)
+                }
+                if (event.cause == TriggerCause.COMPUTER) {
+                    config()?.let { client.configure(it) }
+                    (client.connection.value as? DaemonConnection.Ready)?.let { client.keep(it.session, held) }
                 }
                 client.acknowledge(event.id)
                 if (event.action == TriggerAction.LOCK) lock() else unlock()
@@ -119,7 +124,7 @@ class DriverProvider : ContentProvider() {
 
     private suspend fun unlock() =
         held.forEach {
-            val result = client.show(it)
+            val result = client.show(mode ?: Mode.LIGHT, it)
             events += "show $it $result"
             if (result == HideResult.Done || result == HideResult.Gone) save("held", held - it)
         }
@@ -152,7 +157,7 @@ class DriverProvider : ContentProvider() {
             "events" -> events.joinToString("; ")
             "held" -> held.joinToString(",")
             "hide" -> client.hide(arg).toString()
-            "show" -> client.show(arg).toString()
+            "show" -> client.show(mode ?: Mode.LIGHT, arg).toString()
             "presence" -> hider.presence(arg).toString()
             "feed" -> client.setFeed(KeyFeed.valueOf(arg)).let { "ok" }
             "stop" -> client.stop(force = arg == "force").toString()

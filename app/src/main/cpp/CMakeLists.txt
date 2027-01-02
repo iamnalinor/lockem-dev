@@ -28,6 +28,8 @@ add_executable(lockemd
     ../../../../daemon/src/android.c
     ../../../../daemon/src/combo.c
     ../../../../daemon/src/core.c
+    ../../../../daemon/src/file.c
+    ../../../../daemon/src/guard.c
     ../../../../daemon/src/home.c
     ../../../../daemon/src/job.c
     ../../../../daemon/src/keys.c

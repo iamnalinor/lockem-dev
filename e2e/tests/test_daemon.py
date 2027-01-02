@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from harness.checks import App, app_state, eventually, expect_app
-from harness.daemon import NO_LIST, STARTED, UNTRUSTED, USAGE, Daemon, set_up
+from harness.daemon import FAILED, NO_LIST, STARTED, UNTRUSTED, USAGE, Daemon, set_up
 from harness.device import wait_until
 from harness.keys import POWER, VOLUME_DOWN, VOLUME_UP, click, sequence, shift
 from harness.scenario import ACCOUNT, PLAIN, Scenario
@@ -67,6 +67,31 @@ class StartTest(DaemonScenario):
         self.assertEqual(code, UNTRUSTED)
         self.daemon.expect_gone()
         self.assertIsNone(self.daemon.files())
+
+    def test_files_that_somebody_else_could_change_stop_everything(self):
+        session = self.connect()
+        keys = self.plug_in_keys()
+        self.hide(keys)
+        self.daemon.kill()
+        state = f"{self.daemon.folder}/state"
+        self.device.shell("chmod", "644", state)
+        for command in (("daemon", self.mode, self.package, "app"), ("trust", self.package)):
+            self.assertEqual(self.daemon.run(*command)[0], FAILED)
+        expect_app(self.device, PLAIN, self.hidden)
+        self.assertEqual(self.device.shell("stat", "-c", "%a", state).strip(), "644")
+        self.device.shell("chmod", "600", state)
+        self.daemon.start()
+        self.daemon.wait_until_connected(after=session)
+        self.unhide(keys)
+
+    def test_second_trust_returns_everything_first(self):
+        keys = self.plug_in_keys()
+        self.connect()
+        self.hide(keys)
+        self.daemon.trust()
+        expect_app(self.device, PLAIN, App.VISIBLE)
+        self.daemon.expect_gone()
+        self.assertEqual(self.daemon.files(), ["courier.apk", "lock", "signer"])
 
     def test_wrong_arguments_change_nothing(self):
         for arguments in (
@@ -273,9 +298,21 @@ class RecoveryTest(DaemonScenario):
             expect_app(self.device, PLAIN, App.VISIBLE)
 
     def test_computer_without_a_list_says_so(self):
-        set_up(self.daemon, LOCK, UNLOCK, [])
+        self.daemon.drive("mode", "LIGHT")
         self.daemon.trust()
         self.assertEqual(self._recover()[0], NO_LIST)
+        # An empty list is an answer too.
+        set_up(self.daemon, LOCK, UNLOCK, [])
+        self.assertEqual(self._recover()[0], STARTED)
+
+    def test_computer_uses_the_last_list_when_lockem_does_not_answer(self):
+        self.connect()
+        self.daemon.drive("answers", "no")
+        self.device.shell("pm", "disable-user", "--user", "0", PLAIN)
+        code, output = self._recover()
+        self.assertEqual(code, STARTED, output)
+        self.assertIn("its last list", output)
+        expect_app(self.device, PLAIN, App.VISIBLE)
 
     def test_restore_takes_the_list_from_the_computer(self):
         self.install(ACCOUNT)
@@ -322,6 +359,16 @@ class KeysTest(DaemonScenario):
         wait_until("Android has the keys", recorder.sees_the_keys)
         keys.play(click(VOLUME_UP))
         wait_until("the volume changed", lambda: self._volume() != 5)
+
+    def test_stopped_daemon_gives_the_keys_back(self):
+        """A stopped process gets no signal but SIGKILL, so another one has to watch it."""
+        keys = self.plug_in_keys()
+        recorder = self.record(keys)
+        self.connect()
+        self._grab(recorder)
+        self.device.shell("kill", "-STOP", str(self.daemon.pid()))
+        wait_until("Android has the keys", recorder.sees_the_keys)
+        eventually(self.daemon.expect_gone)
 
     def test_dead_daemon_gives_the_keys_back(self):
         keys = self.plug_in_keys()

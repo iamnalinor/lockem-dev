@@ -58,14 +58,14 @@ internal object Courier {
         val packages = Packages()
         when (arguments[0]) {
             "identity" -> {
-                val app = packages.requireApp(packageName)
-                println("${packages.onlyCertificate(packageName)} ${app.sourceDir}")
+                val certificate = packages.onlyCertificate(packageName)
+                println("$certificate ${packages.installation(packageName)}")
             }
 
             "verify" -> {
-                val app = packages.requireApp(packageName)
+                val installation = packages.installation(packageName)
                 packages.requireTrusted(packageName, arguments[FIRST_OPTION])
-                println(app.sourceDir)
+                println(installation)
             }
 
             "attach" -> {
@@ -116,7 +116,12 @@ internal object Courier {
             return app?.takeIf { it.flags and ApplicationInfo.FLAG_INSTALLED != 0 }
         }
 
-        fun requireApp(packageName: String): ApplicationInfo = app(packageName) ?: throw Refused(EXIT_GONE)
+        /** When it was installed, which an update does not change, and the APK. */
+        fun installation(packageName: String): String {
+            val app = app(packageName) ?: throw Refused(EXIT_GONE)
+            val info = invokeWithFlags("getPackageInfo", packageName, PackageManager.MATCH_UNINSTALLED_PACKAGES)
+            return "${(info as PackageInfo).firstInstallTime} ${app.sourceDir}"
+        }
 
         /** SHA-256. An APK with several signers has no single owner, so it is refused. */
         fun onlyCertificate(packageName: String): String {

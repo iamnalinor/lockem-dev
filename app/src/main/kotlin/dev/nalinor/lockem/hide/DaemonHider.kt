@@ -4,20 +4,22 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.daemon.DaemonClient
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Hides apps through the daemon, in Light and Root. */
+/** Hides apps through the daemon of [mode], Light or Root, and returns only what that one owes. */
 class DaemonHider(
     private val context: Context,
     private val client: DaemonClient,
+    private val mode: Mode,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : Hider {
     override suspend fun hide(packageName: String): HideResult = client.hide(packageName)
 
-    override suspend fun show(packageName: String): HideResult = client.show(packageName)
+    override suspend fun show(packageName: String): HideResult = client.show(mode, packageName)
 
     override suspend fun presence(packageName: String): Presence =
         withContext(io) {

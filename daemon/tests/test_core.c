@@ -753,16 +753,26 @@ static void test_goodbye_during_other_commands(void) {
 
 /* ---- the command from a computer ---- */
 
-static void test_recover_returns_every_chosen_app(void) {
-    ready(MODE_IS_LIGHT, NULL, "arm 1 lock");
+static void test_recover_asks_the_app_for_its_present_list(void) {
+    ready(MODE_IS_LIGHT, "held app.a", "arm 1 lock");
+    line("config 6 - - 1 never 1");
+    line("chosen app.c");
+    forget_steps();
     core_wake(&core, now, true);
-    DID("save; > trigger " ME " 1 1 1000 unlock computer; hold");
-    CHECK(core.held.count == 2);
+    DID("> trigger " ME " 1 1 1000 unlock computer; hold");
+    /* The last list may be old, so nothing of it is held before Lockem has answered. */
+    CHECK(core.held.count == 1);
+    line("held app.d");
+    line("show 1 app.e");
     line("ack " ME " 1");
-    DID("recovered");
+    DID("save; show app.e; recovered");
+    CHECK(core.held.count == 2 && !apps_have(&core.held, "app.c"));
+    CHECK(core.targets_from == LIST_APP && core.targets.count == 3);
+    CHECK(apps_have(&core.targets, "app.a") && apps_have(&core.targets, "app.d") &&
+          apps_have(&core.targets, "app.e"));
 }
 
-static void test_recover_without_the_app(void) {
+static void test_recover_uses_the_last_list_when_nobody_answers(void) {
     ready(MODE_IS_LIGHT, NULL, "arm 1 lock");
     core_session_lost(&core, now);
     core_wake(&core, now, true);
@@ -772,25 +782,90 @@ static void test_recover_without_the_app(void) {
     tick();
     android_answers();
     DID("save; show app.a; save; show app.b; save; recovered");
+    CHECK(core.targets_from == LIST_COPY && core.targets.count == 2);
+    /* Lockem hears about it later, and a second request starts over. */
+    core_wake(&core, now, true);
+    CHECK(core.trigger.active && core.alone.active);
 }
 
-static void test_recover_waits_for_a_list(void) {
+static void test_recover_without_any_list(void) {
     begin(MODE_IS_LIGHT);
+    CHECK(apps_add(&core.held, "app.a"));
     core_start(&core, now, true);
     core_wake(&core, now, true);
-    connect_app();
-    forget_steps();
-    line("config 5 - - 1 never 1");
-    line("chosen app.a");
-    DID("save; save; > trigger " ME " 1 0 1000 unlock computer; hold");
+    now += ALONE_AFTER_MS;
+    tick();
+    android_answers();
+    CHECK(strstr(did, "show app.a; save; recovered"));
+    CHECK(core.targets_from == LIST_NONE && core.targets.count == 1);
+}
 
-    begin(MODE_IS_LIGHT);
-    core_start(&core, now, true);
+static void test_recover_waits_for_the_return_that_runs(void) {
+    ready(MODE_IS_LIGHT, "held app.a", "arm 1 unlock");
+    core_session_lost(&core, now);
+    type(VOLUME_DOWN);
+    now += ALONE_AFTER_MS;
+    tick();
     core_wake(&core, now, true);
-    connect_app();
+    CHECK(!core.trigger.active);
+    android_answers();
+    tick();
+    CHECK(core.trigger.active && !strcmp(core.trigger.cause, CAUSE_COMPUTER));
+}
+
+/* ---- who finishes the return ---- */
+
+static void test_app_that_dies_after_ack_is_called_at_once(void) {
+    static const run_mode_t modes[] = {MODE_IS_LIGHT, MODE_IS_ROOT};
+    for (int i = 0; i < 2; i++) {
+        ready(modes[i], "held app.a", "arm 1 unlock");
+        type(VOLUME_DOWN);
+        line("ack " ME " 1");
+        now += 2 * ALONE_AFTER_MS;
+        forget_steps();
+        tick();
+        DID(""); /* the app has taken over */
+        core_session_lost(&core, now);
+        tick();
+        DID("call");
+        core_called(&core, now, CALL_FAILED);
+        forget_steps();
+        type(VOLUME_DOWN);
+        CHECK(strstr(did, "buzz")); /* and the person can ask again */
+    }
+}
+
+static void test_app_of_another_version_arms_only_the_way_back(void) {
+    ready(MODE_IS_LIGHT, "held app.a", "arm 1 lock");
+    core_session_lost(&core, now);
+    wait_ms(1000);
+    core_called(&core, now, CALL_OK);
+    line("hello 2 9");
+    line("arm 2 lock");
     forget_steps();
-    line("config 5 - - 1 never 0");
-    DID("save; save; recovered");
+    type(VOLUME_UP);
+    DID("");
+    line("arm 2 both");
+    type(VOLUME_UP);
+    DID("");
+    type(VOLUME_DOWN);
+    CHECK(strstr(did, "unlock combo"));
+}
+
+static void test_busy_app_is_called_again_in_root_too(void) {
+    begin(MODE_IS_ROOT);
+    core_start(&core, now, true);
+    tick();
+    core_called(&core, now, CALL_OK);
+    forget_steps();
+    line("bye busy"); /* instead of a greeting */
+    DID("hang up");
+    wait_ms(1000);
+    DID("call");
+    core_called(&core, now, CALL_OK);
+    forget_steps();
+    line("bye mode");
+    DID("> bye mode; leave 0");
 }
 
 /* ---- the screen ---- */
@@ -960,9 +1035,13 @@ int main(void) {
     RUN(test_untrusted_lockem_gets_no_answer);
     RUN(test_goodbyes);
     RUN(test_goodbye_during_other_commands);
-    RUN(test_recover_returns_every_chosen_app);
-    RUN(test_recover_without_the_app);
-    RUN(test_recover_waits_for_a_list);
+    RUN(test_recover_asks_the_app_for_its_present_list);
+    RUN(test_recover_uses_the_last_list_when_nobody_answers);
+    RUN(test_recover_without_any_list);
+    RUN(test_recover_waits_for_the_return_that_runs);
+    RUN(test_app_that_dies_after_ack_is_called_at_once);
+    RUN(test_app_of_another_version_arms_only_the_way_back);
+    RUN(test_busy_app_is_called_again_in_root_too);
     RUN(test_screen_off_locks_once);
     RUN(test_start_in_the_dark_does_not_lock);
     RUN(test_five_minutes_include_sleep);

@@ -32,13 +32,15 @@ import java.io.IOException
 /**
  * [DaemonClient] over the sockets that the daemon brings through [LinkProvider].
  *
- * [mode] is the mode the person uses now, null before the first choice. [scope] lives as long as the
+ * [mode] is the mode the person uses now, null before the first choice. [debts] are the apps that the
+ * daemon of a mode still has to return as far as the app knows, `LockStatus.heldByMode`. [scope] lives as long as the
  * process. [io] is for reads and writes, which block.
  */
 @Suppress("TooManyFunctions") // Both halves of one session, and they share its lock.
 class SocketDaemonClient(
     private val versionCode: Int,
     private val mode: () -> Mode?,
+    private val debts: (Mode) -> Set<String>,
     private val log: EventLog,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -118,7 +120,7 @@ class SocketDaemonClient(
         }
     }
 
-    /** Decides who is in charge: the daemon of this mode, unless another one still holds apps. */
+    /** Decides who is in charge. Daemons that have something to return go one after another. */
     @Suppress("ReturnCount") // Two refusals and a session.
     private fun open(
         greeting: DaemonGreeting,
@@ -126,19 +128,26 @@ class SocketDaemonClient(
     ): DaemonSession? {
         val isWanted = greeting.mode == mode()
         val session = DaemonSession(lastSession + 1, greeting, isWanted, socket)
+        session.held += debts(greeting.mode).filter(::isPackageName)
         val previous = current
+        val isSameMode = previous?.greeting?.mode == greeting.mode
         if (!isWanted && session.isDone) {
             session.send("bye mode")
             return null
         }
-        if (isWanted && previous?.isWanted == false) {
+        if (previous != null && !isSameMode && !(previous.isWanted && previous.isDone)) {
             session.send("bye busy")
             return null
         }
-        previous?.end(if (isWanted || !previous.isWanted) "replaced" else "busy")
+        previous?.end(if (isSameMode) "replaced" else "busy")
         lastSession += 1
         session.send("hello $PROTO_VERSION $versionCode")
-        if (session.ability == DaemonAbility.FULL) config?.let { session.send(it.lines()) }
+        if (session.ability == DaemonAbility.FULL) {
+            config?.let { session.send(it.lines()) }
+        } else {
+            // It may still listen for the combo that locks, from the time when it was in charge.
+            session.send("arm 0 none")
+        }
         current = session
         connection.value = session.ready()
         write(LogLevel.INFO, LogEvent.DAEMON_CONNECTED, greeting.versionCode)
@@ -154,6 +163,7 @@ class SocketDaemonClient(
     private fun DaemonSession.ready() =
         DaemonConnection.Ready(
             session = id,
+            mode = greeting.mode,
             ability = ability,
             versionCode = greeting.versionCode,
             startedBy = greeting.start,
@@ -237,7 +247,7 @@ class SocketDaemonClient(
         message: Message,
     ) {
         message.number(0, 0..Int.MAX_VALUE.toLong())
-        session.stopped?.complete(StopResult.HoldsApps(session.left.toSet()))
+        session.stopped?.complete(StopResult.HoldsApps(session.greeting.mode, session.left.toSet()))
         session.left.clear()
     }
 
@@ -283,7 +293,9 @@ class SocketDaemonClient(
         target: ComboTarget,
     ) {
         withSession {
-            if (it.id == session) it.isArmed = it.send("arm $turn ${target.name.lowercase()}")
+            val canOnlyReturn = it.ability == DaemonAbility.RETURN_ONLY
+            val isAllowed = !canOnlyReturn || target == ComboTarget.NONE || target == ComboTarget.UNLOCK
+            if (it.id == session && isAllowed) it.isArmed = it.send("arm $turn ${target.name.lowercase()}")
         }
     }
 
@@ -312,20 +324,29 @@ class SocketDaemonClient(
         }
     }
 
-    override suspend fun hide(packageName: String): HideResult = command(packageName, hide = true)
+    override suspend fun hide(packageName: String): HideResult = command(packageName, returnFor = null)
 
-    override suspend fun show(packageName: String): HideResult = command(packageName, hide = false)
+    override suspend fun show(
+        mode: Mode,
+        packageName: String,
+    ): HideResult = command(packageName, returnFor = mode)
 
     /** Runs in [scope], so a caller that gives up does not leave a command without its end. */
     private suspend fun command(
         packageName: String,
-        hide: Boolean,
+        returnFor: Mode?,
     ): HideResult =
         scope
             .async(io) {
                 commands.withLock {
+                    val hide = returnFor == null
                     val answer = CompletableDeferred<HideResult>()
-                    val session = lock.withLock { current?.takeIf { it.request(packageName, hide, answer) } }
+                    val session =
+                        lock.withLock {
+                            current
+                                ?.takeIf { hide || it.greeting.mode == returnFor }
+                                ?.takeIf { it.request(packageName, hide, answer) }
+                        }
                     if (session == null) {
                         HideResult.NoAccess
                     } else {

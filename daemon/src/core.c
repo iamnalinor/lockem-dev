@@ -86,6 +86,9 @@ static listen_t wanted_target(const core_t *core) {
     if (core->trigger.active || core->returning != RETURN_NONE) return LISTEN_NONE;
     /* What the daemon could not return by itself is returned by one more combo. */
     if (core->alone.active) return core->held.count ? LISTEN_UNLOCK : LISTEN_NONE;
+    /* Nobody but the daemon is there for the apps that are still hidden. */
+    if (core->target == LISTEN_NONE && core->held.count && core->session != SESSION_OPEN)
+        return LISTEN_UNLOCK;
     return core->target;
 }
 
@@ -145,9 +148,12 @@ static void plan_next_call(core_t *core, int64_t now) {
         plan_call(core, often ? now + CALL_DELAYS_MS[0] : core->trigger.act_at);
         return;
     }
+    bool unfinished = core->owes_arm || (core->target == LISTEN_NONE && core->held.count);
     /* In root the app is not kept in memory for nothing. */
-    if (core->mode == MODE_IS_ROOT && !core->alone.active && !core->recover_waits) return;
-    plan_call(core, now + delay);
+    if (core->mode == MODE_IS_ROOT && !core->alone.active && !core->recover_waits && !unfinished &&
+        !core->sent_away)
+        return;
+    plan_call(core, core->owes_arm && core->calls_failed == 1 ? now : now + delay);
 }
 
 static void end_session(core_t *core, int64_t now) {
@@ -162,6 +168,7 @@ static void end_session(core_t *core, int64_t now) {
     for (int i = 0; i < core->queued; i++)
         if (!core->queue[i].id) core->queue[kept++] = core->queue[i];
     core->queued = kept;
+    listen_again(core);
     plan_next_call(core, now);
 }
 
@@ -295,6 +302,11 @@ void core_ran(core_t *core, int64_t now, run_result_t result, const char *text) 
 
 /* ---- returning without the app ---- */
 
+static void add_all(core_t *core, app_list_t *to, const app_list_t *from) {
+    for (int i = 0; i < from->count; i++)
+        if (!apps_add(to, from->names[i])) core_log(core, 'e', LOG_HELD_OVERFLOW, to->count);
+}
+
 static void finish_alone(core_t *core, int64_t now) {
     if (!strcmp(core->alone.cause, CAUSE_COMPUTER)) core->ops->recovered(core->context);
     core_log(core, 'w', LOG_ACTED_ALONE, core->held.count);
@@ -364,6 +376,12 @@ static void begin_return(core_t *core, int64_t now, return_reason_t reason) {
 }
 
 static void act_alone(core_t *core, int64_t now, const char *cause) {
+    if (!strcmp(cause, CAUSE_COMPUTER)) {
+        /* Lockem has not answered, so its last list is the best one there is. */
+        add_all(core, &core->held, &core->chosen);
+        add_all(core, &core->targets, &core->held);
+        core->targets_from = core->chosen_known ? LIST_COPY : LIST_NONE;
+    }
     core->trigger.active = false;
     core->target = LISTEN_NONE;
     core->alone = (alone_t){.active = true, .sequence = ++core->sequence};
@@ -401,6 +419,7 @@ static void begin_trigger(core_t *core, int64_t now, bool lock, const char *caus
         .calls_left = FULL_CALLS,
     };
     snprintf(core->trigger.cause, sizeof core->trigger.cause, "%s", cause);
+    if (!strcmp(cause, CAUSE_COMPUTER)) core->targets = core->held;
     core->target = LISTEN_NONE;
     listen_again(core);
     bool lockem_hidden = apps_have(&core->held, core->package);
@@ -454,30 +473,22 @@ static void trigger_is_late(core_t *core, int64_t now) {
 
 /* ---- the command from a computer ---- */
 
+static bool recovering(const core_t *core) {
+    return core->trigger.active && !strcmp(core->trigger.cause, CAUSE_COMPUTER);
+}
+
+/* Asks Lockem first: only it knows the present list. */
 static void recover_now(core_t *core, int64_t now) {
+    if (!core->recover_waits || core->returning != RETURN_NONE) return;
     core->recover_waits = false;
-    for (int i = 0; i < core->chosen.count; i++)
-        if (!apps_add(&core->held, core->chosen.names[i]))
-            core_log(core, 'e', LOG_HELD_OVERFLOW, core->held.count);
-    save(core);
-    if (!core->held.count) { /* Lockem has answered, and its list is empty */
-        core->ops->recovered(core->context);
-        return;
-    }
-    /* The return that runs already will also get to the added apps. */
-    if (core->returning != RETURN_NONE) return;
-    core->alone.active = false;
-    begin_trigger(core, now, false, CAUSE_COMPUTER);
+    if (!recovering(core)) begin_trigger(core, now, false, CAUSE_COMPUTER);
 }
 
 void core_wake(core_t *core, int64_t now, bool recover) {
     core->calls_failed = 0;
     if (recover && core->mode != MODE_IS_FULL) {
-        if (core->chosen.count || core->held.count || core->config.known) {
-            recover_now(core, now);
-            return;
-        }
         core->recover_waits = true;
+        recover_now(core, now);
     }
     call_soon(core, now);
 }
@@ -513,13 +524,13 @@ static bool config_begins(core_t *core, const message_t *message) {
     return true;
 }
 
-static void config_ends(core_t *core, int64_t now) {
+static void config_ends(core_t *core) {
     core->chosen_left = -1;
     core->config = core->new_config;
     core->chosen = core->new_chosen;
+    core->chosen_known = true;
     read_combos(core);
     save(core);
-    if (core->recover_waits) recover_now(core, now);
 }
 
 static bool listen_read(const char *word, listen_t *out) {
@@ -541,8 +552,14 @@ static bool on_arm(core_t *core, const message_t *message) {
     if (message->count != 2 || !number_read(message->fields[0], 0, INT64_MAX, &turn) ||
         !listen_read(message->fields[1], &target))
         return false;
+    /* An app of another version may only return. */
+    if (!core->app_speaks_ours)
+        target = target == LISTEN_LOCK   ? LISTEN_NONE
+                 : target == LISTEN_BOTH ? LISTEN_UNLOCK
+                                         : target;
     bool changed = turn != core->turn || target != core->target;
     core->armed = true;
+    core->owes_arm = false;
     core->turn = turn;
     core->target = target;
     if (core->trigger.active)
@@ -562,16 +579,25 @@ static bool on_ack(core_t *core, const message_t *message) {
     trigger_t *trigger = &core->trigger;
     if (trigger->active && sequence == trigger->sequence &&
         !strcmp(message->fields[0], core->daemon)) {
+        if (recovering(core)) {
+            add_all(core, &core->targets, &core->held);
+            core->targets_from = LIST_APP;
+            core->ops->recovered(core->context);
+        }
         trigger->active = false;
+        core->owes_arm = true;
         core->session_ends_at = -1;
-        if (!strcmp(trigger->cause, CAUSE_COMPUTER)) core->ops->recovered(core->context);
         listen_again(core);
     }
     if (core->alone.active && sequence == core->alone.sequence &&
         !strcmp(message->fields[0], core->alone.daemon)) {
         core->alone.active = false;
         /* The app goes on with what is left. */
-        if (core->returning == RETURN_ALONE) core->returning = RETURN_NONE;
+        if (core->returning == RETURN_ALONE) {
+            core->returning = RETURN_NONE;
+            if (!strcmp(core->alone.cause, CAUSE_COMPUTER)) core->ops->recovered(core->context);
+        }
+        core->owes_arm = true;
         save(core);
         listen_again(core);
     }
@@ -588,6 +614,7 @@ static bool on_bye(core_t *core, int64_t now, const message_t *message) {
         begin_return(core, now, RETURN_BYE);
         return true;
     }
+    core->sent_away = !strcmp(reason, BYE_BUSY);
     hang_up(core, now);
     return true;
 }
@@ -608,6 +635,7 @@ static bool on_feed(core_t *core, int64_t now, const message_t *message) {
 
 static bool on_held(core_t *core, const message_t *message) {
     if (message->count != 1 || !pkg_valid(message->fields[0])) return false;
+    if (recovering(core)) apps_add(&core->targets, message->fields[0]);
     if (core->mode == MODE_IS_FULL || apps_have(&core->held, message->fields[0])) return true;
     if (!apps_add(&core->held, message->fields[0]))
         core_log(core, 'e', LOG_HELD_OVERFLOW, core->held.count);
@@ -621,6 +649,7 @@ static bool on_command(core_t *core, const message_t *message, bool hide) {
     if (message->count != 2 || !number_read(message->fields[0], 1, SEQUENCE_MAX, &id) ||
         !pkg_valid(message->fields[1]))
         return false;
+    if (!hide && recovering(core)) apps_add(&core->targets, message->fields[1]);
     if (hide)
         command_hide(core, id, message->fields[1]);
     else if (core->mode == MODE_IS_FULL || !enqueue(core, id, false, message->fields[1]))
@@ -636,6 +665,8 @@ static bool on_hello(core_t *core, int64_t now, const message_t *message) {
     core->session = SESSION_OPEN;
     core->session_ends_at = -1;
     core->app_speaks_ours = protocol == core->protocol;
+    core->sent_away = false;
+    listen_again(core);
     core->calls_failed = 0;
     core->call_at = -1;
     int count = core->log_count;
@@ -647,11 +678,11 @@ static bool on_hello(core_t *core, int64_t now, const message_t *message) {
     return true;
 }
 
-static bool on_chosen(core_t *core, int64_t now, const message_t *message) {
+static bool on_chosen(core_t *core, const message_t *message) {
     if (core->chosen_left <= 0 || message->count != 1 || !pkg_valid(message->fields[0]))
         return false;
     apps_add(&core->new_chosen, message->fields[0]);
-    if (--core->chosen_left == 0) config_ends(core, now);
+    if (--core->chosen_left == 0) config_ends(core);
     return true;
 }
 
@@ -661,10 +692,10 @@ static bool on_ours(core_t *core, int64_t now, const message_t *message) {
     int64_t id;
     if (!strcmp(word, MSG_CONFIG)) {
         if (!config_begins(core, message)) return false;
-        if (!core->chosen_left) config_ends(core, now);
+        if (!core->chosen_left) config_ends(core);
         return true;
     }
-    if (!strcmp(word, MSG_CHOSEN)) return on_chosen(core, now, message);
+    if (!strcmp(word, MSG_CHOSEN)) return on_chosen(core, message);
     if (!strcmp(word, MSG_HIDE)) return on_command(core, message, true);
     if (!strcmp(word, MSG_FEED)) return on_feed(core, now, message);
     if (!strcmp(word, MSG_DO)) {
@@ -677,6 +708,8 @@ static bool on_ours(core_t *core, int64_t now, const message_t *message) {
 
 static bool on_message(core_t *core, int64_t now, const message_t *message) {
     const char *word = message->word;
+    /* An app that does not want us says so at once. */
+    if (core->session != SESSION_OPEN && !strcmp(word, MSG_BYE)) return on_bye(core, now, message);
     if (core->session != SESSION_OPEN)
         return !strcmp(word, MSG_HELLO) && on_hello(core, now, message);
     if (!strcmp(word, MSG_HELLO)) return false;
@@ -795,6 +828,7 @@ int64_t core_tick(core_t *core, int64_t now) {
     }
     if (core->trigger.active && due(core->trigger.act_at, now)) trigger_is_late(core, now);
     check_window(core, now);
+    recover_now(core, now);
     bool free = core->session == SESSION_NONE && !core->running && !core->queued &&
                 core->returning == RETURN_NONE;
     if (free && due(core->call_at, now)) {

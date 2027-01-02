@@ -62,7 +62,17 @@ class ClientUnderTest : AutoCloseable {
     @Volatile
     var mode: Mode? = Mode.LIGHT
     val log = RecordingLog()
-    val client = SocketDaemonClient(versionCode = 7, mode = { mode }, log = log, scope = scope)
+
+    /** What the app still has to return, by the mode that has hidden it. */
+    val debts = ConcurrentHashMap<Mode, Set<String>>()
+    val client =
+        SocketDaemonClient(
+            versionCode = 7,
+            mode = { mode },
+            debts = { debts[it].orEmpty() },
+            log = log,
+            scope = scope,
+        )
 
     fun waitFor(predicate: (DaemonConnection) -> Boolean) =
         runBlocking { withTimeout(WAIT_MS) { client.connection.first(predicate) } }
