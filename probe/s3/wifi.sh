@@ -1,4 +1,7 @@
 install app
+s settings put global verifier_verify_adb_installs 0
+echo "image $image ro.adb.secure=$(s getprop ro.adb.secure)"
+echo "configfs=$(s getprop sys.usb.configfs) controller=$(s getprop sys.usb.controller)"; echo '-- USB gadget HAL'; s service list | grep -i gadget || echo '  no AIDL service'; s lshal 2>/dev/null | grep -i gadget || echo '  no HIDL service'
 s logcat -G 8M; s logcat -c
 s pm grant probe.app android.permission.WRITE_SECURE_SETTINGS
 s settings put global development_settings_enabled 1
@@ -17,7 +20,7 @@ tls(){ local p; p=$(s getprop service.adb.tls.port); [[ -n $p && $p != 0 && $p !
 title 'wireless debugging on'
 s svc wifi enable; await 40 connected; s cmd wifi status | grep -oE 'SSID: [^,]*' | head -1
 switches; s settings put global adb_wifi_enabled 1; allow
-await 20 tls || true; switches
+await 5 tls || true; switches
 s getprop | grep -iE 'adb|mdns' || true
 
 title 'control: connect before pairing'
@@ -60,14 +63,20 @@ W=70 op app adb,wifi0; switches
 W=50 op app adb,dev0
 title 'Wi-Fi lost, USB debugging on'
 ( sleep 4; s svc wifi disable ) & W=40 op app adb,state,20; switches
-s svc wifi enable; await 40 connected; await 20 tls || true; switches
+s svc wifi enable; await 40 connected; await 5 tls || true; switches
 echo '-- after the network is back'; W=30 op app adb,state,10
-s settings put global adb_wifi_enabled 1; await 15 tls || true; switches
+s settings put global adb_wifi_enabled 1; await 5 tls || true; switches
 title 'control: both switches off'
 W=70 op app adb,both0; timeout 60 adb wait-for-device; switches
-s settings put global adb_wifi_enabled 1; await 15 tls || true
+s settings put global adb_wifi_enabled 1; await 5 tls || true
 title 'Wi-Fi lost while USB debugging is off'
 ( sleep 9; timeout 20 adb shell svc wifi disable </dev/null || echo 'rig lost its own adb' ) & 
 W=90 op app adb,loss; timeout 60 adb wait-for-device; switches
 lab | tail -45 | grep -E 'usb0|usb back|put' | sed 's/^/  (log) /'
 echo '-- framework log'; s logcat -d -s AdbService:D AdbDebuggingManager:D | grep -iE 'setAdbEnabled|wifi|disconnect|network' | tail -40
+
+if [[ $image == default ]]; then
+  echo '-- what stopped adbd, kernel log'
+  adb root >/dev/null; sleep 2; timeout 60 adb wait-for-device
+  s dmesg | grep -E "init: .*(adbd|sys.usb.config)" | tail -60
+fi

@@ -1,17 +1,17 @@
-# boot.sh <api> <check>: starts a private emulator and runs one check against it.
+# boot.sh <api> <check> [image]: starts a private emulator and runs one check against it.
 set -euo pipefail
-api=$1 check=$2
+api=$1 check=$2 image=${3:-default}
 cd "$(dirname "$0")"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 sdk=$ANDROID_HOME/cmdline-tools/latest/bin
-pkg="system-images;android-$api;default;x86_64"
+pkg="system-images;android-$api;$image;x86_64"
 "$sdk/sdkmanager" emulator platform-tools "$pkg" >/dev/null
 export ANDROID_AVD_HOME=$RUNNER_TEMP/avd
 mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$sdk/avdmanager" create avd -n lab -k "$pkg" >/dev/null
-"$ANDROID_HOME/emulator/emulator" @lab -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -memory 3072 -port 5582 >boot.log 2>&1 &
-pid=$!
 export ANDROID_SERIAL=emulator-5582
+launch(){ "$ANDROID_HOME/emulator/emulator" @lab -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -memory 3072 -port 5582 "$@" >>boot.log 2>&1 & pid=$!; }
+launch
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 . ./lib.sh
 # Polled from the host: on Android 11 adbd restarts during boot and drops a waiting shell.

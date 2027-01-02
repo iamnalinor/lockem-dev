@@ -7,23 +7,18 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         # Finished questions are removed here; earlier runs are linked from context/decisions.md.
         include:
-          - {check: link, api: '30'}
-          - {check: keys, api: '30'}
-          - {check: keys, api: '31'}
-          - {check: keys, api: '32'}
-          - {check: keys, api: '33'}
-          - {check: keys, api: '34'}
-          - {check: keys, api: '35'}
-          - {check: keys, api: '36'}
-          - {check: keys, api: '37.0'}
-          - {check: wifi, api: '30'}
-    name: ${{ matrix.check }} ${{ matrix.api }}
+          - {check: wifi, api: '30', image: default}
+          - {check: wifi, api: '37.0', image: default}
+          - {check: wifi, api: '30', image: google_apis_playstore}
+          - {check: wifi, api: '37.0', image: google_apis_playstore}
+          - {check: ksu, api: '34', image: default}
+    name: ${{ matrix.check }} ${{ matrix.api }} ${{ matrix.image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -33,7 +28,7 @@ jobs:
           bash probe/s3/build.sh ${{ matrix.check == 'wifi' && 'adb' || '' }}
       - run: |
           sudo chown "$(id -u)" /dev/kvm
-          bash probe/s3/boot.sh ${{ matrix.api }} ${{ matrix.check }}
+          bash probe/s3/boot.sh ${{ matrix.api }} ${{ matrix.check }} ${{ matrix.image }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always() && matrix.check == 'org'
         with:

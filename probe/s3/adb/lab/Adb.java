@@ -71,12 +71,14 @@ public class Adb extends AbsAdbConnectionManager {
   try{InetSocketAddress a=f.get(15,TimeUnit.SECONDS);log("mdns "+type+" "+a+" in "+(System.nanoTime()-t)/1000000+" ms");return a;}
   finally{n.stopServiceDiscovery(l);}
  }
+ /** Stops at an end marker: libadb 3.1.1 waits forever when the peer closes before the first read. */
  static String sh(String cmd)throws Exception{
-  try(AdbStream s=get().openStream("shell:"+cmd)){
-   ByteArrayOutputStream o=new ByteArrayOutputStream();
+  try(AdbStream s=get().openStream("shell:"+cmd+"; echo lab-end")){
+   StringBuilder o=new StringBuilder();
    InputStream i=s.openInputStream();byte[] b=new byte[4096];
-   try{for(int n;(n=i.read(b))>0;)o.write(b,0,n);}catch(IOException e){if(o.size()==0)throw e;}
-   return o.toString("UTF-8").trim();
+   while(o.indexOf("lab-end")<0){int n=i.read(b);if(n<=0)break;o.append(new String(b,0,n,"UTF-8"));}
+   int e=o.indexOf("lab-end");
+   return (e<0?o+" (no end marker)":o.substring(0,e)).trim();
   }
  }
  static boolean connect(){
@@ -93,7 +95,7 @@ public class Adb extends AbsAdbConnectionManager {
    s.connect(new InetSocketAddress("127.0.0.1",PORT),1000);s.setSoTimeout(1000);
    String r=new BufferedReader(new InputStreamReader(s.getInputStream())).readLine();
    return r==null?"dead (empty)":"alive "+r;
-  }catch(Exception e){return "dead ("+e.getMessage()+")";}
+  }catch(Exception e){return "dead";}
  }
  static int global(String k){return Settings.Global.getInt(ctx.getContentResolver(),k,-1);}
  static String state(){return "adb_enabled="+global("adb_enabled")+" adb_wifi_enabled="+global("adb_wifi_enabled")+" developer="+global("development_settings_enabled")+" daemon="+ping();}
