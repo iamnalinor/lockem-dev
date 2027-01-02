@@ -7,8 +7,9 @@ for p in owner peer; do timeout 30 adb install probe/out/$p.apk; done
 s logcat -c
 log(){ s logcat -d -s Proof:I; }
 trap log EXIT
+# NEW_TASK | CLEAR_TASK ensures onCreate receives this operation, even on a hot launch.
 start(){
-  s am start -W -n "probe.$1/lab.A" --es op "$2"
+  s am start -W -f 0x10008000 -n "probe.$1/lab.A" --es op "$2"
   if [[ $2 != network ]]; then log | grep -F "done probe.$1 $2"; fi
 }
 for p in owner peer; do start "$p" id; done
