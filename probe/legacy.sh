@@ -14,4 +14,4 @@ trap 'kill "$pid" 2>/dev/null || true; grep -Ei "panic|fatal|error" boot.log | t
 timeout 90 adb wait-for-device
 timeout 150 adb shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
 adb shell getprop ro.build.version.sdk
-timeout 120 bash -x probe/check.sh
+timeout 120 bash probe/check.sh

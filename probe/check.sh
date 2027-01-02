@@ -7,7 +7,10 @@ for p in owner peer; do timeout 30 adb install probe/out/$p.apk; done
 s logcat -c
 log(){ s logcat -d -s Proof:I; }
 trap log EXIT
-start(){ s am start -W -n "probe.$1/lab.A" --es op "$2"; }
+start(){
+  s am start -W -n "probe.$1/lab.A" --es op "$2"
+  if [[ $2 != network ]]; then log | grep -F "done probe.$1 $2"; fi
+}
 for p in owner peer; do start "$p" id; done
 s content call --uri content://probe.owner.identity --method id
 log | grep 'sameUid=true'
@@ -24,7 +27,7 @@ if [[ $(s getprop ro.build.version.sdk) == 37 ]]; then
   log | grep "closed failure"
   s am force-stop probe.owner
 fi
-s ps -AZ | grep probe
+s ps -AZ | grep -E "untrusted_app.*probe"
 s dpm set-device-owner probe.owner/lab.Admin
 s dumpsys package probe.owner | grep -E 'targetSdk|flags=\[' | head -5
 state(){ s dumpsys package probe.peer | grep 'User 0:'; }

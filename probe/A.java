@@ -25,7 +25,8 @@ public class A extends android.app.Activity {
     log("policy result="+d.setApplicationHidden(c,"probe.peer",op.equals("hide"))+" hidden="+d.isApplicationHidden(c,"probe.peer"));
    }
   }
-  finish();
+  // Keep the activity visible so am start -W can observe its first frame.
+  log("done "+getPackageName()+" "+op);
  }
  void network(){
   try{
