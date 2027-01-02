@@ -79,7 +79,7 @@ class DriverProvider : ContentProvider() {
 
     private suspend fun greet(ready: DaemonConnection.Ready) {
         config()?.let { client.configure(it) }
-        client.keep(ready.session, held)
+        if (ready.mode == heldBy) client.keep(ready.session, held)
         if (!answers) return
         ready.alone?.let {
             save("held", ready.held)

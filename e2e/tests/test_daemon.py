@@ -56,11 +56,11 @@ class StartTest(DaemonScenario):
         self.assertEqual(modes.split(), ["700", "shell", "400", "shell"])
         pid = self.daemon.pid()
         self.daemon.start()
-        self.daemon.wait_until_connected(after=session)
         self.assertEqual(self.daemon.pid(), pid)
+        self.assertEqual(self.daemon.session(), session)
         self.daemon.start("replace")
         self.assertNotEqual(self.daemon.pid(), pid)
-        self.daemon.wait_until_connected(after=session + 1)
+        self.daemon.wait_until_connected(after=session)
 
     def test_nothing_runs_before_the_person_trusts_it(self):
         code, _ = self.daemon.run("daemon", "light", self.package, "app")
@@ -196,12 +196,13 @@ class SessionTest(DaemonScenario):
         self.hide(keys)
         self.daemon.drive("answers", "no")
         self.unhide(keys)
+        # Every greeting says it until the app answers.
+        eventually(lambda: self.assertIn("alone=COMBO", self.daemon.state()))
+        self.assertEqual(self.daemon.drive("held"), PLAIN)
         self.daemon.drive("answers", "yes")
-        # A new process hears about it in the first greeting.
         self.device.shell("am", "force-stop", self.package)
         self.daemon.start()
-        self.daemon.wait_until_connected()
-        self.assertIn("alone=COMBO", self.daemon.state())
+        eventually(lambda: self.assertEqual(self.daemon.drive("held"), ""))
 
     def test_killed_daemon_remembers_what_to_return(self):
         keys = self.plug_in_keys()
@@ -410,7 +411,9 @@ class ModeTest(DaemonScenario):
         self.assertIn(f"held=[{PLAIN}]", self.daemon.state())
         full.start()  # has to wait, because Light is not done yet
         self.assertIn(" light ", self.daemon.command())
-        self.unhide(keys)
+        # It does not know the combos: settings are only for the mode in use.
+        self.assertEqual(self.daemon.drive("show", PLAIN), "Done")
+        expect_app(self.device, PLAIN, App.VISIBLE)
         eventually(self.daemon.expect_gone)
         full.start()
         full.wait_until_connected(after=session)
