@@ -9,7 +9,10 @@ import dev.nalinor.lockem.core.LockStatus
 import dev.nalinor.lockem.core.LogOwner
 import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.core.PhoneKey
+import dev.nalinor.lockem.core.Settings
+import dev.nalinor.lockem.core.StateFile
 import dev.nalinor.lockem.core.connected
+import dev.nalinor.lockem.core.encode
 import dev.nalinor.lockem.daemon.DaemonConnection
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -25,6 +28,28 @@ class VolumeRecoveryTest : LogOwner {
     override lateinit var files: File
 
     private val rig by lazy { FileRig(files) }
+
+    @Test
+    fun fullReturnsImmediatelyWithoutAdbAndBuzzesBeforeShowingAnything() =
+        runBlocking {
+            rig.hasAccess = false
+            val apps = setOf("app.a", "app.b")
+            rig.hidden.addAll(apps)
+            val settings = Settings(mode = Mode.FULL, setupDone = true, apps = apps.toList())
+            assertTrue(StateFile(files, "settings").write(settings.encode()))
+            rig.restart(LockStatus(state = LockState.LOCKED, heldByMode = mapOf(Mode.FULL to apps)))
+            val feedback = mutableListOf<Set<String>>()
+            VolumeInput(rig.engine) { feedback += rig.hidden.toSet() }.use { input ->
+                input.connect(7, 0)
+                input.volume(down(5_000))
+                assertNull(input.recover(7_999))
+                assertEquals(LockReport.Completed, input.recover(8_000))
+                assertEquals(listOf(setOf("app.a", "app.b")), feedback)
+                assertTrue(rig.hidden.isEmpty())
+                assertEquals(LockState.UNLOCKED, rig.engine.status.value.state)
+                assertTrue(rig.engine.status.value.paused)
+            }
+        }
 
     @Test
     fun onlyTheStartOfTheHoldHasToFitInTheWindow() {
@@ -73,12 +98,11 @@ class VolumeRecoveryTest : LogOwner {
         }
 
     @Test
-    fun rootDoesNotOpenTheAccessibilityWindow() =
-        runBlocking {
-            assertFalse(offersVolumeRecovery(Mode.ROOT))
-            assertTrue(offersVolumeRecovery(Mode.FULL))
-            assertTrue(offersVolumeRecovery(Mode.LIGHT))
-        }
+    fun rootDoesNotOpenTheAccessibilityWindow() {
+        assertFalse(offersVolumeRecovery(Mode.ROOT))
+        assertTrue(offersVolumeRecovery(Mode.FULL))
+        assertTrue(offersVolumeRecovery(Mode.LIGHT))
+    }
 
     @Test
     fun holdBeforeTheCutoffPausesAndReturnsEveryAppAfterProcessDeathAndReconnect() =

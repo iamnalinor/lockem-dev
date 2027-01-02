@@ -61,6 +61,7 @@ class VolumeProbe : Instrumentation() {
     private suspend fun exercise() =
         kotlinx.coroutines.coroutineScope {
             val engine = lockedEngine()
+            if (scenario == "seed") return@coroutineScope
             val manager = checkNotNull(targetContext.getSystemService(AccessibilityManager::class.java))
             val service =
                 manager.installedAccessibilityServiceList.single {
@@ -87,6 +88,14 @@ class VolumeProbe : Instrumentation() {
         daemon.connect()
         val engine =
             PersistentLockEngine.open(targetContext.filesDir, catalog, mapOf(Mode.LIGHT to phone), daemon)
+        if (scenario == "idle") {
+            daemon.disconnect()
+            phone.apps["app.a"] = Presence.HIDDEN
+            engine.resumeInterrupted()
+            check(engine.status.value.state == LockState.LOCKED)
+            check(engine.status.value.held == setOf("app.a"))
+            return engine
+        }
         val saved =
             engine.store.update {
                 it.copy(

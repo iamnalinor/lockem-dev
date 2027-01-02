@@ -12,12 +12,12 @@ UP = click(VOLUME_UP)
 class VolumeTest(Scenario):
     def setUp(self):
         super().setUp()
-        self.buttons = self.plug_in_keys()
         self.package = self.install_lockem()
         self.device.install(self.config.test_apps[PLAIN].parents[2] / "volume-test.apk")
         self.addCleanup(self.device.uninstall, self.package + ".test")
 
     def start_probe(self, scenario):
+        self.buttons = self.plug_in_keys()
         component = f"{self.package}.test/{ACCESS}.VolumeProbe"
         self.probe = self.device.background("am", "instrument", "-w", "-r", "-e", "scenario", scenario, component)
         self.addCleanup(self.probe.close)
@@ -53,6 +53,10 @@ class VolumeTest(Scenario):
         self.verify()
 
     def test_no_press_during_window(self):
+        component = f"{self.package}.test/{ACCESS}.VolumeProbe"
+        seed = self.device.shell("am", "instrument", "-w", "-r", "-e", "scenario", "seed", component)
+        self.assertIn("INSTRUMENTATION_CODE: -1", seed)
+        self.device.reboot()
         self.start_probe("idle")
         self.buttons.play(shift(UP, 9100))
         self.verify()
