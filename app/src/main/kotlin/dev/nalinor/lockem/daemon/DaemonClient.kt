@@ -4,6 +4,7 @@ import dev.nalinor.lockem.core.AutoLock
 import dev.nalinor.lockem.core.ComboText
 import dev.nalinor.lockem.core.KeyChange
 import dev.nalinor.lockem.core.KeyFeed
+import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.core.RequestId
 import dev.nalinor.lockem.hide.HideResult
 import kotlinx.coroutines.flow.Flow
@@ -53,6 +54,8 @@ sealed interface DaemonConnection {
          * last one. [hasKeys] can change within a session, and nothing else does.
          */
         val session: Long,
+        /** From hello, checked against the caller's UID before publishing this session. */
+        val mode: Mode,
         val ability: DaemonAbility,
         val versionCode: Int,
         val startedBy: DaemonStart,
@@ -139,6 +142,7 @@ sealed interface StopResult {
      * [dev.nalinor.lockem.core.LockEngine.adopt]. Never the answer to a forced stop.
      */
     data class HoldsApps(
+        val mode: Mode,
         val held: Set<String>,
     ) : StopResult {
         override fun toString(): String = "HoldsApps(${held.size})"
@@ -174,7 +178,7 @@ interface DaemonClient {
     suspend fun configure(config: DaemonConfig)
 
     /**
-     * Gives the daemon our list, so that it can return the apps without us. Only adds: an app leaves
+     * Gives the daemon only the debts of its own mode. Only adds: an app leaves
      * the daemon's list when [show] is done. Not needed in Full.
      */
     suspend fun keep(
@@ -207,7 +211,11 @@ interface DaemonClient {
      */
     suspend fun hide(packageName: String): HideResult
 
-    suspend fun show(packageName: String): HideResult
+    /** Reject a different session mode with [HideResult.NoAccess] before sending anything. */
+    suspend fun show(
+        mode: Mode,
+        packageName: String,
+    ): HideResult
 
     /**
      * Makes the daemon return what it holds, delete its files and leave. With [force] it leaves even if

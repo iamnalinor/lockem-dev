@@ -9,6 +9,7 @@ import dev.nalinor.lockem.core.LockReason
 import dev.nalinor.lockem.core.LockReport
 import dev.nalinor.lockem.core.LockState
 import dev.nalinor.lockem.core.LockStatus
+import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.core.Refusal
 import dev.nalinor.lockem.core.Request
 import dev.nalinor.lockem.core.RequestId
@@ -60,7 +61,7 @@ abstract class LockEngineContract {
         alone: AloneUnlock? = null,
     ): LockReport {
         engine.resumeInterrupted()
-        return engine.adopt(DaemonFindings(held, alone))
+        return engine.adopt(DaemonFindings(Mode.LIGHT, held, alone))
     }
 
     @Test
@@ -68,7 +69,7 @@ abstract class LockEngineContract {
         runBlocking<Unit> {
             rig.apps = setOf(A, B)
             rig.hidden += setOf(A, B)
-            rig.restart(LockStatus(state = LockState.LOCKING, held = setOf(A, B)))
+            rig.restart(LockStatus(state = LockState.LOCKING, heldByMode = mapOf(Mode.LIGHT to setOf(A, B))))
             rig.diskWorks = false
             rig.failures[B] = HideResult.Failed(null)
             engine.unlock(UnlockReason.COMBO)
@@ -87,7 +88,7 @@ abstract class LockEngineContract {
         runBlocking<Unit> {
             rig.apps = setOf(A, B)
             rig.hidden += B
-            rig.restart(LockStatus(state = LockState.LOCKING, held = setOf(A, B)))
+            rig.restart(LockStatus(state = LockState.LOCKING, heldByMode = mapOf(Mode.LIGHT to setOf(A, B))))
             start()
             assertEquals(setOf(B), rig.hidden)
             assertEquals(LockState.LOCKED, status.state)
@@ -101,7 +102,7 @@ abstract class LockEngineContract {
     fun lockingInterruptedBeforeTheFirstAppEndsUnlocked() =
         runBlocking<Unit> {
             rig.apps = setOf(A, B)
-            rig.restart(LockStatus(state = LockState.LOCKING, held = setOf(A, B)))
+            rig.restart(LockStatus(state = LockState.LOCKING, heldByMode = mapOf(Mode.LIGHT to setOf(A, B))))
             start()
             assertEquals(LockState.UNLOCKED, status.state)
             assertEquals(LockReport.Interrupted, status.lastReport)
@@ -113,7 +114,7 @@ abstract class LockEngineContract {
         runBlocking<Unit> {
             rig.apps = setOf(A, B)
             rig.hidden += B
-            rig.restart(LockStatus(state = LockState.LOCKING, held = setOf(A, B)))
+            rig.restart(LockStatus(state = LockState.LOCKING, heldByMode = mapOf(Mode.LIGHT to setOf(A, B))))
             // The new daemon does not know that the previous one began to return the apps.
             start(held = setOf(B))
             assertEquals(setOf(B), rig.hidden)
@@ -338,7 +339,7 @@ abstract class LockEngineContract {
             assertEquals(LockReport.Refused(Refusal.STALE), engine.unlock(UnlockReason.COMBO, late))
             rig.hidden -= A
             val alone = AloneUnlock(UnlockReason.COMBO, Request(ID.copy(sequence = 2), turn = null) { })
-            assertEquals(LockReport.Completed, engine.adopt(DaemonFindings(setOf(B), alone)))
+            assertEquals(LockReport.Completed, engine.adopt(DaemonFindings(Mode.LIGHT, setOf(B), alone)))
             assertEquals(emptySet<String>(), rig.hidden)
         }
 
@@ -352,7 +353,7 @@ abstract class LockEngineContract {
             assertEquals(LockReport.Partial(failed), engine.lock(LockReason.COMBO))
             rig.failures.clear()
             rig.hidden += A
-            assertEquals(LockReport.Completed, engine.adopt(DaemonFindings(setOf(A), alone = null)))
+            assertEquals(LockReport.Completed, engine.adopt(DaemonFindings(Mode.LIGHT, setOf(A), alone = null)))
             assertEquals(setOf(A), rig.hidden)
             assertEquals(LockState.LOCKED, status.state)
             assertEquals(setOf(A, B), status.held)
@@ -370,7 +371,7 @@ abstract class LockEngineContract {
             assertEquals(LockReport.Pending(saved = false), engine.unlock(UnlockReason.COMBO, request))
             assertEquals(0, answers)
             rig.hasAccess = true
-            assertEquals(LockReport.Completed, engine.adopt(DaemonFindings(emptySet(), alone = null)))
+            assertEquals(LockReport.Completed, engine.adopt(DaemonFindings(Mode.LIGHT, emptySet(), alone = null)))
             assertEquals(emptySet<String>(), rig.hidden)
             assertEquals(1, answers)
         }
@@ -388,7 +389,7 @@ abstract class LockEngineContract {
                 assertEquals(LockReport.Pending(saved = false), engine.unlock(UnlockReason.COMBO, request))
                 assertEquals(0, answers)
             }
-            assertEquals(LockReport.Pending(saved = false), engine.adopt(DaemonFindings(setOf(A), null)))
+            assertEquals(LockReport.Pending(saved = false), engine.adopt(DaemonFindings(Mode.LIGHT, setOf(A), null)))
             rig.restart()
             assertEquals(LockState.LOCKED, status.state)
             rig.hasAccess = true
@@ -406,7 +407,7 @@ abstract class LockEngineContract {
             rig.hasAccess = false
             var answers = 0
             val alone = AloneUnlock(UnlockReason.BOOT_KEY, Request(ID, turn = null) { answers++ })
-            val findings = DaemonFindings(setOf(A), alone)
+            val findings = DaemonFindings(Mode.LIGHT, setOf(A), alone)
             repeat(2) {
                 val result = engine.adopt(findings)
                 assertEquals(0, answers)
@@ -443,13 +444,30 @@ abstract class LockEngineContract {
         }
 
     @Test
+    fun aPreviousDaemonKeepsItsOwnDebtAcrossRestart() =
+        runBlocking<Unit> {
+            rig.hidden += A
+            engine.adopt(DaemonFindings(Mode.ROOT, setOf(A), null))
+            rig.restart()
+            assertEquals(mapOf(Mode.ROOT to setOf(A)), status.heldByMode)
+            engine.adopt(DaemonFindings(Mode.LIGHT, setOf(A), null))
+            assertEquals(LockReport.Refused(Refusal.NO_ACCESS), engine.lock(LockReason.COMBO))
+            assertEquals(LockReport.Pending(saved = true), engine.unlock(UnlockReason.BUTTON))
+            assertEquals(mapOf(Mode.ROOT to setOf(A)), status.heldByMode)
+            rig.restart()
+            val old = DaemonFindings(Mode.ROOT, emptySet(), null)
+            assertEquals(LockReport.Completed, engine.adopt(old))
+            assertFalse(status.mustReturn)
+        }
+
+    @Test
     fun computerAloneWhileUnlockedUsesTheCurrentListOnce() =
         runBlocking<Unit> {
             rig.apps = setOf(B)
             rig.hidden += setOf(A, B)
             var answers = 0
             val alone = AloneUnlock(UnlockReason.COMPUTER, Request(ID, turn = null) { answers++ })
-            val findings = DaemonFindings(emptySet(), alone)
+            val findings = DaemonFindings(Mode.LIGHT, emptySet(), alone)
             assertEquals(LockReport.Completed, engine.adopt(findings))
             assertTrue(status.paused)
             assertEquals(setOf(A), rig.hidden)

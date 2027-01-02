@@ -45,6 +45,7 @@ class FakeLockEngine(
     override var diskWorks = true
     var hideSelf = true
     var mode = Mode.LIGHT
+    private var connectedMode = mode
     private val queue = Mutex()
     private var onDisk = Saved(initial, answered = emptyMap())
     private var answered = emptyMap<String, Long>()
@@ -56,6 +57,7 @@ class FakeLockEngine(
         status.value = this.onDisk.status
         answered = this.onDisk.answered
         pending.clear()
+        connectedMode = mode
         endsTrial = false
     }
 
@@ -65,7 +67,7 @@ class FakeLockEngine(
     ): LockReport =
         queue.withLock {
             val now = status.value
-            val next = now.copy(state = LockState.LOCKING, held = now.held + newcomers(now))
+            val next = now.withHeld(mode, now.held + newcomers(now)).copy(state = LockState.LOCKING)
             val refusal = staleness(request) ?: lockRefusal(reason, next)
             if (refusal != null) return@withLock refuse(refusal, request)
             if (!move(next, request)) {
@@ -99,9 +101,11 @@ class FakeLockEngine(
     override suspend fun adopt(findings: DaemonFindings): LockReport =
         queue.withLock {
             val now = status.value
-            if (!now.held.containsAll(findings.held)) {
+            connectedMode = findings.mode
+            val known = now.heldByMode[connectedMode].orEmpty()
+            if (!known.containsAll(findings.held)) {
                 val state = if (now.isUnlocked) LockState.LOCKED else now.state
-                move(now.copy(state = state, held = now.held + findings.held))
+                move(now.withHeld(connectedMode, known + findings.held).copy(state = state))
             }
             val alone = findings.alone
             if (alone != null) {
@@ -174,6 +178,12 @@ class FakeLockEngine(
             change(result.copy(release = release.copy(verified = true)))
         }
 
+    private fun LockStatus.withHeld(
+        owner: Mode,
+        apps: Set<String>,
+    ): LockStatus =
+        copy(heldByMode = if (apps.isEmpty()) heldByMode - owner else heldByMode + (owner to apps))
+
     private fun newcomers(now: LockStatus): Set<String> =
         chosen(now).filterTo(mutableSetOf()) { it !in hidden && it !in protection }
 
@@ -188,7 +198,7 @@ class FakeLockEngine(
             now.leaving != null -> Refusal.LEAVING
             now.paused && now.trial == null -> Refusal.PAUSED
             pending.isNotEmpty() || !canStart(now, reason) -> Refusal.NOT_NOW
-            !hasAccess -> Refusal.NO_ACCESS
+            !hasAccess || connectedMode != mode || now.heldByMode.keys.any { it != mode } -> Refusal.NO_ACCESS
             next.held.size > Settings.MAX_APPS -> Refusal.TOO_MANY
             else -> null
         }
@@ -243,9 +253,8 @@ class FakeLockEngine(
         val report = if (failed.isEmpty()) LockReport.Completed else LockReport.Partial(failed)
         val trialFailed = now.trial != null && failed[now.trial].isUnchanged
         move(
-            now.copy(
+            now.withHeld(mode, if (trialFailed) emptySet() else now.held - gone).copy(
                 state = if (trialFailed) LockState.UNLOCKED else LockState.LOCKED,
-                held = if (trialFailed) emptySet() else now.held - gone,
                 selfHidden = hidesSelf,
                 lastReport = report,
             ),
@@ -269,13 +278,12 @@ class FakeLockEngine(
         val more =
             when (reason) {
                 UnlockReason.BUTTON -> now.strays
-                UnlockReason.COMPUTER -> now.strays + apps
+                UnlockReason.COMPUTER -> apps
                 UnlockReason.COMBO, UnlockReason.BOOT_KEY -> emptySet()
             }
         val next =
-            now.copy(
+            now.withHeld(mode, now.heldByMode[mode].orEmpty() + more).copy(
                 state = LockState.UNLOCKING,
-                held = now.held + more,
                 strays = now.strays - more,
                 paused = now.paused || reason == UnlockReason.BOOT_KEY || reason == UnlockReason.COMPUTER,
                 selfHidden = false,
@@ -319,19 +327,21 @@ class FakeLockEngine(
         report: LockReport?,
     ): LockReport {
         val now = status.value
-        if (!hasAccess) {
-            val pending = LockReport.Pending(saved)
-            status.value = now.copy(waitingForAccess = true, lastReport = pending)
+        val ours = now.heldByMode[connectedMode].orEmpty()
+        val failed = failures.filter { (app, result) -> app in ours && result != HideResult.Gone }
+        val remaining = if (hasAccess) now.withHeld(connectedMode, failed.keys.toSet()) else now
+        if (!hasAccess || remaining.heldByMode.keys.any { it != connectedMode }) {
+            val result = LockReport.Pending(saved)
+            status.value = remaining.copy(waitingForAccess = true, lastReport = result)
+            if (hasAccess) hidden -= ours - remaining.held
             save()
-            return pending
+            return result
         }
-        val failed = failures.filter { (app, result) -> app in now.held && result != HideResult.Gone }
-        hidden -= now.held - failed.keys
+        hidden -= ours - failed.keys
         val outcome = if (failed.isEmpty()) LockReport.Completed else LockReport.Partial(failed)
         move(
-            now.copy(
+            remaining.copy(
                 state = if (failed.isEmpty()) LockState.UNLOCKED else LockState.LOCKED,
-                held = failed.keys,
                 waitingForAccess = false,
                 lastReport = report ?: outcome,
             ),

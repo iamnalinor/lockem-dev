@@ -1,6 +1,7 @@
 package dev.nalinor.lockem.contract
 
 import dev.nalinor.lockem.core.AutoLock
+import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.daemon.ComboTarget
 import dev.nalinor.lockem.daemon.DaemonAbility
 import dev.nalinor.lockem.daemon.DaemonClient
@@ -91,7 +92,7 @@ abstract class DaemonClientContract {
         runBlocking<Unit> {
             rig.connect()
             assertEquals(HideResult.NoAccess, client.hide(A))
-            assertEquals(HideResult.Done, client.show(A))
+            assertEquals(HideResult.Done, client.show(Mode.LIGHT, A))
             client.arm(session, turn = 1, ComboTarget.NONE)
             assertEquals(HideResult.Done, client.hide(A))
         }
@@ -151,8 +152,10 @@ abstract class DaemonClientContract {
         runBlocking<Unit> {
             rig.connect()
             client.keep(session, setOf(A, B))
+            assertEquals(HideResult.NoAccess, client.show(Mode.ROOT, A))
+            assertEquals(setOf(A, B), rig.held)
             rig.failures[A] = HideResult.Failed(null)
-            assertEquals(StopResult.HoldsApps(setOf(A)), client.stop(force = false))
+            assertEquals(StopResult.HoldsApps(Mode.LIGHT, setOf(A)), client.stop(force = false))
             assertTrue(client.connection.value is DaemonConnection.Ready)
             assertEquals(setOf(A), rig.held)
             rig.disconnect()

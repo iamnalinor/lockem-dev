@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** What a daemon knows and this process may not. Taken from every greeting. */
 data class DaemonFindings(
+    /** Verified mode from the greeting, even when it differs from [Settings.mode]. */
+    val mode: Mode,
     /** Apps the daemon still has to return. */
     val held: Set<String>,
     /** The daemon began to return the apps without waiting for Lockem. */
@@ -61,7 +63,7 @@ interface LockEngine {
 
     /**
      * Runs after every connection of a daemon, before it is armed. Saves [DaemonFindings.held]
-     * together with our own, goes on with returning apps, and never hides. A new
+     * under its own mode, goes on with returning apps, and never hides. A new
      * [DaemonFindings.alone] is an unlock that has already begun, so the engine finishes it in any
      * state. If everything turns out to be in view, ends unlocked and keeps [LockStatus.lastReport].
      */

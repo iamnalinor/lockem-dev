@@ -116,7 +116,7 @@ sealed interface LockReport {
     ) : LockReport
 }
 
-/** Everything about the lock. Only [strays] is not on disk: it is found again at every start. */
+/** [strays] and verification of the released rights are checked afresh at every start. */
 data class LockStatus(
     val state: LockState = LockState.UNLOCKED,
     /** Grows with every change of [state] or [selfHidden]. */
@@ -125,7 +125,7 @@ data class LockStatus(
      * Apps that Lockem may have hidden and has not seen back. It is a duty to return them, not a
      * permission to hide them again. Can be empty while locked.
      */
-    val held: Set<String> = emptySet(),
+    val heldByMode: Map<Mode, Set<String>> = emptyMap(),
     val paused: Boolean = false,
     /** [LockReport.Pending] is the last answer. */
     val waitingForAccess: Boolean = false,
@@ -146,6 +146,9 @@ data class LockStatus(
     /** How the last lock or unlock ended, until the next one. Null before the first. */
     val lastReport: LockReport? = null,
 ) {
+    /** For display only. Return each debt through its own mode, even for the same package name. */
+    val held: Set<String> get() = heldByMode.values.flatten().toSet()
+
     /**
      * Something may still have to come back. Until it is false, no app leaves the list, the mode does
      * not change, and the right to hide apps is not given up. An empty [held] is not enough.
