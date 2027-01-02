@@ -33,15 +33,18 @@ internal fun Settings.encode(): String =
         put("trainingReminders", trainingReminders)
     }.toString()
 
+private val defaults by lazy { readJson(Settings().encode()) }
+
 internal fun readSettings(text: String): Settings {
-    val json = readJson(text)
+    val saved = readJson(text)
+    val json = defaults + saved
 
     fun field(key: String) = json.getValue(key).jsonPrimitive
     return Settings(
         revision = field("revision").long,
         mode = field("mode").contentOrNull?.let(Mode::valueOf),
         setupDone = field("setupDone").boolean,
-        apps = json.getValue("apps").jsonArray.map { it.jsonPrimitive.content },
+        apps = saved.getValue("apps").jsonArray.map { it.jsonPrimitive.content },
         hideSelf = field("hideSelf").boolean,
         lockCombo = field("lockCombo").contentOrNull?.let(::ComboText),
         unlockCombo = field("unlockCombo").contentOrNull?.let(::ComboText),

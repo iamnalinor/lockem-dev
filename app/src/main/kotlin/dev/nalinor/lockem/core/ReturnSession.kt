@@ -27,13 +27,19 @@ suspend fun PersistentLockEngine.returnRequested(
     event: DaemonEvent.Trigger,
 ): LockReport =
     disk.operation(LockReport.Pending(false)) {
-        if (ready?.session != session.session || event.action != TriggerAction.UNLOCK) {
+        val live = ready
+        val current = live?.session == event.session && live.mode == event.mode
+        if (event.action != TriggerAction.UNLOCK || (!current && event.mode != settings.mode)) {
             return@operation LockReport.Refused(Refusal.STALE)
         }
         val reason = event.cause.reason()
         val turn = if (reason == UnlockReason.COMBO) event.turn else null
-        val report = beginReturn(reason, Request(event.id, turn) { daemon.acknowledge(event.id) })
-        syncReturn(session)
+        val request =
+            Request(event.id, turn) {
+                if (ready?.session == event.session) daemon.acknowledge(event.id)
+            }
+        val report = beginReturn(reason, request)
+        if (current && session.session == event.session && session.mode == event.mode) syncReturn(session)
         report
     }
 
@@ -52,7 +58,7 @@ private suspend fun PersistentLockEngine.syncReturn(session: DaemonConnection.Re
 
 internal suspend fun PersistentLockEngine.sendTargets(session: DaemonConnection.Ready) {
     if (session.session != ready?.session) return
-    if (session.ability == DaemonAbility.FULL && session.mode == settings.mode && disk.hasSettings) {
+    if (session.ability == DaemonAbility.FULL && session.mode == settings.mode && hasList) {
         daemon.configure(
             DaemonConfig(
                 settings.revision,

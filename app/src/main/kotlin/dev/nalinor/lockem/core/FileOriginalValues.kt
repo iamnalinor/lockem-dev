@@ -7,6 +7,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
+import java.io.IOException
 
 class FileOriginalValues(
     private val files: File,
@@ -18,30 +19,46 @@ class FileOriginalValues(
         current: String?,
         until: RestoreAt,
         apply: suspend () -> Unit,
-    ): Boolean =
-        files.exclusive {
-            val values = read() ?: return@exclusive false
-            val entry =
-                buildJsonObject {
-                    put("until", until.name)
-                    put("value", current)
-                }
-            if (key !in values && !save(JsonObject(values + (key to entry)))) return@exclusive false
-            apply()
-            true
+    ): Boolean {
+        var applying = false
+        return try {
+            files.exclusive {
+                val values = read() ?: return@exclusive false
+                val entry =
+                    buildJsonObject {
+                        put("until", until.name)
+                        put("value", current)
+                    }
+                if (key !in values && !save(JsonObject(values + (key to entry)))) return@exclusive false
+                applying = true
+                apply()
+                true
+            }
+        } catch (failure: IOException) {
+            if (applying) throw failure
+            false
         }
+    }
 
     override suspend fun saved(until: RestoreAt): Map<String, OriginalValue>? =
-        files.exclusive {
-            read()
-                ?.filterValues { it.jsonObject.field("until") == until.name }
-                ?.mapValues { OriginalValue(it.value.jsonObject.field("value")) }
+        try {
+            files.exclusive {
+                read()
+                    ?.filterValues { it.jsonObject.field("until") == until.name }
+                    ?.mapValues { OriginalValue(it.value.jsonObject.field("value")) }
+            }
+        } catch (_: IOException) {
+            null
         }
 
     override suspend fun forget(key: String) {
-        files.exclusive {
-            val values = read() ?: return@exclusive
-            if (key in values) save(JsonObject(values - key))
+        try {
+            files.exclusive {
+                val values = read() ?: return@exclusive
+                if (key in values) save(JsonObject(values - key))
+            }
+        } catch (_: IOException) {
+            // The original stays on disk for a later verified return.
         }
     }
 

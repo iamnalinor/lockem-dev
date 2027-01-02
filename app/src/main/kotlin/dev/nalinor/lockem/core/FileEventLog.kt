@@ -40,10 +40,10 @@ class FileEventLog(
     private fun retainedDays(): List<File> {
         dir.mkdirs()
         val today = LocalDate.now()
-        val keep = (0L until DAYS).map { today.minusDays(it).toString() }
+        val earliest = today.minusDays(DAYS - 1).toString()
         val days = dir.listFiles().orEmpty()
-        days.filter { it.name !in keep }.forEach { it.delete() }
-        return days.filter { it.name in keep }.sortedBy { it.name }
+        days.filter { it.name < earliest }.forEach { it.delete() }
+        return days.filter { it.name >= earliest }.sortedBy { it.name }
     }
 
     private companion object {

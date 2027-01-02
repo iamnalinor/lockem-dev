@@ -3,6 +3,8 @@ package dev.nalinor.lockem.core
 import dev.nalinor.lockem.hide.HideResult
 import dev.nalinor.lockem.hide.Hider
 
+internal val PersistentLockEngine.hasList get() = disk.hasSettings && settings.setupDone
+
 internal suspend fun PersistentLockEngine.beginReturn(
     reason: UnlockReason,
     request: Request?,
@@ -11,7 +13,7 @@ internal suspend fun PersistentLockEngine.beginReturn(
 ): LockReport {
     val repeat = request != null && request.id in pending
     val refusal = staleness(request)
-    val noList = reason == UnlockReason.COMPUTER && !disk.hasSettings
+    val noList = reason == UnlockReason.COMPUTER && !hasList
     val empty = now.state == LockState.UNLOCKED && reason != UnlockReason.COMPUTER
     val explicit = reason == UnlockReason.BUTTON && now.strays.isNotEmpty()
     return when {
@@ -40,7 +42,7 @@ private fun PersistentLockEngine.returnTargets(
     val more =
         when (reason) {
             UnlockReason.BUTTON -> now.strays
-            UnlockReason.COMPUTER -> if (owner == source) settings.apps.toSet() else emptySet()
+            UnlockReason.COMPUTER -> if (hasList && (source == null || owner == source)) settings.apps.toSet() else emptySet()
             else -> emptySet()
         }
     val targets = if (owner == null) now else now.withHeld(owner, now.heldByMode[owner].orEmpty() + more)
