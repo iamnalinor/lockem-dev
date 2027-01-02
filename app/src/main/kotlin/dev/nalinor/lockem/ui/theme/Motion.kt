@@ -124,13 +124,14 @@ object StripMotion {
     /** How far wrong marks move sideways: first left, then right, then back. */
     fun shake(): KeyframesSpec<Dp> =
         keyframes {
-            durationMillis = 280
+            durationMillis = SHAKE_MILLIS
             0.dp at 0 using Motion.Ease
             -ShakeLeft atFraction SHAKE_LEFT_AT using Motion.Ease
             ShakeRight atFraction SHAKE_RIGHT_AT using Motion.Ease
             0.dp atFraction 1f
         }
 
+    private const val SHAKE_MILLIS = 280
     private val ShakeLeft = 6.dp
     private val ShakeRight = 4.dp
     private const val SHAKE_LEFT_AT = 0.25f

@@ -163,7 +163,6 @@ dependencies {
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit4)
-    testImplementation(libs.androidx.test.core)
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
     testRuntimeOnly(libs.junit.platform.launcher)
