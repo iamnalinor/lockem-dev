@@ -13,6 +13,9 @@ import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.core.PhoneKey
 import dev.nalinor.lockem.core.PhoneKey.VOLUME_DOWN
 import dev.nalinor.lockem.core.PhoneKey.VOLUME_UP
+import dev.nalinor.lockem.core.Refusal
+import dev.nalinor.lockem.core.UnlockReason
+import dev.nalinor.lockem.core.connected
 import dev.nalinor.lockem.daemon.ComboTarget
 import dev.nalinor.lockem.daemon.DaemonConnection
 import dev.nalinor.lockem.daemon.TriggerAction
@@ -34,6 +37,40 @@ class VolumeInputTest : LogOwner {
     private val rig by lazy { FileRig(files) }
     private var time = 0L
     private var buzzes = 0
+
+    @Test
+    fun aLocalMatchCannotApplyToANewTurnAfterTheOtherSourceReturnedTheApps() =
+        runBlocking {
+            rig.apps = setOf("app.a")
+            rig.engine.lock(LockReason.BUTTON)
+            rig.hasAccess = false
+            VolumeInput(rig.engine) { buzzes++ }.use { input ->
+                input.connect(3, 0)
+                repeat(2) { input.click(VOLUME_DOWN) }
+                assertEquals(TriggerAction.UNLOCK, input.click(VOLUME_DOWN))
+                rig.hasAccess = true
+                assertEquals(LockReport.Completed, rig.engine.unlock(UnlockReason.COMBO))
+                input.refresh()
+                assertEquals(LockReport.Refused(Refusal.STALE), input.performCombo())
+                assertEquals(listOf("app.a", "app.a"), rig.phone.commands)
+                assertEquals(LockState.UNLOCKED, rig.engine.status.value.state)
+            }
+        }
+
+    @Test
+    fun practiceAlsoMutesAnAlreadyArmedDaemonAndRestoresReturnWhenItEnds() =
+        runBlocking {
+            rig.apps = setOf("app.a")
+            rig.engine.lock(LockReason.BUTTON)
+            rig.engine.setPaused(true)
+            rig.engine.connected(rig.daemon.connection.value as DaemonConnection.Ready)
+            VolumeInput(rig.engine) { buzzes++ }.use { input ->
+                input.setFeed(KeyFeed.GRAB, mute = true)
+                assertNull(rig.daemon.trigger(TriggerAction.UNLOCK))
+                input.setFeed(KeyFeed.OFF, mute = false)
+                assertEquals(TriggerAction.UNLOCK, rig.daemon.trigger(TriggerAction.UNLOCK)?.action)
+            }
+        }
 
     @Test
     fun noKeysAndEofRestoreAccessibilityButNeitherPrefixSurvivesAHandoff() =
