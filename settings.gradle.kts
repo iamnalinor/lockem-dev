@@ -23,3 +23,4 @@ dependencyResolutionManagement {
 rootProject.name = "lockem"
 
 include(":app", ":lint-rules")
+include(":e2e:apps")
