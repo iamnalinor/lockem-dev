@@ -104,11 +104,13 @@ enum class TriggerCause {
 sealed interface DaemonEvent {
     data class Trigger(
         /**
-         * [DaemonConnection.Ready.session] in which the line arrived. Its mode is the mode of the
-         * request. Drop an event of any other session than the current one, without an answer: a living
-         * daemon repeats it in the new one.
+         * [DaemonConnection.Ready.session] in which the line arrived. When it is not the current one,
+         * drop a lock without an answer: a living daemon repeats it in the new session. Carry out an
+         * unlock if [mode] is the one in the settings, even without a session: the daemon may have died.
          */
         val session: Long,
+        /** [DaemonConnection.Ready.mode] of that session, which may be over by now. */
+        val mode: Mode,
         val id: RequestId,
         /** What [DaemonClient.arm] was called with. */
         val turn: Long,

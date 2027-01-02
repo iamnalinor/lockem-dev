@@ -7,10 +7,12 @@ import dev.nalinor.lockem.daemon.AccessProblem
 import dev.nalinor.lockem.daemon.ComboTarget
 import dev.nalinor.lockem.daemon.DaemonAbility
 import dev.nalinor.lockem.daemon.DaemonConnection
+import dev.nalinor.lockem.daemon.DaemonEvent
 import dev.nalinor.lockem.daemon.ShellLost
 import dev.nalinor.lockem.daemon.StopResult
 import dev.nalinor.lockem.daemon.TriggerAction
 import dev.nalinor.lockem.hide.HideResult
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -97,6 +99,17 @@ class FakeDaemonClientTest : DaemonClientContract() {
             assertNotNull(client.trigger(TriggerAction.LOCK))
             client.acknowledge(trigger.id)
             assertEquals(listOf(trigger.id), client.acknowledged)
+        }
+
+    @Test
+    fun anEventKeepsTheModeOfItsSession() =
+        runBlocking {
+            client.connect(hasKeys = true, mode = Mode.ROOT)
+            client.arm(session, turn = 1, ComboTarget.UNLOCK)
+            client.trigger(TriggerAction.UNLOCK)
+            client.connect(hasKeys = true, mode = Mode.LIGHT)
+            val trigger = client.events.first() as DaemonEvent.Trigger
+            assertEquals(Mode.ROOT, trigger.mode)
         }
 
     @Test

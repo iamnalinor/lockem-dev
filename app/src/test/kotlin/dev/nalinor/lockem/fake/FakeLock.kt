@@ -53,6 +53,9 @@ class FakeLockEngine(
     private var endsTrial = false
     private var hasSettings = true
 
+    /** A daemon of the saved mode has told its debts to this process. */
+    private var isReconciled = false
+
     override fun restart(onDisk: LockStatus?) {
         if (onDisk != null) this.onDisk = Saved(onDisk, answered = emptyMap())
         status.value = this.onDisk.status
@@ -60,6 +63,7 @@ class FakeLockEngine(
         pending.clear()
         connectedMode = mode
         endsTrial = false
+        isReconciled = false
     }
 
     override fun loseSettings() {
@@ -111,6 +115,7 @@ class FakeLockEngine(
     private suspend fun accept(findings: DaemonFindings): LockReport {
         val now = status.value
         connectedMode = findings.mode
+        isReconciled = hasAccess && connectedMode == mode
         val known = now.heldByMode[connectedMode].orEmpty()
         if (!known.containsAll(findings.held)) {
             val state = if (now.isUnlocked) LockState.LOCKED else now.state
@@ -184,7 +189,7 @@ class FakeLockEngine(
         queue.withLock {
             val now = status.value
             val forced = force && now.leaving == Leaving.RESET
-            val allowed = now.leaving != null && (forced || !now.mustReturn)
+            val allowed = now.leaving != null && (forced || !(now.mustReturn || mayOweMore(now)))
             if (!allowed) return@withLock false
             val release = RightsRelease(now.release?.from ?: mode)
             val switched = now.leaving == Leaving.MODE_CHANGE && mode != release.from
@@ -245,10 +250,13 @@ class FakeLockEngine(
         request: Request?,
     ): Boolean = reason == UnlockReason.COMPUTER && !hasSettings && request != null && !isAnswered(request.id)
 
+    /** Before the first step a damaged file may still hide a debt that the old rights can return. */
+    private fun mayOweMore(now: LockStatus): Boolean = now.damaged && now.release == null && !isReconciled
+
     /** Nothing is left that the damaged file could have known about, so locking is safe again. */
     private fun settleDamage() {
         val now = status.value
-        val isKnown = hasSettings && hasAccess && connectedMode == mode
+        val isKnown = hasSettings && hasAccess && isReconciled && connectedMode == mode && pending.isEmpty()
         val isQuiet = now.isUnlocked && now.held.isEmpty() && now.leaving == null && now.release == null
         if (now.damaged && isKnown && isQuiet) change(now.copy(damaged = false))
     }

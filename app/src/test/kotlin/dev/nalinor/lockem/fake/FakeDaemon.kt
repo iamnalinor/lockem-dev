@@ -43,6 +43,7 @@ class FakeDaemonClient :
     private var sequence = 0L
     private var turn = 0L
     private var lastSession = 0L
+    private var lastMode = Mode.LIGHT
     private var armedSession = 0L
     private var configured: DaemonConfig? = null
 
@@ -76,6 +77,7 @@ class FakeDaemonClient :
         mode: Mode = Mode.LIGHT,
     ) {
         lastSession += 1
+        lastMode = mode
         if (ability == DaemonAbility.FULL) config = configured
         if (ability == DaemonAbility.RETURN_ONLY) armed = ComboTarget.NONE
         connection.value =
@@ -119,6 +121,7 @@ class FakeDaemonClient :
         val trigger =
             DaemonEvent.Trigger(
                 session = lastSession,
+                mode = lastMode,
                 id = RequestId(daemon, sequence),
                 turn = turn,
                 timeMs = sequence,
@@ -131,7 +134,7 @@ class FakeDaemonClient :
 
     /** What the daemon does while there is no answer to [trigger], also in a later session. */
     fun repeat(trigger: DaemonEvent.Trigger) {
-        channel.trySend(trigger.copy(session = lastSession))
+        channel.trySend(trigger.copy(session = lastSession, mode = lastMode))
     }
 
     fun press(change: KeyChange) {

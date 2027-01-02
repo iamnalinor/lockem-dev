@@ -292,6 +292,21 @@ abstract class LockEngineContract {
         }
 
     @Test
+    fun rightsStayUntilDamageIsReconciled() =
+        runBlocking<Unit> {
+            rig.restart(LockStatus(damaged = true))
+            engine.resumeInterrupted()
+            engine.leave(Leaving.MODE_CHANGE)
+            var steps = 0
+            assertFalse(engine.giveUpRights(force = false) { ++steps > 0 })
+            assertEquals(0, steps)
+            assertNull(status.release)
+            engine.adopt(DaemonFindings(Mode.LIGHT, emptySet(), alone = null))
+            assertFalse(engine.stay())
+            assertTrue(engine.giveUpRights(force = false) { ++steps > 0 })
+        }
+
+    @Test
     fun aDamagedFileDoesNotEndAnExit() =
         runBlocking<Unit> {
             val release = RightsRelease(Mode.LIGHT)
@@ -429,6 +444,21 @@ abstract class LockEngineContract {
             assertEquals(LockReport.Refused(Refusal.NOT_NOW), engine.lock(LockReason.BUTTON))
             assertEquals(LockReport.Completed, engine.lock(LockReason.COMBO))
             assertEquals(setOf(A), rig.hidden)
+        }
+
+    @Test
+    fun aTrialForgetsTheAppOnlyWhenTheOutcomeIsKnown() =
+        runBlocking<Unit> {
+            engine.startTrial(A)
+            rig.failures[A] = HideResult.Failed(null)
+            engine.lock(LockReason.COMBO)
+            assertEquals(LockState.UNLOCKED, status.state)
+            assertEquals(emptySet<String>(), status.held)
+            // Still in view, but the command may be running.
+            rig.failures[A] = HideResult.Unknown
+            engine.lock(LockReason.COMBO)
+            assertEquals(LockState.LOCKED, status.state)
+            assertEquals(setOf(A), status.held)
         }
 
     @Test
