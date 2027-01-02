@@ -79,7 +79,7 @@ fun LockemScreen(
     modifier: Modifier = Modifier,
     staggered: Boolean = true,
     listState: LazyListState = rememberLazyListState(),
-    footer: @Composable ColumnScope.() -> Unit = {},
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: ScreenScope.() -> Unit,
 ) {
     val entrance = rememberEntrance(staggered && LocalOpenedFromScreen.current)
@@ -112,15 +112,17 @@ fun LockemScreen(
                 }
                 ScreenScope(this, entrance).content()
             }
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = LockemSpacing.side)
-                        .padding(top = LockemSpacing.row),
-                verticalArrangement = Arrangement.spacedBy(LockemSpacing.buttons),
-                content = footer,
-            )
+            if (footer != null) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = LockemSpacing.side)
+                            .padding(top = LockemSpacing.row),
+                    verticalArrangement = Arrangement.spacedBy(LockemSpacing.buttons),
+                    content = footer,
+                )
+            }
         }
     }
 }
