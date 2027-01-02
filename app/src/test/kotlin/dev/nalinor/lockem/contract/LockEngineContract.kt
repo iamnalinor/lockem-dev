@@ -74,6 +74,8 @@ abstract class LockEngineContract {
             engine.unlock(UnlockReason.COMBO)
             assertEquals(setOf(B), rig.hidden)
             rig.restart()
+            assertEquals(LockState.LOCKING, status.state)
+            assertEquals(setOf(A, B), status.held)
             start()
             assertEquals(setOf(B), rig.hidden)
             assertEquals(LockState.LOCKED, status.state)
@@ -159,9 +161,75 @@ abstract class LockEngineContract {
             assertEquals(LockReport.Refused(Refusal.LEAVING), engine.startTrial(A))
             assertTrue(engine.giveUpRights(force = false) { true })
             assertEquals(emptySet<String>(), rig.hidden)
-            assertTrue(engine.stay())
-            assertEquals(LockReport.Completed, engine.lock(LockReason.BUTTON))
+            rig.restart()
+            start()
+            assertFalse(engine.stay())
+            assertEquals(LockReport.Refused(Refusal.LEAVING), engine.lock(LockReason.BUTTON))
         }
+
+    @Test
+    fun aFailedStepMayHaveAlreadyRemovedRights() =
+        runBlocking<Unit> {
+            engine.leave(Leaving.MODE_CHANGE)
+            assertFalse(engine.giveUpRights(force = false) { false })
+            rig.restart()
+            assertFalse(engine.stay())
+            assertEquals(Leaving.MODE_CHANGE, status.leaving)
+            assertTrue(engine.giveUpRights(force = false) { true })
+        }
+
+    @Test
+    fun noIrreversibleStepWithoutADurableDecision() =
+        runBlocking<Unit> {
+            engine.leave(Leaving.RESET)
+            rig.diskWorks = false
+            var called = false
+            assertFalse(
+                engine.giveUpRights(force = true) {
+                    called = true
+                    true
+                },
+            )
+            assertFalse(called)
+            rig.diskWorks = true
+            assertTrue(engine.stay())
+            assertNull(status.leaving)
+        }
+
+    @Test
+    fun refusedResetWhileWaitingCannotGiveUpRights() =
+        runBlocking<Unit> {
+            waitForAccess()
+            rig.diskWorks = false
+            assertEquals(LockReport.Refused(Refusal.NOT_SAVED), engine.leave(Leaving.RESET))
+            var called = false
+            engine.giveUpRights(force = true) {
+                called = true
+                true
+            }
+            assertFalse(called)
+            assertNull(status.leaving)
+            assertEquals(setOf(A), status.held)
+        }
+
+    @Test
+    fun failedPauseAndCancellationWhileWaitingLeaveTheStateIntact() =
+        runBlocking<Unit> {
+            waitForAccess()
+            engine.leave(Leaving.RESET)
+            val before = status
+            rig.diskWorks = false
+            assertFalse(engine.stay())
+            assertFalse(engine.setPaused(true))
+            assertEquals(before, status)
+        }
+
+    private suspend fun waitForAccess() {
+        rig.apps = setOf(A)
+        engine.lock(LockReason.BUTTON)
+        rig.hasAccess = false
+        assertEquals(LockReport.Pending(saved = true), engine.unlock(UnlockReason.BUTTON))
+    }
 
     @Test
     fun rightsStayWhileAnAppIsHidden() =
@@ -280,7 +348,8 @@ abstract class LockEngineContract {
             rig.apps = setOf(A, B)
             rig.failures[A] = HideResult.Unknown
             rig.failures[B] = HideResult.NoAccess
-            engine.lock(LockReason.COMBO)
+            val failed = mapOf(A to HideResult.Unknown, B to HideResult.NoAccess)
+            assertEquals(LockReport.Partial(failed), engine.lock(LockReason.COMBO))
             rig.failures.clear()
             rig.hidden += A
             assertEquals(LockReport.Completed, engine.adopt(DaemonFindings(setOf(A), alone = null)))
@@ -303,6 +372,94 @@ abstract class LockEngineContract {
             rig.hasAccess = true
             assertEquals(LockReport.Completed, engine.adopt(DaemonFindings(emptySet(), alone = null)))
             assertEquals(emptySet<String>(), rig.hidden)
+            assertEquals(1, answers)
+        }
+
+    @Test
+    fun unsavedRepeatWithTheOriginalTurnWaitsForRecovery() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            engine.lock(LockReason.BUTTON)
+            rig.diskWorks = false
+            rig.hasAccess = false
+            var answers = 0
+            val request = Request(ID, status.turn) { answers++ }
+            repeat(2) {
+                assertEquals(LockReport.Pending(saved = false), engine.unlock(UnlockReason.COMBO, request))
+                assertEquals(0, answers)
+            }
+            assertEquals(LockReport.Pending(saved = false), engine.adopt(DaemonFindings(setOf(A), null)))
+            rig.restart()
+            assertEquals(LockState.LOCKED, status.state)
+            rig.hasAccess = true
+            rig.diskWorks = true
+            assertEquals(LockReport.Completed, engine.unlock(UnlockReason.COMBO, request))
+            assertEquals(1, answers)
+            assertTrue(rig.hidden.isEmpty())
+        }
+
+    @Test
+    fun repeatedAloneWaitsUntilTheReturnIsSaved() =
+        runBlocking<Unit> {
+            rig.hidden += A
+            rig.diskWorks = false
+            rig.hasAccess = false
+            var answers = 0
+            val alone = AloneUnlock(UnlockReason.BOOT_KEY, Request(ID, turn = null) { answers++ })
+            val findings = DaemonFindings(setOf(A), alone)
+            repeat(2) {
+                val result = engine.adopt(findings)
+                assertEquals(0, answers)
+                assertEquals(LockReport.Pending(saved = false), result)
+            }
+            rig.diskWorks = true
+            assertEquals(LockReport.Pending(saved = true), engine.adopt(findings))
+            assertEquals(1, answers)
+            rig.restart()
+            assertTrue(status.paused)
+            rig.hasAccess = true
+            start(held = setOf(A), alone = alone)
+            assertEquals(2, answers)
+            assertTrue(rig.hidden.isEmpty())
+        }
+
+    @Test
+    fun aPartialReturnOnAFullDiskIsNotAnAnswer() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A, B)
+            engine.lock(LockReason.BUTTON)
+            rig.diskWorks = false
+            rig.failures[B] = HideResult.Unknown
+            var answers = 0
+            val request = Request(ID, status.turn) { answers++ }
+            val partial = LockReport.Partial(mapOf(B to HideResult.Unknown))
+            assertEquals(partial, engine.unlock(UnlockReason.COMBO, request))
+            assertEquals(setOf(B), rig.hidden)
+            assertEquals(0, answers)
+            rig.failures.clear()
+            assertEquals(LockReport.Completed, engine.unlock(UnlockReason.COMBO, request))
+            assertEquals(1, answers)
+            assertTrue(rig.hidden.isEmpty())
+        }
+
+    @Test
+    fun computerAloneWhileUnlockedUsesTheCurrentListOnce() =
+        runBlocking<Unit> {
+            rig.apps = setOf(B)
+            rig.hidden += setOf(A, B)
+            var answers = 0
+            val alone = AloneUnlock(UnlockReason.COMPUTER, Request(ID, turn = null) { answers++ })
+            val findings = DaemonFindings(emptySet(), alone)
+            assertEquals(LockReport.Completed, engine.adopt(findings))
+            assertTrue(status.paused)
+            assertEquals(setOf(A), rig.hidden)
+            engine.setPaused(false)
+            rig.hidden += B
+            rig.restart()
+            engine.adopt(findings)
+            assertEquals(2, answers)
+            assertFalse(status.paused)
+            assertEquals(setOf(A, B), rig.hidden)
         }
 
     private companion object {

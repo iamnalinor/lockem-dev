@@ -106,9 +106,26 @@ abstract class DaemonClientContract {
             assertNull(rig.config)
             client.arm(session, turn = 1, ComboTarget.LOCK)
             assertEquals(HideResult.NoAccess, client.hide(A))
+            assertFalse(rig.fires(TriggerAction.LOCK, TriggerCause.COMBO))
             rig.disconnect()
             rig.connect()
             assertEquals(CONFIG.copy(revision = 2), rig.config)
+        }
+
+    @Test
+    fun returnOnlyNeverFiresALockEvenAfterAFullSession() =
+        runBlocking<Unit> {
+            rig.connect()
+            client.arm(session, turn = 1, ComboTarget.LOCK)
+            rig.disconnect()
+            rig.connect(DaemonAbility.RETURN_ONLY)
+            assertFalse(rig.fires(TriggerAction.LOCK, TriggerCause.COMBO))
+            client.arm(session, turn = 2, ComboTarget.LOCK)
+            assertFalse(rig.fires(TriggerAction.LOCK, TriggerCause.AUTO))
+            client.arm(session, turn = 2, ComboTarget.BOTH)
+            assertFalse(rig.fires(TriggerAction.LOCK, TriggerCause.COMBO))
+            client.arm(session, turn = 2, ComboTarget.UNLOCK)
+            assertTrue(rig.fires(TriggerAction.UNLOCK, TriggerCause.COMBO))
         }
 
     @Test
@@ -136,6 +153,11 @@ abstract class DaemonClientContract {
             client.keep(session, setOf(A, B))
             rig.failures[A] = HideResult.Failed(null)
             assertEquals(StopResult.HoldsApps(setOf(A)), client.stop(force = false))
+            assertTrue(client.connection.value is DaemonConnection.Ready)
+            assertEquals(setOf(A), rig.held)
+            rig.disconnect()
+            rig.connect()
+            assertEquals(setOf(A), (client.connection.value as DaemonConnection.Ready).held)
             assertEquals(StopResult.Stopped, client.stop(force = true))
         }
 

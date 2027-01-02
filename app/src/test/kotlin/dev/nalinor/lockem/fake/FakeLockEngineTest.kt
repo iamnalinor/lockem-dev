@@ -180,6 +180,8 @@ class FakeLockEngineTest : LockEngineContract() {
             assertEquals(SettingsUpdate.SAVED, store.update { it.copy(apps = listOf(C)) })
             assertEquals(SettingsUpdate.MUST_LEAVE_FIRST, store.update { it.copy(mode = Mode.FULL) })
             engine.leave(Leaving.MODE_CHANGE)
+            assertEquals(SettingsUpdate.MUST_LEAVE_FIRST, store.update { it.copy(mode = Mode.FULL) })
+            assertTrue(engine.giveUpRights(force = false) { true })
             assertEquals(SettingsUpdate.SAVED, store.update { it.copy(mode = Mode.FULL) })
         }
 
