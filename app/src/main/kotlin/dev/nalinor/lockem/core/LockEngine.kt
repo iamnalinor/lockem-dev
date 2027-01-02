@@ -47,7 +47,10 @@ interface LockEngine {
         request: Request? = null,
     ): LockReport
 
-    /** Returns [LockReport.Pending] at once when the access is missing. */
+    /**
+     * Returns [LockReport.Pending] at once when the access is missing, and also, without beginning
+     * anything, for a new [UnlockReason.COMPUTER] trigger without a list.
+     */
     suspend fun unlock(
         reason: UnlockReason,
         request: Request? = null,
@@ -57,7 +60,8 @@ interface LockEngine {
      * Runs at every start of the process. Goes on with returning apps and ends a trial. Interrupted
      * locking becomes [LockState.LOCKED] with [LockReport.Interrupted], and nothing more is hidden. If
      * everything turns out to be in view, ends unlocked; in Light and Root only [adopt] does that,
-     * because a command of the previous process may still be running.
+     * because a command of the previous process may still be running. In Full it also clears
+     * [LockStatus.damaged] on the terms of [adopt].
      */
     suspend fun resumeInterrupted(): LockReport
 
@@ -66,11 +70,23 @@ interface LockEngine {
      * under its own mode, goes on with returning apps, and never hides. A new
      * [DaemonFindings.alone] is an unlock that has already begun, so the engine finishes it in any
      * state. If everything turns out to be in view, ends unlocked and keeps [LockStatus.lastReport].
+     *
+     * Clears [LockStatus.damaged] when the mode is known, see [Settings.mode], its access works now, the
+     * debts are fully reconciled and none is left, no return waits to be saved, the state is unlocked
+     * and no exit has begun. Fully means an answer about every app in Full, and this call for a session
+     * of the saved mode with full abilities in Light and Root. A return that ends this way later clears
+     * it too, because the next connection may be days away.
      */
     suspend fun adopt(findings: DaemonFindings): LockReport
 
     /** What is hidden stays hidden, and the unlock combo keeps working. Returns false if not saved. */
     suspend fun setPaused(paused: Boolean): Boolean
+
+    /**
+     * The screen has shown [LockStatus.unread]. Clears it if it still equals [shown]. Returns false if
+     * that was not saved or a newer one has replaced it.
+     */
+    suspend fun dismissReport(shown: LockReport): Boolean
 
     /**
      * Saves the trial. Nothing hides until the lock combo, which works even while locking is paused.
@@ -87,14 +103,20 @@ interface LockEngine {
     /**
      * Begins a reset or a change of mode: saves [LockStatus.leaving] and returns everything held. From
      * then on nothing can be hidden, also after a restart, until [stay]. Repeat it to try again. Refused
-     * with [Refusal.NOT_SAVED] on write failure or [Refusal.LEAVING] if already releasing rights.
+     * with [Refusal.NOT_SAVED] on write failure.
+     *
+     * After [LockStatus.release] a change of mode is refused with [Refusal.LEAVING], but
+     * [Leaving.RESET] is always accepted, also in place of [Leaving.MODE_CHANGE]: otherwise a mode that
+     * never starts would leave no way out. It keeps [RightsRelease.from] and has to be verified again.
      * [LockStatus.strays] are left alone: the person decides.
      */
     suspend fun leave(purpose: Leaving): LockReport
 
     /**
      * Cancels before [LockStatus.release] if the old access is intact. After that boundary only a
-     * verified switch to a different, saved and working mode can end [leave]. A reset must finish.
+     * verified switch to a different, saved and working mode can end [leave], and it clears
+     * [LockStatus.damaged] too. Before the boundary a damaged status cannot be cancelled. A reset must
+     * finish.
      */
     suspend fun stay(): Boolean
 
@@ -105,8 +127,13 @@ interface LockEngine {
      * [step]. It holds the operation lock from the final check through [step], which must not call
      * the engine. A failed write never authorizes the step. Repeating the step must be safe.
      *
-     * Returns false without running [step] when [leave] was not called or [LockStatus.mustReturn].
-     * [force] overrides [LockStatus.mustReturn] only for [Leaving.RESET]. The caller must obtain
+     * The step is for [RightsRelease.from]. For [Leaving.MODE_CHANGE] it is skipped once the saved mode
+     * is known and differs from it, so that the rights of the new mode stay. For [Leaving.RESET] it
+     * always runs and looks for traces of all three modes.
+     *
+     * Returns false without running [step] when [leave] was not called or [LockStatus.mustReturn], and
+     * before [LockStatus.release] also while a [LockStatus.damaged] status is not fully reconciled, see
+     * [adopt]. [force] overrides both only for [Leaving.RESET]. The caller must obtain
      * consent for Full or Root debts even if the current mode is Light. Only after a confirmed
      * forced step may the engine forget what could not be returned.
      */

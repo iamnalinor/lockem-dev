@@ -7,12 +7,14 @@ import dev.nalinor.lockem.daemon.DaemonAbility
 import dev.nalinor.lockem.daemon.DaemonClient
 import dev.nalinor.lockem.daemon.DaemonConfig
 import dev.nalinor.lockem.daemon.DaemonConnection
+import dev.nalinor.lockem.daemon.DaemonEvent
 import dev.nalinor.lockem.daemon.StopResult
 import dev.nalinor.lockem.daemon.TriggerAction
 import dev.nalinor.lockem.daemon.TriggerCause
 import dev.nalinor.lockem.hide.HideResult
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -20,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -85,6 +88,21 @@ abstract class DaemonClientContract {
             assertEquals(emptySet<String>(), rig.held)
             assertFalse(rig.fires(TriggerAction.LOCK, TriggerCause.COMBO))
             assertEquals(HideResult.NoAccess, client.hide(A))
+        }
+
+    @Test
+    fun anEventThatWaitedKeepsTheSessionItCameFrom() =
+        runBlocking<Unit> {
+            rig.connect()
+            val previous = session
+            client.arm(previous, turn = 1, ComboTarget.LOCK)
+            assertTrue(rig.fires(TriggerAction.LOCK, TriggerCause.COMBO))
+            rig.disconnect()
+            rig.connect()
+            val trigger = client.events.filterIsInstance<DaemonEvent.Trigger>().first()
+            assertEquals(previous, trigger.session)
+            assertEquals(Mode.LIGHT, trigger.mode)
+            assertNotEquals(session, trigger.session)
         }
 
     @Test

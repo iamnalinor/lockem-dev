@@ -192,6 +192,18 @@ class FakeLockEngineTest : LockEngineContract() {
         }
 
     @Test
+    fun damageFreezesTheListAndAnExitFreezesALostMode() =
+        runBlocking {
+            val store = FakeSettingsStore(Settings(apps = listOf(A, B))) { status }
+            engine.status.value = LockStatus(damaged = true)
+            assertEquals(SettingsUpdate.MUST_RETURN_FIRST, store.update { it.copy(apps = listOf(A)) })
+            engine.status.value = LockStatus(leaving = Leaving.MODE_CHANGE)
+            assertEquals(SettingsUpdate.MUST_LEAVE_FIRST, store.update { it.copy(mode = Mode.ROOT) })
+            engine.status.value = LockStatus()
+            assertEquals(SettingsUpdate.SAVED, store.update { it.copy(mode = Mode.ROOT) })
+        }
+
+    @Test
     fun namesStayOutOfDefaultTexts() =
         runBlocking {
             engine.failures[A] = HideResult.Failed(A)

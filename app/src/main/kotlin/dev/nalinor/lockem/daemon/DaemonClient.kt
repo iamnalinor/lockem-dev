@@ -103,6 +103,14 @@ enum class TriggerCause {
 
 sealed interface DaemonEvent {
     data class Trigger(
+        /**
+         * [DaemonConnection.Ready.session] in which the line arrived. When it is not the current one,
+         * drop a lock without an answer: a living daemon repeats it in the new session. Carry out an
+         * unlock if [mode] is the one in the settings, even without a session: the daemon may have died.
+         */
+        val session: Long,
+        /** [DaemonConnection.Ready.mode] of that session, which may be over by now. */
+        val mode: Mode,
         val id: RequestId,
         /** What [DaemonClient.arm] was called with. */
         val turn: Long,
@@ -169,8 +177,8 @@ interface DaemonClient {
     val connection: StateFlow<DaemonConnection>
 
     /**
-     * For one collector. Events that come while nobody collects wait for it. A repeated trigger is
-     * emitted again, because the answer to the first one was lost.
+     * For one collector. Events that come while nobody collects wait for it, also when their session
+     * ends meanwhile. A repeated trigger is emitted again, because the answer to the first one was lost.
      */
     val events: Flow<DaemonEvent>
 

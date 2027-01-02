@@ -22,6 +22,7 @@ value class ComboText(
 data class Settings(
     /** Grows by one on every saved change. The daemon reports the revision it runs with. */
     val revision: Long = 0,
+    /** Null before the first choice and after a loss. A loss counts as [Mode.FULL] under our Device Owner. */
     val mode: Mode? = null,
     val setupDone: Boolean = false,
     /** Package names in the order the person sees them, without Lockem itself. */
@@ -50,12 +51,16 @@ data class Settings(
 enum class SettingsUpdate {
     SAVED,
 
-    /** A return or exit is pending, and the change would drop an app from the list. */
+    /**
+     * A return or exit is pending or [LockStatus.damaged] is set, and the change would drop an app from
+     * the list.
+     */
     MUST_RETURN_FIRST,
 
     /**
      * Switching requires a verified [LockEngine.giveUpRights] for a mode change and no outstanding
-     * return. The first choice of a mode is free.
+     * return. The first choice of a mode is free, unless the mode was lost and not missing:
+     * [LockStatus.leaving] is set, or Lockem is still Device Owner, which counts as [Mode.FULL].
      */
     MUST_LEAVE_FIRST,
 
