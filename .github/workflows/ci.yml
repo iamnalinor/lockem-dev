@@ -306,33 +306,6 @@ jobs:
           name: e2e-${{ matrix.api }}-${{ matrix.target }}
           path: e2e/out/
 
-  # Temporary (step 1): is a cached emulator snapshot faster than a cold boot?
-  measure-boot:
-    needs: plan
-    if: needs.plan.outputs.app == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        api: ['30', '37.0']
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.android/avd
-          key: measure-avd-${{ matrix.api }}-1
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - run: bash e2e/measure_boot.sh "$API"
-        env:
-          API: ${{ matrix.api }}
-
   # Runs only while gradle/verification-metadata.xml is absent: delete the file to regenerate it.
   # Gradle writes the file even when a task fails, possibly without what later tasks need,
   # so it is published only after every task passed.
