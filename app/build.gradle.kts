@@ -54,8 +54,8 @@ android {
 
     // AGP 9 creates unit test tasks only for testBuildType; `debug` is disabled below.
     testBuildType = "dev"
-    sourceSets["test"].kotlin.srcDir("src/sharedTest/kotlin")
-    sourceSets["androidTest"].kotlin.srcDir("src/sharedTest/kotlin")
+    sourceSets["test"].kotlin.directories.add("src/sharedTest/kotlin")
+    sourceSets["androidTest"].kotlin.directories.add("src/sharedTest/kotlin")
 
     flavorDimensions += "store"
     productFlavors {

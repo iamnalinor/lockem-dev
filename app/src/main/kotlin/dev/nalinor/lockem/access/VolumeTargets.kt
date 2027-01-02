@@ -14,8 +14,9 @@ import dev.nalinor.lockem.daemon.TriggerAction
 
 internal fun PersistentLockEngine.volumeTarget(): ComboTarget {
     val unlocked = now.state == LockState.UNLOCKED
-    val returnOnly = now.leaving != null || ready?.ability == DaemonAbility.RETURN_ONLY ||
-        now.heldByMode.keys.any { it != settings.mode } || pending.isNotEmpty()
+    val returnOnly =
+        now.leaving != null || ready?.ability == DaemonAbility.RETURN_ONLY ||
+            now.heldByMode.keys.any { it != settings.mode } || pending.isNotEmpty()
     return when {
         now.state == LockState.LOCKING -> ComboTarget.NONE
         now.state == LockState.UNLOCKING && !now.waitingForAccess -> ComboTarget.NONE
