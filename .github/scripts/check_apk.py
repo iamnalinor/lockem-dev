@@ -22,6 +22,8 @@ LAUNCHER_NAME = "Lockem"
 DEV_CERTIFICATE = "d84743d5b7ed211f97dbea6cc520bf80342014ce2b971ea2eb8546e804dad576"
 # Each ABI with the machine number in the header of its ELF files.
 ABIS = {"arm64-v8a": 183, "x86_64": 62}
+# A hidden app looks uninstalled to those who may not see every app.
+PERMISSIONS = {"android.permission.QUERY_ALL_PACKAGES"}
 # Every component another app or the shell can reach, with the permission that guards it.
 EXPORTED = {
     ("activity", MAIN_ACTIVITY): None,
@@ -47,10 +49,7 @@ def _manifest_problems(flavor, build, manifest_xml):
     # Any form counts: uses-permission-sdk-23 and the like grant the same access.
     for tag in sorted({node.tag for node in root if node.tag.startswith(("uses-permission", "permission"))}):
         names = {node.get(ANDROID + "name") for node in root.findall(tag)}
-        allowed = {own}
-        if tag == "uses-permission":
-            allowed.add("android.permission.QUERY_ALL_PACKAGES")
-        found += [f"unexpected {tag}: {name}" for name in sorted(names - allowed)]
+        found += [f"unexpected {tag}: {name}" for name in sorted(names - {own} - (PERMISSIONS if tag == "uses-permission" else set()))]
     exported = {
         (node.tag, node.get(ANDROID + "name")): node.get(ANDROID + "permission")
         for node in application

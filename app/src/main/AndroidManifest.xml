@@ -2,10 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- The picker and recovery need installed packages without a launcher activity too. -->
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
-        tools:ignore="QueryAllPackagesPermission" />
-
     <!-- System and OEM packages queried without permissions for physical button coordinates. -->
     <queries>
         <package android:name="com.android.systemui" />
@@ -13,6 +9,11 @@
         <package android:name="com.google.android.overlay.googleconfig" />
         <package android:name="com.google.android.apps.tips" />
     </queries>
+
+    <!-- The list of apps is the point of Lockem. Without it a hidden app looks uninstalled. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <application
         android:allowBackup="false"
