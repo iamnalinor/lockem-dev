@@ -1,4 +1,5 @@
 import dev.detekt.gradle.extensions.FailOnSeverity
+import org.gradle.api.tasks.PathSensitivity
 
 plugins {
     alias(libs.plugins.android.application)
@@ -76,10 +77,30 @@ android {
     }
 
     testOptions {
-        unitTests.all {
-            it.useJUnitPlatform()
+        unitTests.all { task ->
+            task.useJUnitPlatform()
+            task.inputs
+                .file(rootProject.file("daemon/tests/combo_cases.txt"))
+                .withPropertyName("comboCases")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            task.inputs
+                .file(rootProject.file("daemon/src/combo.c"))
+                .withPropertyName("comboSource")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            task.inputs
+                .file(rootProject.file("daemon/src/combo.h"))
+                .withPropertyName("comboHeader")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            task.inputs
+                .file(file("src/main/cpp/combo_jni.c"))
+                .withPropertyName("comboJniSource")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
             System.getProperty("lockem.nativeLibDir")?.let { dir ->
-                it.systemProperty("java.library.path", dir)
+                task.systemProperty("java.library.path", dir)
+                task.inputs
+                    .file(file(dir).resolve("liblockem_combo.so"))
+                    .withPropertyName("nativeComboLib")
+                    .withPathSensitivity(PathSensitivity.NAME_ONLY)
             }
         }
     }

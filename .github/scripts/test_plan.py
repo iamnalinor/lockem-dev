@@ -22,18 +22,21 @@ class SelectTest(unittest.TestCase):
         chosen = select(["app/src/main/AndroidManifest.xml"])
         self.assertTrue(chosen["app"])
         self.assertFalse(chosen["daemon"])
+        self.assertTrue(chosen["combo"])
         self.assertFalse(chosen["codeql"])
+        self.assertEqual(chosen["fuzz_seconds"], 10)
         self.assertEqual(apis(chosen["e2e_matrix"]), ["30", "37.0"])
 
     def test_context_only_change_runs_nothing_heavy(self):
         chosen = select(["context/plan.md", "context/design/motion/a.webp"])
-        for name in ("app", "daemon", "codeql"):
+        for name in ("app", "daemon", "combo", "codeql"):
             self.assertFalse(chosen[name], name)
 
     def test_full_ci_label_runs_everything(self):
         chosen = select(["context/plan.md"], labels=["full-ci"])
-        for name in ("app", "daemon", "codeql"):
+        for name in ("app", "daemon", "combo", "codeql"):
             self.assertTrue(chosen[name], name)
+        self.assertEqual(chosen["fuzz_seconds"], 60)
         self.assertEqual(
             [(i["api"], i["target"]) for i in chosen["e2e_matrix"]["include"]],
             [
@@ -76,9 +79,10 @@ class SelectTest(unittest.TestCase):
         self.assertTrue(chosen["app"])
         self.assertFalse(chosen["codeql"])
 
-    def test_daemon_test_change_runs_daemon_only(self):
+    def test_daemon_test_change_runs_daemon_and_combo_only(self):
         chosen = select(["daemon/tests/test_pattern.c"])
         self.assertTrue(chosen["daemon"])
+        self.assertTrue(chosen["combo"])
         self.assertFalse(chosen["app"])
 
     def test_workflow_change_runs_app_and_daemon(self):
@@ -97,14 +101,17 @@ class SelectTest(unittest.TestCase):
     def test_push_to_main_and_schedule_run_everything(self):
         for event in ("push", "schedule"):
             chosen = select([], event=event)
-            for name in ("app", "daemon", "codeql"):
+            for name in ("app", "daemon", "combo", "codeql"):
                 self.assertTrue(chosen[name], f"{event} {name}")
+            self.assertEqual(chosen["fuzz_seconds"], 60)
             self.assertEqual(len(chosen["e2e_matrix"]["include"]), 9)
 
     def test_manual_run_without_the_full_matrix(self):
         chosen = select([], event="workflow_dispatch", full_dispatch=False)
         self.assertTrue(chosen["app"])
         self.assertTrue(chosen["daemon"])
+        self.assertTrue(chosen["combo"])
+        self.assertEqual(chosen["fuzz_seconds"], 10)
         self.assertEqual(apis(chosen["e2e_matrix"]), ["30", "37.0"])
 
 

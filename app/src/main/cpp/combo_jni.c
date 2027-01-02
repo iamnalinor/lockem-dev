@@ -154,10 +154,12 @@ JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_startRecording
     }
 }
 
+/* NOLINTBEGIN(bugprone-easily-swappable-parameters) -- fixed JNI signature */
 JNIEXPORT jint JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_feed(JNIEnv *env, jobject thiz,
                                                                        jlong handle, jlong time_ms,
                                                                        jint key_code,
                                                                        jboolean is_down) {
+    /* NOLINTEND(bugprone-easily-swappable-parameters) */
     (void)env;
     (void)thiz;
     combo_recognizer_t *r = from_handle(handle);
@@ -188,8 +190,12 @@ JNIEXPORT jintArray JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_parse(JNI
     if (text == NULL) {
         return NULL;
     }
+    jsize char_len = (*env)->GetStringLength(env, text);
+    if (char_len <= 0 || char_len >= COMBO_TEXT_MAX) {
+        return NULL;
+    }
     jsize utf_len = (*env)->GetStringUTFLength(env, text);
-    if (utf_len < 0) {
+    if (utf_len <= 0 || utf_len >= COMBO_TEXT_MAX) {
         return NULL;
     }
     const char *chars = (*env)->GetStringUTFChars(env, text, NULL);

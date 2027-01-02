@@ -2,7 +2,7 @@ import unittest
 
 import gate
 
-SELECTION = {"app": True, "daemon": False, "codeql": False}
+SELECTION = {"app": True, "daemon": False, "combo": True, "codeql": False}
 
 
 def needs(**results):

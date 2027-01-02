@@ -34,8 +34,10 @@ jobs:
     outputs:
       app: ${{ steps.select.outputs.app }}
       daemon: ${{ steps.select.outputs.daemon }}
+      combo: ${{ steps.select.outputs.combo }}
       codeql: ${{ steps.select.outputs.codeql }}
       checksums: ${{ steps.select.outputs.checksums }}
+      fuzz_seconds: ${{ steps.select.outputs.fuzz_seconds }}
       e2e_matrix: ${{ steps.select.outputs.e2e_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -327,7 +329,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        if: matrix.language == 'java-kotlin'
+        if: matrix.language == 'java-kotlin' || matrix.language == 'c-cpp'
         with:
           distribution: temurin
           java-version: 21
@@ -344,11 +346,15 @@ jobs:
       - name: Compile the C
         if: matrix.language == 'c-cpp'
         run: |
+          set -eu
           mkdir -p "$RUNNER_TEMP/c-obj"
           for src in daemon/src/*.c; do
             cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -I daemon/src -c "$src" \
               -o "$RUNNER_TEMP/c-obj/$(basename "$src" .c).o"
           done
+          cc -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror \
+            -I daemon/src -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux" \
+            -c app/src/main/cpp/combo_jni.c -o "$RUNNER_TEMP/c-obj/combo_jni.o"
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
@@ -375,7 +381,7 @@ jobs:
 
   combo:
     needs: plan
-    if: needs.plan.outputs.app == 'true'
+    if: needs.plan.outputs.combo == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -399,63 +405,74 @@ jobs:
           set -eu
           sudo apt-get update
           sudo apt-get install -y clang clang-format clang-tidy cppcheck
-      - name: clang-format (combo)
+      - name: clang-format (combo JNI)
+        if: ${{ !cancelled() }}
+        run: clang-format --dry-run --Werror app/src/main/cpp/combo_jni.c
+      - name: cppcheck (combo JNI)
         if: ${{ !cancelled() }}
         run: >
-          clang-format --dry-run --Werror
-          daemon/src/combo.c daemon/src/combo.h daemon/tests/*.c app/src/main/cpp/combo_jni.c
-      - name: cppcheck (combo)
-        if: ${{ !cancelled() }}
-        run: |
-          set -eu
-          cppcheck --enable=warning,portability --std=c11 --error-exitcode=1 \
-            --inline-suppr --suppress=missingIncludeSystem \
-            -I daemon/src daemon/src/combo.c daemon/tests/test_combo.c
-          cppcheck --enable=warning,portability --std=c11 --error-exitcode=1 \
-            --inline-suppr --suppress=missingIncludeSystem \
-            -I daemon/src -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux" \
-            app/src/main/cpp/combo_jni.c
+          cppcheck --enable=warning,portability --std=c11 --error-exitcode=1
+          --inline-suppr --suppress=missingIncludeSystem
+          -I daemon/src -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux"
+          app/src/main/cpp/combo_jni.c
       - name: clang-tidy (combo)
         if: ${{ !cancelled() }}
         run: |
           set -eu
-          checks='-*,bugprone-*,cert-*,clang-analyzer-*,-bugprone-easily-swappable-parameters'
+          checks='-*,bugprone-*,cert-*,clang-analyzer-*'
           clang-tidy --warnings-as-errors='*' -checks="$checks" daemon/src/combo.c -- \
             -std=c11 -I daemon/src
           clang-tidy --warnings-as-errors='*' -checks="$checks" app/src/main/cpp/combo_jni.c -- \
             -std=c11 -I daemon/src -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux"
       - name: C combo tests (GCC, ASan + UBSan)
         if: ${{ !cancelled() }}
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           set -eu
           gcc -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror \
-            -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g \
+            -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -O1 -g \
             -I daemon/src daemon/src/combo.c daemon/tests/test_combo.c \
             -o "$RUNNER_TEMP/test_combo_gcc"
           "$RUNNER_TEMP/test_combo_gcc" daemon/tests/combo_cases.txt
       - name: C combo tests (Clang, ASan + UBSan)
         if: ${{ !cancelled() }}
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           set -eu
           clang -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror \
-            -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g \
+            -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -O1 -g \
             -I daemon/src daemon/src/combo.c daemon/tests/test_combo.c \
             -o "$RUNNER_TEMP/test_combo_clang"
           "$RUNNER_TEMP/test_combo_clang" daemon/tests/combo_cases.txt
       - name: Fuzz text parser and feed (libFuzzer, ASan + UBSan)
         if: ${{ !cancelled() }}
+        env:
+          FUZZ_SECONDS: ${{ needs.plan.outputs.fuzz_seconds }}
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           set -eu
+          mkdir -p "$RUNNER_TEMP/fuzz-crashes"
           clang -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror \
-            -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -O1 -g \
             -I daemon/src daemon/src/combo.c daemon/tests/fuzz_combo_parse.c \
             -o "$RUNNER_TEMP/fuzz_combo_parse"
-          "$RUNNER_TEMP/fuzz_combo_parse" -max_total_time=10
+          "$RUNNER_TEMP/fuzz_combo_parse" "-max_total_time=$FUZZ_SECONDS" \
+            "-artifact_prefix=$RUNNER_TEMP/fuzz-crashes/parse-"
           clang -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror \
-            -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -O1 -g \
             -I daemon/src daemon/src/combo.c daemon/tests/fuzz_combo_feed.c \
             -o "$RUNNER_TEMP/fuzz_combo_feed"
-          "$RUNNER_TEMP/fuzz_combo_feed" -max_total_time=10
+          "$RUNNER_TEMP/fuzz_combo_feed" "-max_total_time=$FUZZ_SECONDS" \
+            "-artifact_prefix=$RUNNER_TEMP/fuzz-crashes/feed-"
+      - name: Upload fuzz crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: combo-fuzz-crashes
+          path: ${{ runner.temp }}/fuzz-crashes/
+          if-no-files-found: ignore
       - name: JNI combo tests (Kotlin -> JNI -> C)
         if: ${{ !cancelled() }}
         run: |

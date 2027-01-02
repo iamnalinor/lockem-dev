@@ -48,7 +48,9 @@ def select(event, files, labels, since_green, full_dispatch):
     return {
         "app": app,
         "daemon": daemon,
+        "combo": app or daemon,
         "codeql": codeql,
+        "fuzz_seconds": 60 if e2e_full else 10,
         "e2e_matrix": _e2e_images(e2e_full),
     }
 

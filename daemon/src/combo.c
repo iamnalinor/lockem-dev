@@ -16,35 +16,46 @@ typedef struct {
 } cluster_unit_t;
 
 typedef struct {
+    const combo_raw_press_t *raw;
+    const cluster_unit_t *units;
+    uint8_t unit_count;
+} cluster_ctx_t;
+
+typedef struct {
     const char *src;
     size_t len;
     size_t pos;
     combo_t *out;
-    int32_t anc_key1[COMBO_MAX_PRESSES];
-    int32_t anc_key2[COMBO_MAX_PRESSES];
-    uint8_t anc_count[COMBO_MAX_PRESSES];
 } parser_t;
 
+/* NOLINTBEGIN(bugprone-easily-swappable-parameters) -- monotonic delta (later, earlier) */
 static uint64_t time_diff_u64(int64_t later, int64_t earlier) {
+    /* NOLINTEND(bugprone-easily-swappable-parameters) */
     if (later <= earlier) {
         return 0u;
     }
     return (uint64_t)later - (uint64_t)earlier;
 }
 
+/* NOLINTBEGIN(bugprone-easily-swappable-parameters) -- symmetric difference */
 static uint64_t abs_diff_u64(int64_t a, int64_t b) {
+    /* NOLINTEND(bugprone-easily-swappable-parameters) */
     if (a >= b) {
         return (uint64_t)a - (uint64_t)b;
     }
     return (uint64_t)b - (uint64_t)a;
 }
 
+/* NOLINTBEGIN(bugprone-easily-swappable-parameters) -- symmetric comparison */
 static bool press_equal(const combo_press_t *a, const combo_press_t *b) {
+    /* NOLINTEND(bugprone-easily-swappable-parameters) */
     return a->key == b->key && a->kind == b->kind && a->depth == b->depth &&
            a->with_previous == b->with_previous;
 }
 
+/* NOLINTBEGIN(bugprone-easily-swappable-parameters) -- public symmetric comparison */
 bool combo_equal(const combo_t *a, const combo_t *b) {
+    /* NOLINTEND(bugprone-easily-swappable-parameters) */
     if (a == NULL || b == NULL) {
         return false;
     }
@@ -56,6 +67,102 @@ bool combo_equal(const combo_t *a, const combo_t *b) {
             return false;
         }
     }
+    return true;
+}
+
+/* Single source of truth for canonical structural validity, shared by
+ * combo_validate_presses, combo_format, combo_parse, and combo_recognizer_set_target. */
+static bool combo_structure_valid(const combo_press_t *presses, size_t len) {
+    if (len == 0u) {
+        return true;
+    }
+    if (presses == NULL) {
+        return false;
+    }
+
+    int32_t anc_key1[VALIDATE_STACK_MAX] = {0};
+    int32_t anc_key2[VALIDATE_STACK_MAX] = {0};
+    uint8_t anc_count[VALIDATE_STACK_MAX] = {0};
+    uint8_t prev_depth = 0;
+
+    for (size_t i = 0; i < len; i++) {
+        const combo_press_t *cur = &presses[i];
+        if (cur->key < COMBO_KEY_MIN || cur->key > COMBO_KEY_MAX) {
+            return false;
+        }
+        if (cur->kind != COMBO_CLICK && cur->kind != COMBO_HOLD) {
+            return false;
+        }
+        if (cur->depth >= COMBO_MAX_PRESSES || cur->depth >= VALIDATE_STACK_MAX) {
+            return false;
+        }
+
+        uint8_t d = cur->depth;
+        if (i == 0u) {
+            if (d != 0u || cur->with_previous) {
+                return false;
+            }
+        } else if (d > prev_depth) {
+            if (d != (uint8_t)(prev_depth + 1u) || cur->with_previous ||
+                presses[i - 1u].kind != COMBO_HOLD) {
+                return false;
+            }
+        } else if (d < prev_depth) {
+            if (cur->with_previous) {
+                return false;
+            }
+        } else if (cur->with_previous) {
+            const combo_press_t *prev = &presses[i - 1u];
+            if (prev->with_previous || prev->key >= cur->key || prev->kind != cur->kind) {
+                return false;
+            }
+        }
+
+        if (cur->with_previous) {
+            anc_key2[d] = cur->key;
+            anc_count[d] = 2u;
+        } else {
+            anc_key1[d] = cur->key;
+            anc_key2[d] = 0;
+            anc_count[d] = 1u;
+        }
+
+        if (d > 0u) {
+            uint8_t parent = (uint8_t)(d - 1u);
+            if (anc_count[parent] == 1u) {
+                /* A single parent stays held across all of its direct children. */
+                if (cur->key == anc_key1[parent]) {
+                    return false;
+                }
+            } else {
+                int32_t p1 = anc_key1[parent];
+                int32_t p2 = anc_key2[parent];
+                /* Both members of a pair cannot be simultaneously re-pressed inside it. */
+                if (cur->with_previous && presses[i - 1u].key == p1 && cur->key == p2) {
+                    return false;
+                }
+                /* Once a direct child unit of a pair finishes, check the 300ms/380ms ceiling:
+                 * a childless HOLD containing a member of the direct parent pair is impossible. */
+                bool unit_ends = (i + 1u == len) || !presses[i + 1u].with_previous ||
+                                 presses[i + 1u].depth != d;
+                if (unit_ends) {
+                    bool has_child = (i + 1u < len) && (presses[i + 1u].depth == (uint8_t)(d + 1u));
+                    if (!has_child && cur->kind == COMBO_HOLD) {
+                        bool reuses_parent = (anc_key1[d] == p1 || anc_key1[d] == p2);
+                        if (anc_count[d] == 2u && (anc_key2[d] == p1 || anc_key2[d] == p2)) {
+                            reuses_parent = true;
+                        }
+                        if (reuses_parent) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+
+        prev_depth = d;
+    }
+
     return true;
 }
 
@@ -88,9 +195,17 @@ static bool emit_key(char *buf, size_t cap, size_t *pos, int32_t key) {
     return true;
 }
 
+static int format_fail(char *buf, size_t cap) {
+    if (buf != NULL && cap > 0u) {
+        buf[0] = '\0';
+    }
+    return -1;
+}
+
 int combo_format(const combo_t *combo, char *buf, size_t cap) {
-    if (combo == NULL || buf == NULL || cap == 0u || combo->len > COMBO_MAX_PRESSES) {
-        return -1;
+    if (combo == NULL || buf == NULL || cap == 0u || combo->len > COMBO_MAX_PRESSES ||
+        !combo_structure_valid(combo->presses, combo->len)) {
+        return format_fail(buf, cap);
     }
     if (combo->len == 0u) {
         buf[0] = '\0';
@@ -101,73 +216,48 @@ int combo_format(const combo_t *combo, char *buf, size_t cap) {
     uint8_t prev_depth = 0;
     for (uint8_t i = 0; i < combo->len; i++) {
         const combo_press_t *cur = &combo->presses[i];
-        if ((cur->kind != COMBO_CLICK && cur->kind != COMBO_HOLD) ||
-            cur->depth >= COMBO_MAX_PRESSES) {
-            return -1;
-        }
-        if (i == 0u) {
-            if (cur->depth != 0u || cur->with_previous) {
-                return -1;
-            }
-        } else if (cur->depth > prev_depth) {
-            if (cur->depth != (uint8_t)(prev_depth + 1u) || cur->with_previous ||
-                combo->presses[i - 1u].kind != COMBO_HOLD) {
-                return -1;
-            }
-            if (!emit_char(buf, cap, &pos, '(')) {
-                return -1;
-            }
-        } else if (cur->depth < prev_depth) {
-            if (cur->with_previous) {
-                return -1;
-            }
-            for (uint8_t d = cur->depth; d < prev_depth; d++) {
-                if (!emit_char(buf, cap, &pos, ')')) {
-                    return -1;
+        if (i > 0u) {
+            if (cur->depth > prev_depth) {
+                if (!emit_char(buf, cap, &pos, '(')) {
+                    return format_fail(buf, cap);
                 }
-            }
-            if (!emit_char(buf, cap, &pos, ',')) {
-                return -1;
-            }
-        } else if (cur->with_previous) {
-            const combo_press_t *prev = &combo->presses[i - 1u];
-            if (prev->with_previous || prev->key >= cur->key || prev->kind != cur->kind) {
-                return -1;
-            }
-            if (!emit_char(buf, cap, &pos, '+')) {
-                return -1;
-            }
-        } else {
-            if (!emit_char(buf, cap, &pos, ',')) {
-                return -1;
+            } else if (cur->depth < prev_depth) {
+                for (uint8_t d = cur->depth; d < prev_depth; d++) {
+                    if (!emit_char(buf, cap, &pos, ')')) {
+                        return format_fail(buf, cap);
+                    }
+                }
+                if (!emit_char(buf, cap, &pos, ',')) {
+                    return format_fail(buf, cap);
+                }
+            } else if (cur->with_previous) {
+                if (!emit_char(buf, cap, &pos, '+')) {
+                    return format_fail(buf, cap);
+                }
+            } else {
+                if (!emit_char(buf, cap, &pos, ',')) {
+                    return format_fail(buf, cap);
+                }
             }
         }
 
         if (!emit_key(buf, cap, &pos, cur->key)) {
-            return -1;
+            return format_fail(buf, cap);
         }
         char kind_ch = (cur->kind == COMBO_HOLD) ? 'h' : 'c';
         if (!emit_char(buf, cap, &pos, kind_ch)) {
-            return -1;
+            return format_fail(buf, cap);
         }
         prev_depth = cur->depth;
     }
 
     for (uint8_t d = 0; d < prev_depth; d++) {
         if (!emit_char(buf, cap, &pos, ')')) {
-            return -1;
+            return format_fail(buf, cap);
         }
     }
     buf[pos] = '\0';
     return (int)pos;
-}
-
-static bool key_is_direct_single_parent(const parser_t *p, uint8_t depth, int32_t key) {
-    if (depth == 0u) {
-        return false;
-    }
-    uint8_t parent = (uint8_t)(depth - 1u);
-    return p->anc_count[parent] == 1u && p->anc_key1[parent] == key;
 }
 
 static bool parse_press_token(parser_t *p, int32_t *out_key, combo_kind_t *out_kind) {
@@ -211,10 +301,7 @@ static bool parse_list(parser_t *p, uint8_t depth) {
     for (;;) {
         int32_t k1 = 0;
         combo_kind_t kind1 = COMBO_CLICK;
-        if (!parse_press_token(p, &k1, &kind1)) {
-            return false;
-        }
-        if (p->out->len >= COMBO_MAX_PRESSES || key_is_direct_single_parent(p, depth, k1)) {
+        if (!parse_press_token(p, &k1, &kind1) || p->out->len >= COMBO_MAX_PRESSES) {
             return false;
         }
         p->out->presses[p->out->len++] = (combo_press_t){
@@ -223,19 +310,13 @@ static bool parse_list(parser_t *p, uint8_t depth) {
             .depth = depth,
             .with_previous = false,
         };
-        p->anc_key1[depth] = k1;
-        p->anc_key2[depth] = 0;
-        p->anc_count[depth] = 1u;
 
         if (p->pos < p->len && p->src[p->pos] == '+') {
             p->pos++;
             int32_t k2 = 0;
             combo_kind_t kind2 = COMBO_CLICK;
-            if (!parse_press_token(p, &k2, &kind2)) {
-                return false;
-            }
-            if (k1 >= k2 || kind1 != kind2 || p->out->len >= COMBO_MAX_PRESSES ||
-                key_is_direct_single_parent(p, depth, k2)) {
+            if (!parse_press_token(p, &k2, &kind2) || k1 >= k2 || kind1 != kind2 ||
+                p->out->len >= COMBO_MAX_PRESSES) {
                 return false;
             }
             p->out->presses[p->out->len++] = (combo_press_t){
@@ -244,8 +325,6 @@ static bool parse_list(parser_t *p, uint8_t depth) {
                 .depth = depth,
                 .with_previous = true,
             };
-            p->anc_key2[depth] = k2;
-            p->anc_count[depth] = 2u;
             if (p->pos < p->len && p->src[p->pos] == '+') {
                 return false;
             }
@@ -291,7 +370,7 @@ bool combo_parse(const char *text, size_t text_len, combo_t *out) {
         .out = out,
     };
     if (!parse_list(&p, 0u) || p.pos != p.len || out->len < COMBO_MIN_PRESSES ||
-        out->len > COMBO_MAX_PRESSES) {
+        out->len > COMBO_MAX_PRESSES || !combo_structure_valid(out->presses, out->len)) {
         *out = (combo_t){0};
         return false;
     }
@@ -306,8 +385,11 @@ uint32_t combo_validate_presses(const combo_press_t *presses, size_t len) {
     if (len > COMBO_MAX_PRESSES) {
         flags |= COMBO_ERR_TOO_LONG;
     }
-    if (presses == NULL || len == 0u) {
+    if (len == 0u) {
         return flags;
+    }
+    if (presses == NULL || !combo_structure_valid(presses, len)) {
+        return flags | COMBO_ERR_INVALID;
     }
 
     if (len >= COMBO_MIN_PRESSES) {
@@ -329,9 +411,6 @@ uint32_t combo_validate_presses(const combo_press_t *presses, size_t len) {
     uint8_t stack_cnt[VALIDATE_STACK_MAX] = {0};
     for (size_t i = 0; i < len; i++) {
         uint8_t d = presses[i].depth;
-        if (d >= VALIDATE_STACK_MAX) {
-            continue;
-        }
         if (presses[i].with_previous) {
             stack_key2[d] = presses[i].key;
             stack_cnt[d] = 2u;
@@ -380,58 +459,60 @@ uint32_t combo_validate(const combo_t *combo) {
     return combo_validate_presses(combo->presses, combo->len);
 }
 
-static int8_t find_enclosing_unit(const combo_raw_press_t *raw, const cluster_unit_t *units,
-                                  uint8_t unit_count, uint8_t raw_idx) {
-    for (int k = (int)unit_count - 1; k >= 0; k--) {
-        uint8_t a = units[k].first_raw;
-        uint8_t b = units[k].second_raw;
-        if (raw[raw_idx].down_seq < raw[a].up_seq && raw[a].up_ms >= raw[raw_idx].up_ms) {
+static int8_t find_enclosing_unit(const cluster_ctx_t *ctx, uint8_t raw_idx) {
+    for (int k = (int)ctx->unit_count - 1; k >= 0; k--) {
+        uint8_t a = ctx->units[k].first_raw;
+        uint8_t b = ctx->units[k].second_raw;
+        if (ctx->raw[raw_idx].down_seq < ctx->raw[a].up_seq &&
+            ctx->raw[a].up_ms >= ctx->raw[raw_idx].up_ms) {
             return (int8_t)k;
         }
-        if (b != UNIT_NONE && raw[raw_idx].down_seq < raw[b].up_seq &&
-            raw[b].up_ms >= raw[raw_idx].up_ms) {
+        if (b != UNIT_NONE && ctx->raw[raw_idx].down_seq < ctx->raw[b].up_seq &&
+            ctx->raw[b].up_ms >= ctx->raw[raw_idx].up_ms) {
             return (int8_t)k;
         }
     }
     return -1;
 }
 
-static void emit_unit(const combo_raw_press_t *raw, const cluster_unit_t *units, uint8_t unit_count,
-                      uint8_t unit_idx, uint8_t depth, combo_press_t *out, uint8_t *out_len) {
-    const cluster_unit_t *u = &units[unit_idx];
-    out[(*out_len)++] = (combo_press_t){
-        .key = raw[u->canon_first].key,
+static void emit_unit(const cluster_ctx_t *ctx, uint8_t unit_idx, combo_t *out, uint8_t depth) {
+    const cluster_unit_t *u = &ctx->units[unit_idx];
+    out->presses[out->len++] = (combo_press_t){
+        .key = ctx->raw[u->canon_first].key,
         .kind = u->kind,
         .depth = depth,
         .with_previous = false,
     };
     if (u->canon_second != UNIT_NONE) {
-        out[(*out_len)++] = (combo_press_t){
-            .key = raw[u->canon_second].key,
+        out->presses[out->len++] = (combo_press_t){
+            .key = ctx->raw[u->canon_second].key,
             .kind = u->kind,
             .depth = depth,
             .with_previous = true,
         };
     }
-    for (uint8_t c = (uint8_t)(unit_idx + 1u); c < unit_count; c++) {
-        if (units[c].parent == (int8_t)unit_idx) {
-            emit_unit(raw, units, unit_count, c, (uint8_t)(depth + 1u), out, out_len);
+    for (uint8_t c = (uint8_t)(unit_idx + 1u); c < ctx->unit_count; c++) {
+        if (ctx->units[c].parent == (int8_t)unit_idx) {
+            emit_unit(ctx, c, out, (uint8_t)(depth + 1u));
         }
     }
 }
 
-static void normalize_cluster(const combo_raw_press_t *raw, uint8_t n, combo_press_t *out,
-                              uint8_t *out_len) {
+static void normalize_cluster(const combo_raw_press_t *raw, uint8_t n, combo_t *out) {
     cluster_unit_t units[COMBO_MAX_PRESSES];
-    uint8_t unit_count = 0;
+    cluster_ctx_t ctx = {
+        .raw = raw,
+        .units = units,
+        .unit_count = 0,
+    };
 
     uint8_t i = 0;
     while (i < n) {
-        int8_t p_cur = find_enclosing_unit(raw, units, unit_count, i);
+        int8_t p_cur = find_enclosing_unit(&ctx, i);
         bool can_pair = false;
         if ((uint8_t)(i + 1u) < n) {
             uint8_t next = (uint8_t)(i + 1u);
-            int8_t p_next = find_enclosing_unit(raw, units, unit_count, next);
+            int8_t p_next = find_enclosing_unit(&ctx, next);
             if (p_cur == p_next && raw[next].down_seq < raw[i].up_seq &&
                 time_diff_u64(raw[next].down_ms, raw[i].down_ms) <= COMBO_TOGETHER_DOWN_MS &&
                 abs_diff_u64(raw[next].up_ms, raw[i].up_ms) <= COMBO_TOGETHER_UP_MS) {
@@ -442,7 +523,7 @@ static void normalize_cluster(const combo_raw_press_t *raw, uint8_t n, combo_pre
         if (can_pair) {
             uint8_t next = (uint8_t)(i + 1u);
             bool ascending = (raw[i].key < raw[next].key);
-            units[unit_count++] = (cluster_unit_t){
+            units[ctx.unit_count++] = (cluster_unit_t){
                 .first_raw = i,
                 .second_raw = next,
                 .canon_first = ascending ? i : next,
@@ -453,7 +534,7 @@ static void normalize_cluster(const combo_raw_press_t *raw, uint8_t n, combo_pre
             };
             i = (uint8_t)(i + 2u);
         } else {
-            units[unit_count++] = (cluster_unit_t){
+            units[ctx.unit_count++] = (cluster_unit_t){
                 .first_raw = i,
                 .second_raw = UNIT_NONE,
                 .canon_first = i,
@@ -466,13 +547,13 @@ static void normalize_cluster(const combo_raw_press_t *raw, uint8_t n, combo_pre
         }
     }
 
-    for (uint8_t k = 0; k < unit_count; k++) {
+    for (uint8_t k = 0; k < ctx.unit_count; k++) {
         if (units[k].parent >= 0) {
             units[(uint8_t)units[k].parent].has_children = true;
         }
     }
 
-    for (uint8_t k = 0; k < unit_count; k++) {
+    for (uint8_t k = 0; k < ctx.unit_count; k++) {
         uint8_t a = units[k].first_raw;
         uint64_t dur = time_diff_u64(raw[a].up_ms, raw[a].down_ms);
         if (units[k].second_raw != UNIT_NONE) {
@@ -485,10 +566,10 @@ static void normalize_cluster(const combo_raw_press_t *raw, uint8_t n, combo_pre
         units[k].kind = (units[k].has_children || dur >= COMBO_HOLD_MS) ? COMBO_HOLD : COMBO_CLICK;
     }
 
-    *out_len = 0;
-    for (uint8_t k = 0; k < unit_count; k++) {
+    *out = (combo_t){0};
+    for (uint8_t k = 0; k < ctx.unit_count; k++) {
         if (units[k].parent < 0) {
-            emit_unit(raw, units, unit_count, k, 0u, out, out_len);
+            emit_unit(&ctx, k, out, 0u);
         }
     }
 }
@@ -534,7 +615,8 @@ void combo_recognizer_set_target(combo_recognizer_t *r, const combo_t *target) {
         return;
     }
     r->mode = COMBO_MODE_MATCH;
-    if (target != NULL && target->len >= COMBO_MIN_PRESSES && target->len <= COMBO_MAX_PRESSES) {
+    if (target != NULL && target->len >= COMBO_MIN_PRESSES && target->len <= COMBO_MAX_PRESSES &&
+        combo_structure_valid(target->presses, target->len)) {
         r->target = *target;
         r->has_target = true;
     } else {
@@ -578,24 +660,23 @@ static combo_event_t close_cluster(combo_recognizer_t *r) {
         return COMBO_EVENT_NONE;
     }
 
-    combo_press_t cluster[COMBO_MAX_PRESSES];
-    uint8_t cluster_len = 0;
-    normalize_cluster(r->raw, raw_count, cluster, &cluster_len);
+    combo_t cluster;
+    normalize_cluster(r->raw, raw_count, &cluster);
 
     if (r->mode == COMBO_MODE_RECORD) {
-        if ((size_t)r->buf_len + (size_t)cluster_len > COMBO_MAX_PRESSES) {
+        if ((size_t)r->buf_len + (size_t)cluster.len > COMBO_MAX_PRESSES) {
             return COMBO_EVENT_TOO_LONG;
         }
-        for (uint8_t i = 0; i < cluster_len; i++) {
-            r->buf[r->buf_len] = cluster[i];
+        for (uint8_t i = 0; i < cluster.len; i++) {
+            r->buf[r->buf_len] = cluster.presses[i];
             r->buf_cluster_start[r->buf_len] = (i == 0u);
             r->buf_len++;
         }
         return COMBO_EVENT_RECORDED;
     }
 
-    if ((size_t)r->buf_len + (size_t)cluster_len > COMBO_MAX_PRESSES) {
-        uint8_t drop = (uint8_t)((size_t)r->buf_len + (size_t)cluster_len - COMBO_MAX_PRESSES);
+    if ((size_t)r->buf_len + (size_t)cluster.len > COMBO_MAX_PRESSES) {
+        uint8_t drop = (uint8_t)((size_t)r->buf_len + (size_t)cluster.len - COMBO_MAX_PRESSES);
         uint8_t keep = (uint8_t)(r->buf_len - drop);
         for (uint8_t i = 0; i < keep; i++) {
             r->buf[i] = r->buf[drop + i];
@@ -603,8 +684,8 @@ static combo_event_t close_cluster(combo_recognizer_t *r) {
         }
         r->buf_len = keep;
     }
-    for (uint8_t i = 0; i < cluster_len; i++) {
-        r->buf[r->buf_len] = cluster[i];
+    for (uint8_t i = 0; i < cluster.len; i++) {
+        r->buf[r->buf_len] = cluster.presses[i];
         r->buf_cluster_start[r->buf_len] = (i == 0u);
         r->buf_len++;
     }
@@ -631,8 +712,10 @@ static combo_event_t close_cluster(combo_recognizer_t *r) {
     return COMBO_EVENT_NONE;
 }
 
+/* NOLINTBEGIN(bugprone-easily-swappable-parameters) -- public feed(time_ms, key, is_down) API */
 combo_event_t combo_recognizer_feed(combo_recognizer_t *r, int64_t time_ms, int32_t key,
                                     bool is_down) {
+    /* NOLINTEND(bugprone-easily-swappable-parameters) */
     if (r == NULL || key < COMBO_KEY_MIN || key > COMBO_KEY_MAX) {
         return COMBO_EVENT_NONE;
     }

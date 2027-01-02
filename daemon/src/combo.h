@@ -110,7 +110,8 @@ bool combo_equal(const combo_t *a, const combo_t *b);
 
 /* Formats a combo (0..COMBO_MAX_PRESSES presses) into canonical text.
  * Writes a NUL-terminated string to buf (capacity cap).
- * Returns the byte length (excluding NUL), or -1 on invalid combo or small buffer. */
+ * Returns the byte length (excluding NUL), or -1 on invalid combo or small buffer.
+ * On error, writes buf[0] = '\0' whenever buf != NULL and cap > 0. */
 int combo_format(const combo_t *combo, char *buf, size_t cap);
 
 /* Strictly parses canonical text form (3..12 presses, bounded length).
@@ -136,7 +137,10 @@ void combo_recognizer_set_target(combo_recognizer_t *r, const combo_t *target);
  * If keys are currently down, ignores input until all held keys are released. */
 void combo_recognizer_start_recording(combo_recognizer_t *r);
 
-/* Feeds a single raw key transition (monotonic ms, evdev key code, down/up). */
+/* Feeds a single raw key transition (monotonic ms, evdev key code, down/up).
+ * At most COMBO_MAX_ACTIVE_KEYS (16) distinct keys are tracked simultaneously; any
+ * additional down while 16 keys are held is ignored (and its up is ignored as stray).
+ * Call combo_recognizer_reset() if input events are lost or exceed this limit. */
 combo_event_t combo_recognizer_feed(combo_recognizer_t *r, int64_t time_ms, int32_t key,
                                     bool is_down);
 
