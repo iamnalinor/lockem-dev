@@ -17,12 +17,18 @@ jobs:
         # Finished questions are removed here; earlier runs are linked from context/decisions.md.
         include:
           - {check: link, api: '30'}
+          - {check: link, api: '31'}
+          - {check: link, api: '32'}
+          - {check: link, api: '33'}
+          - {check: link, api: '34'}
+          - {check: link, api: '35'}
+          - {check: link, api: '36'}
           - {check: link, api: '37.0'}
           - {check: keys, api: '30'}
           - {check: keys, api: '37.0'}
           - {check: wifi, api: '30'}
           - {check: wifi, api: '37.0'}
-          - {check: org, api: '31'}
+          - {check: org, api: '32'}
           - {check: org, api: '34'}
           - {check: org, api: '37.0'}
     name: ${{ matrix.check }} ${{ matrix.api }}

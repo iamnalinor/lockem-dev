@@ -2,15 +2,16 @@ install app
 s logcat -G 8M; s logcat -c
 s pm grant probe.app android.permission.WRITE_SECURE_SETTINGS
 s settings put global development_settings_enabled 1
-dump(){ s rm -f /sdcard/u.xml; s uiautomator dump /sdcard/u.xml >/dev/null 2>&1 || true; s cat /sdcard/u.xml >out/u.xml 2>/dev/null || true; }
+dump(){ s rm -f /data/local/tmp/u.xml; s uiautomator dump /data/local/tmp/u.xml >/dev/null 2>&1 || true; s cat /data/local/tmp/u.xml >out/u.xml 2>/dev/null || true; }
 ui(){ python3 -I ui.py out/u.xml "$@"; }
 tap(){ local xy; dump; xy=$(ui tap "$1"); [[ -n $xy ]] && s input tap $xy; }
 switches(){ echo "adb_enabled=$(s settings get global adb_enabled) adb_wifi_enabled=$(s settings get global adb_wifi_enabled) tls_server=$(s getprop persist.adb.tls_server.enable) tls_port=$(s getprop service.adb.tls.port)"; }
 connected(){ s cmd wifi status | grep -q 'Wifi is connected'; }
 notes(){ s dumpsys notification --noredact | grep -iE 'NotificationRecord.*pkg=android|android.title=' | grep -iE 'debug|adb' || echo '  no debugging notification'; }
 allow(){ # accepts "Always allow on this network"
-  await 15 sh -c 'timeout 10 adb shell dumpsys window </dev/null | grep mCurrentFocus | grep -q WifiDebugging' || { echo 'no network dialog'; return 0; }
-  dump; ui text; local c; c=$(ui check); [[ -n $c ]] && s input tap $c; tap 'Allow' ; }
+  await 20 offered || { echo 'no network dialog'; ui text; return 0; }
+  ui text; local c; c=$(ui check); [[ -n $c ]] && s input tap $c; await 10 tap 'Allow'; }
+offered(){ dump; [[ -n $(ui tap Allow) ]]; }
 tls(){ local p; p=$(s getprop service.adb.tls.port); [[ -n $p && $p != 0 && $p != -1 ]]; }
 
 title 'wireless debugging on'

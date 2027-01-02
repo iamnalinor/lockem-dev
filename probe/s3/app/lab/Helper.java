@@ -13,6 +13,8 @@ public class Helper {
     if(m.getName().equals("getContentProviderExternal"))holder=m.invoke(am,a[1],0,new Binder(),"lab");
    if(holder==null){System.out.println("helper: no provider");return;}
    Object p=holder.getClass().getField("provider").get(holder);
+   android.content.pm.ProviderInfo i=(android.content.pm.ProviderInfo)holder.getClass().getField("info").get(holder);
+   System.out.println("helper: authority belongs to "+i.packageName+" uid="+i.applicationInfo.uid);
    Bundle x=new Bundle();
    if(a[0].equals("fd"))x.putParcelable("fd",ParcelFileDescriptor.fromFd(Integer.parseInt(a[2])));
    if(a[0].equals("binder"))x.putBinder("b",new Binder(){

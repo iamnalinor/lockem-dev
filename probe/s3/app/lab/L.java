@@ -70,7 +70,7 @@ public class L extends android.app.Activity {
   accept("fs",new LocalServerSocket(u.getFileDescriptor()));
   log("app listens fs "+f.getPath());
   keep=u;
-  ServerSocket t=new ServerSocket(47010,5,InetAddress.getLoopbackAddress());
+  ServerSocket t=new ServerSocket(47010,5,InetAddress.getByName("127.0.0.1"));
   new Thread(()->{for(;;)try(Socket s=t.accept()){log("app accepted tcp");s.getOutputStream().write("from-app-server tcp\n".getBytes());}catch(Exception e){log("tcp "+e);}}).start();
   log("app listens tcp 47010");
  }

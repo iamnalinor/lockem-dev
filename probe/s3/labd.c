@@ -195,7 +195,7 @@ static int beat(const char *port) {
   }
 }
 
-static int keysrc(const char *fifo) {
+static int keysrc(void) {
   int u = open("/dev/uinput", O_WRONLY);
   say("open uinput", u >= 0);
   if (u < 0) return 1;
@@ -205,12 +205,9 @@ static int keysrc(const char *fifo) {
   struct uinput_setup d = {.id = {.bustype = BUS_VIRTUAL, .vendor = 1, .product = 1}};
   strcpy(d.name, "lab-keys");
   if (ioctl(u, UI_DEV_SETUP, &d) || ioctl(u, UI_DEV_CREATE)) { say("create uinput", 0); return 1; }
-  mkfifo(fifo, 0600);
-  int f = open(fifo, O_RDWR);
   printf("keysrc ready pid=%d\n", getpid());
-  FILE *in = fdopen(f, "r");
   char line[40];
-  while (fgets(line, sizeof line, in)) {
+  while (fgets(line, sizeof line, stdin)) {
     char how;
     int code;
     if (sscanf(line, "%c %d", &how, &code) != 2) continue;
@@ -280,7 +277,7 @@ int main(int c, char **v) {
   if (c == 4 && !strcmp(v[1], "handoff")) return handoff(v[2], v[3]);
   if (c >= 3 && !strcmp(v[1], "peek")) return peek(atoi(v[2]));
   if (c == 3 && !strcmp(v[1], "beat")) return beat(v[2]);
-  if (c == 3 && !strcmp(v[1], "keysrc")) return keysrc(v[2]);
+  if (c == 2 && !strcmp(v[1], "keysrc")) return keysrc();
   if (c == 4 && !strcmp(v[1], "grab")) return grab(v[2], atoi(v[3]));
   return 2;
 }

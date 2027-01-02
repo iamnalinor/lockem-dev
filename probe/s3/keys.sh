@@ -2,13 +2,13 @@ install app
 s logcat -G 4M; s logcat -c
 s settings put secure camera_double_tap_power_gesture_disabled 1
 D=$(libdir probe.app)lib/x86_64/liblabd.so
-F=/data/local/tmp/keys
-timeout 200 adb shell -T "$D keysrc $F" </dev/null >out/src.log 2>&1 &
+mkfifo out/keys; exec 7<>out/keys
+timeout 400 adb shell -T "$D keysrc" <out/keys >out/src.log 2>&1 &
 await 10 grep -qE 'keysrc ready|errno' out/src.log; cat out/src.log
 await 10 sh -c 'timeout 10 adb shell dumpsys input </dev/null | grep -q lab-keys' && echo 'Android sees the lab-keys device'
 s getevent -pl | grep -E 'add device|name:|VOLUME|POWER' || true
 op app idle
-k(){ s "echo '$1 $2' > $F"; }
+sent=0; k(){ sent=$((sent+1)); echo "$1 $2" >&7; until (( $(grep -c ' sent ' out/src.log) >= sent )); do sleep 0.02; done; }
 press(){ k d "$1"; k u "$1"; }
 count(){ lab | grep -cE "key $1 action=$2" || true; }
 awake(){ s dumpsys power | grep -o 'mWakefulness=[A-Z][a-z]*' | head -1; }

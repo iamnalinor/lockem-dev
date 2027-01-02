@@ -21,7 +21,7 @@ avc
 title 'app listens, shell dials'
 op app listen,lab.a
 echo '-- control: the same process dials its own servers'
-s am start -W -n probe.app/lab.L >/dev/null
+op app dial,abs,lab.a
 for a in 'abs lab.a' 'fs /data/data/probe.app/files/s' 'tcp 47010'; do s "$D dial $a"; done
 op stranger dial,abs,lab.a
 lab | grep 'app accepted' || echo 'app accepted nothing'

@@ -18,8 +18,8 @@ look(){
   await 10 sh -c 'timeout 10 adb shell dumpsys window policy </dev/null | grep -q "showing=true"' || true
   s dumpsys activity service com.android.systemui/.SystemUIService >out/sysui.txt 2>/dev/null || true
   grep -A14 -iE 'KeyguardIndicationController( state)?:|KeyguardIndicationRotate|indication messages' out/sysui.txt | grep -iE 'disclosure|managed|organi|message|type|text' | head -20 || echo 'no indication dump'
-  local i; for i in 1 2 3 4; do s rm -f /sdcard/u.xml; s uiautomator dump /sdcard/u.xml >/dev/null 2>&1 || true
-    s cat /sdcard/u.xml 2>/dev/null | grep -oE 'text="[^"]+"' | tr '\n' ' ' | sed "s/^/  dump $i: /"; echo; done
+  local i; for i in 1 2 3 4; do s rm -f /data/local/tmp/u.xml; s uiautomator dump /data/local/tmp/u.xml >/dev/null 2>&1 || true
+    s cat /data/local/tmp/u.xml 2>/dev/null | grep -oE 'text="[^"]+"' | tr '\n' ' ' | sed "s/^/  dump $i: /"; echo; done
   adb exec-out screencap -p >"out/shots/$1.png"
   echo "systemui pid $(s pidof com.android.systemui); crashes: $(s logcat -d -b crash | grep -c 'FATAL' || true)"
 }
