@@ -46,7 +46,18 @@ private fun TriggerCause.reason(): UnlockReason =
 
 private suspend fun PersistentLockEngine.syncReturn(session: DaemonConnection.Ready) {
     sendTargets(session)
-    val target = if (now.state == LockState.UNLOCKED) ComboTarget.NONE else ComboTarget.UNLOCK
+    armReturn(session)
+}
+
+internal suspend fun PersistentLockEngine.muteCombos(mute: Boolean) {
+    disk.operation(Unit) {
+        combosMuted = mute
+        ready?.takeIf { it.session == reconciledSession }?.let { armReturn(it) }
+    }
+}
+
+private suspend fun PersistentLockEngine.armReturn(session: DaemonConnection.Ready) {
+    val target = if (combosMuted || now.state == LockState.UNLOCKED) ComboTarget.NONE else ComboTarget.UNLOCK
     daemon.arm(session.session, now.turn, target)
 }
 

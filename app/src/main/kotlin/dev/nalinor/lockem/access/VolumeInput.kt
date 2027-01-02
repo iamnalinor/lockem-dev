@@ -9,6 +9,7 @@ import dev.nalinor.lockem.core.LockState
 import dev.nalinor.lockem.core.PersistentLockEngine
 import dev.nalinor.lockem.core.PhoneKey
 import dev.nalinor.lockem.core.UnlockReason
+import dev.nalinor.lockem.core.muteCombos
 import dev.nalinor.lockem.daemon.ComboTarget
 import dev.nalinor.lockem.daemon.TriggerAction
 import kotlinx.coroutines.Job
@@ -92,9 +93,12 @@ class VolumeInput internal constructor(
         mute: Boolean,
     ) {
         this.feed = feed
+        val changed = muted != mute
         muted = mute
         refresh()
+        if (changed && mute) engine.muteCombos(true)
         engine.daemon.setFeed(feed)
+        if (changed && !mute) engine.muteCombos(false)
     }
 
     /** Forward only DaemonEvent.Key here. A daemon key is already recognised at its source. */

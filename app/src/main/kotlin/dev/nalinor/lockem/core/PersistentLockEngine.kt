@@ -27,6 +27,7 @@ class PersistentLockEngine private constructor(
     internal val android get() = catalog as? AndroidAppCatalog
     internal val pending = mutableMapOf<RequestId, Request>()
     internal var endingTrial = false
+    internal var combosMuted = false
     internal var reconciledSession: Long? = null
 
     override suspend fun lock(
