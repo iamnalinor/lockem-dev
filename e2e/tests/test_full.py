@@ -1,0 +1,70 @@
+"""Use the actual dev owner and Android's package state, with no daemon or AdbLink."""
+
+from harness import checks
+from harness.checks import App, eventually
+from harness.device import wait_until
+from harness.scenario import ACCOUNT, ACCOUNT_TYPE, ADMIN, PLAIN, Scenario
+
+
+class FullTest(Scenario):
+    def setUp(self):
+        super().setUp()
+        self.package = self.install_lockem()
+        self.admin = f"{self.package}/dev.nalinor.lockem.owner.LockemAdmin"
+
+    def probe(self, action, expected):
+        result = self.device.shell(
+            "am", "instrument", "-w", "-e", "action", action,
+            f"{self.package}/dev.nalinor.lockem.owner.OwnerProbe",
+        )
+        self.assertIn(f"INSTRUMENTATION_RESULT: result={expected}", result.splitlines(), result)
+
+    def remove_owner(self):
+        if checks.is_admin(self.device, self.admin):
+            self.device.shell("dpm", "remove-active-admin", "--user", "0", self.admin)
+            wait_until("dev admin removed", lambda: not checks.is_admin(self.device, self.admin))
+        self.assertIsNone(checks.device_owner(self.device))
+
+    def test_owner_hides_and_returns_across_processes(self):
+        self.install(PLAIN)
+        self.device.open_app(PLAIN)
+        checks.expect_app(self.device, PLAIN, App.VISIBLE)
+        self.probe("hide", "NoAccess")
+        self.addCleanup(self.remove_owner)
+        self.device.shell("dpm", "set-device-owner", "--user", "0", self.admin)
+        self.assertEqual(self.admin, checks.device_owner(self.device))
+        self.addCleanup(self.restore_plain)
+        self.probe("presence", "VISIBLE")
+        self.probe("hide", "Done")
+        eventually(checks.expect_app, self.device, PLAIN, App.HIDDEN)
+        eventually(checks.expect_no_process, self.device, PLAIN)
+        self.assertFalse(checks.in_launcher(self.device, PLAIN))
+        self.probe("presence", "HIDDEN")
+        self.probe("show", "Done")
+        eventually(checks.expect_app, self.device, PLAIN, App.VISIBLE)
+        self.device.open_app(PLAIN)
+        self.probe("show", "Done")
+        self.probe("missing", "GONE")
+        self.remove_owner()
+        self.probe("hide", "NoAccess")
+        checks.expect_app(self.device, PLAIN, App.VISIBLE)
+
+    def restore_plain(self):
+        if checks.device_owner(self.device) == self.admin:
+            self.probe("show", "Done")
+
+    def test_other_owner_blocks_before_sign_out(self):
+        self.make_device_owner()
+        self.add_account()
+        self.probe("check", f"owner={ADMIN}")
+        self.assertEqual(["test"], checks.accounts(self.device, ACCOUNT_TYPE))
+
+    def test_account_round_trip_before_owner(self):
+        self.add_account()
+        self.probe("check", "ConfirmSignOut")
+        self.assertEqual(["test"], checks.accounts(self.device, ACCOUNT_TYPE))
+        self.probe("signOut", "CanAssign")
+        self.assertEqual([], checks.accounts(self.device, ACCOUNT_TYPE))
+        self.probe("accounts", f"{ACCOUNT}=false")
+        self.command(ACCOUNT, "add-account")
+        self.probe("accounts", f"{ACCOUNT}=true")
