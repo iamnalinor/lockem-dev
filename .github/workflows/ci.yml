@@ -230,7 +230,7 @@ jobs:
           key: gradle-build-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
           restore-keys: gradle-build-
       - name: Build every variant, warnings as errors
-        run: ./gradlew assemble --continue
+        run: ./gradlew assemble :app:compileGithubDevUnitTestKotlin --continue
       - name: Check what the APKs declare and ship
         if: ${{ !cancelled() }}
         run: |
