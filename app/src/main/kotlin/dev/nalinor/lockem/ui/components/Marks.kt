@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.nalinor.lockem.ui.theme.CheckboxMotion
+import dev.nalinor.lockem.ui.theme.LockemShapes
 import dev.nalinor.lockem.ui.theme.LockemTheme
 import dev.nalinor.lockem.ui.theme.Motion
 
@@ -47,7 +48,7 @@ internal fun SwitchMark(
             drawRoundRect(track, cornerRadius = CornerRadius(size.height / 2))
             val center = size.height / 2 + travel.toPx()
             val x = if (layoutDirection == LayoutDirection.Rtl) size.width - center else center
-            drawCircle(Color.White, radius = 10.dp.toPx(), center = Offset(x, size.height / 2))
+            drawCircle(colors.onButton, radius = 10.dp.toPx(), center = Offset(x, size.height / 2))
         },
     )
 }
@@ -84,8 +85,9 @@ internal fun CheckboxMark(
                 scaleY = scale
             }.size(20.dp)
             .drawBehind {
-                drawRoundRect(fill, cornerRadius = CornerRadius(4.dp.toPx()))
-                outline(border, width = 1.5.dp, corner = 4.dp)
+                val corner = LockemShapes.checkbox.topStart.toPx(size, this)
+                drawRoundRect(fill, cornerRadius = CornerRadius(corner))
+                outline(border, width = 1.5.dp, corner = corner)
                 // Clearing the box hides the check at once.
                 if (checked) {
                     scale(grown) {
@@ -99,14 +101,14 @@ internal fun CheckboxMark(
 private fun DrawScope.outline(
     color: Color,
     width: Dp,
-    corner: Dp,
+    corner: Float,
 ) {
     val line = width.toPx()
     drawRoundRect(
         color = color,
         topLeft = Offset(line / 2, line / 2),
         size = Size(size.width - line, size.height - line),
-        cornerRadius = CornerRadius(corner.toPx() - line / 2),
+        cornerRadius = CornerRadius(corner - line / 2),
         style = Stroke(line),
     )
 }

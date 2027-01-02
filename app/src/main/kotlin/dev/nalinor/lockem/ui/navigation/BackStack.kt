@@ -18,6 +18,10 @@ import java.io.Serializable
 class BackStack<T : Serializable> internal constructor(
     first: List<T>,
 ) {
+    init {
+        require(first.isNotEmpty()) { "A stack without a screen" }
+    }
+
     private val stack = mutableStateListOf<T>().apply { addAll(first) }
 
     val screens: List<T> get() = stack

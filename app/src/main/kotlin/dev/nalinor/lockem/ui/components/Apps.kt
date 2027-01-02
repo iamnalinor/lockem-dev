@@ -29,7 +29,10 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -115,13 +118,12 @@ enum class AppTileState {
     Hidden,
 }
 
-/** An app on the small home screen of the trial. [index] delays it a little, so that apps leave in a wave. */
+/** An app on the small home screen of the trial. */
 @Composable
 fun AppTile(
     name: String,
     painter: Painter,
     state: AppTileState,
-    index: Int,
     modifier: Modifier = Modifier,
 ) {
     val colors = LockemTheme.colors
@@ -136,11 +138,22 @@ fun AppTile(
     )
     val shown by animateFloatAsState(
         if (state == AppTileState.Hidden) 0f else 1f,
-        AppMotion.hide(index),
+        AppMotion.hide(),
         label = "app",
     )
+    val spokenState =
+        when (state) {
+            AppTileState.Other -> null
+            AppTileState.Chosen -> stringResource(R.string.ui_app_chosen)
+            AppTileState.Hidden -> stringResource(R.string.ui_app_hidden)
+        }
     Column(
-        modifier = modifier,
+        // The name of a hidden app is not drawn, but a screen reader still has to say which one it was.
+        modifier =
+            modifier.clearAndSetSemantics {
+                contentDescription = name
+                if (spokenState != null) stateDescription = spokenState
+            },
         verticalArrangement = Arrangement.spacedBy(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -172,7 +185,7 @@ fun AppTile(
 }
 
 private val PlainTile = LockemType.tile.copy(textAlign = TextAlign.Center)
-private val ChosenTile = PlainTile.copy(fontWeight = FontWeight.Medium)
+private val ChosenTile = LockemType.tileChosen.copy(textAlign = TextAlign.Center)
 
 private fun DrawScope.tileBorder(
     color: Color,

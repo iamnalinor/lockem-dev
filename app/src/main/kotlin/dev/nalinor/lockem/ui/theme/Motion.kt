@@ -96,10 +96,8 @@ object CheckboxMotion {
 object AppMotion {
     /** The size of an app that is gone, next to its usual size. */
     const val HIDDEN = 0.3f
-    private const val STAGGER_MILLIS = 14
 
-    fun <T> hide(index: Int): DurationBasedAnimationSpec<T> =
-        tween(durationMillis = 400, delayMillis = index * STAGGER_MILLIS, easing = Motion.Smooth)
+    fun <T> hide(): DurationBasedAnimationSpec<T> = tween(durationMillis = 400, easing = Motion.Smooth)
 
     fun <T> border(): DurationBasedAnimationSpec<T> = tween(durationMillis = 300, easing = Motion.Ease)
 }

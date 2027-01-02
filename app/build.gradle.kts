@@ -168,7 +168,7 @@ fun configureUnitTest(test: Test) {
     test.maxHeapSize = "3g"
     // Fails a stuck test before CI cancels the job, which would leave no pictures to look at.
     test.timeout = Duration.ofMinutes(12)
-    test.inputs.files(fileTree("src/testDev/screens"))
+    test.inputs.files(fileTree("src/testDev/screens")).withPathSensitivity(PathSensitivity.RELATIVE)
     test.outputs.upToDateWhen { screens == "verify" }
     test.outputs.cacheIf { screens == "verify" }
     test.systemProperty("roborazzi.test.$screens", "true")

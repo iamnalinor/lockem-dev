@@ -171,7 +171,7 @@ private fun Panel(
                 }.verticalScroll(rememberScrollState())
                 .windowInsetsPadding(
                     WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-                ).padding(horizontal = 20.dp, vertical = 24.dp),
+                ).padding(horizontal = LockemSpacing.side, vertical = LockemSpacing.screenBottom),
         content = content,
     )
 }

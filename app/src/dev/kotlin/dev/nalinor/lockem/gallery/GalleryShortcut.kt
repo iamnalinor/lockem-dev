@@ -15,7 +15,7 @@ import dev.nalinor.lockem.R
  */
 class GalleryShortcut : ContentProvider() {
     override fun onCreate(): Boolean {
-        val context = requireNotNull(context)
+        val context = context ?: return false
         val open = Intent(context, GalleryActivity::class.java).setAction(Intent.ACTION_VIEW)
         val shortcut =
             ShortcutInfo
@@ -23,7 +23,11 @@ class GalleryShortcut : ContentProvider() {
                 .setShortLabel(context.getString(R.string.gallery))
                 .setIntent(open)
                 .build()
-        context.getSystemService(ShortcutManager::class.java).pushDynamicShortcut(shortcut)
+        try {
+            context.getSystemService(ShortcutManager::class.java)?.pushDynamicShortcut(shortcut)
+        } catch (_: IllegalStateException) {
+            // The phone is locked after a restart. The next start of the app adds the shortcut.
+        }
         return true
     }
 

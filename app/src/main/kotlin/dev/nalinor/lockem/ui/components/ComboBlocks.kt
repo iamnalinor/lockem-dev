@@ -80,7 +80,10 @@ data class ComboBlock(
 internal fun emptyPlaces(
     blocks: List<ComboBlock>,
     minimumPresses: Int,
-): Int = if (blocks.isEmpty()) 1 else 0
+): Int = (minimumPresses - presses(blocks)).coerceAtLeast(0)
+
+/** Two buttons pressed together are two presses, and the ones inside a hold count as well. */
+private fun presses(blocks: List<ComboBlock>): Int = blocks.sumOf { it.keys.size + presses(it.inside) }
 
 /** The presses of a combo in order, and an empty place for each one missing up to [minimumPresses]. */
 @Composable
@@ -131,7 +134,7 @@ private fun EmptyPlace() {
                 color = color,
                 topLeft = Offset(line / 2, line / 2),
                 size = Size(size.width - line, size.height - line),
-                cornerRadius = CornerRadius(6.dp.toPx() - line / 2),
+                cornerRadius = CornerRadius(LockemShapes.block.topStart.toPx(size, this) - line / 2),
                 style = Stroke(line, pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash))),
             )
         },

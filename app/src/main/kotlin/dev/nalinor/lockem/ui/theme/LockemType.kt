@@ -57,6 +57,9 @@ object LockemType {
     val brand = style(16.sp, 1.4.em, FontWeight.SemiBold)
 
     val body = style(15.sp, 1.4.em)
+
+    /** An error under the title of a screen. */
+    val problemBody = style(15.sp, 1.4.em, FontWeight.SemiBold)
     val button = style(15.sp, 1.4.em, FontWeight.SemiBold)
     val rowTitle = style(15.sp, 1.3.em, FontWeight.Medium)
     val optionTitle = style(15.sp, 1.3.em, FontWeight.SemiBold)
@@ -77,5 +80,6 @@ object LockemType {
     /** The second line of a row. */
     val small = style(12.5.sp, 1.35.em)
     val tile = style(11.sp, 1.3.em)
+    val tileChosen = style(11.sp, 1.3.em, FontWeight.Medium)
     val code = style(12.sp, 1.4.em).copy(fontFamily = FontFamily.Monospace)
 }

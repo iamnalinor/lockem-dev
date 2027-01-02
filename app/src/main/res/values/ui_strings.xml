@@ -9,6 +9,9 @@
     <string name="ui_step_current">Current step</string>
     <string name="ui_step_working">In progress</string>
     <string name="ui_step_done">Done</string>
+    <!-- How a screen reader says what an app on the small home screen of the trial is now. -->
+    <string name="ui_app_chosen">Chosen</string>
+    <string name="ui_app_hidden">Hidden</string>
 
     <!-- Short button names on combo blocks. -->
     <string name="combo_key_volume_up">Vol+</string>

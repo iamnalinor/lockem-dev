@@ -13,6 +13,9 @@ object LockemSpacing {
     /** Between stacked or neighbouring buttons. */
     val buttons = 8.dp
 
+    /** Between the icon and the text of a button. */
+    val buttonIcon = 8.dp
+
     /** Between the icon, the text and the control of a row. */
     val row = 12.dp
 

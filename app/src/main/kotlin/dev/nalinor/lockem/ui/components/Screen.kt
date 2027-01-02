@@ -38,6 +38,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
@@ -257,14 +258,26 @@ fun ScreenHeader(
     note: String? = null,
     icon: (@Composable () -> Unit)? = null,
 ) {
+    val colors = LockemTheme.colors
+    val titleColor =
+        when (tone) {
+            HeaderTone.Default -> colors.ink
+            HeaderTone.Problem -> colors.amber
+            HeaderTone.Locked -> colors.red
+        }
     Column(modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         if (icon != null) Box(Modifier.padding(vertical = 12.dp)) { icon() }
-        ScreenTitle(title, Modifier.padding(top = 8.dp), app = titleApp)
+        ScreenTitle(title, Modifier.padding(top = 8.dp), app = titleApp, color = titleColor)
         if (supporting != null) {
-            LockemText(supporting, Modifier.padding(top = 6.dp), color = LockemTheme.colors.muted)
+            LockemText(
+                supporting,
+                Modifier.padding(top = 6.dp),
+                style = if (supportingProblem) LockemType.problemBody else LockemType.body,
+                color = if (supportingProblem) colors.amber else colors.muted,
+            )
         }
         if (note != null) {
-            LockemText(note, Modifier.padding(top = 12.dp), color = LockemTheme.colors.muted)
+            LockemText(note, Modifier.padding(top = 12.dp), color = colors.muted)
         }
     }
 }
@@ -292,8 +305,8 @@ internal fun ScreenTitle(
     modifier: Modifier = Modifier,
     app: TitleApp? = null,
     style: TextStyle = LockemType.screenTitle,
+    color: Color = LockemTheme.colors.ink,
 ) {
-    val color = LockemTheme.colors.ink
     val iconAt = if (app == null) -1 else text.indexOf(app.name)
     val marked =
         buildAnnotatedString {

@@ -62,7 +62,7 @@ private class PressNode(
     override fun ContentDrawScope.draw() {
         drawContent()
         val ink = currentValueOf(LocalLockemColors).ink
-        val corner = CornerRadius(8.dp.toPx())
+        val corner = CornerRadius(LockemShapes.control.topStart.toPx(size, this))
         if (presses > 0) drawRoundRect(ink, alpha = PRESSED_ALPHA, cornerRadius = corner)
         if (focuses > 0) {
             val width = 2.dp.toPx()

@@ -392,11 +392,11 @@ private fun TileSamples() {
     Column(Modifier.padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             val tile = Modifier.weight(1f)
-            AppTile(SampleApp.Keep.label, SampleApp.Keep.painter, AppTileState.Other, index = 0, tile)
-            AppTile(SampleApp.Photos.label, SampleApp.Photos.painter, AppTileState.Chosen, index = 1, tile)
+            AppTile(SampleApp.Keep.label, SampleApp.Keep.painter, AppTileState.Other, tile)
+            AppTile(SampleApp.Photos.label, SampleApp.Photos.painter, AppTileState.Chosen, tile)
             val state = if (hidden) AppTileState.Hidden else AppTileState.Chosen
-            AppTile(SampleApp.Maps.label, SampleApp.Maps.painter, state, index = 2, tile)
-            AppTile(SampleApp.Gmail.label, SampleApp.Gmail.painter, AppTileState.Other, index = 3, tile)
+            AppTile(SampleApp.Maps.label, SampleApp.Maps.painter, state, tile)
+            AppTile(SampleApp.Gmail.label, SampleApp.Gmail.painter, AppTileState.Other, tile)
         }
         LockemButton(
             text = stringResource(if (hidden) R.string.gallery_home_unlock else R.string.gallery_home_lock),

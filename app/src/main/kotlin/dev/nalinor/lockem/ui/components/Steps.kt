@@ -116,7 +116,7 @@ fun StepActionRow(
     }
 }
 
-/** A row with its own small button, or with a green mark once it is [done]. */
+/** A row that is one big button, with [action] drawn at its end, or with a green mark once it is [done]. */
 @Composable
 fun ActionRow(
     title: String,
@@ -126,22 +126,25 @@ fun ActionRow(
     done: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
 ) {
-    val state = stringResource(R.string.ui_step_done)
+    val spoken = stringResource(R.string.ui_step_done)
+    val answer =
+        if (done) {
+            Modifier.semantics(mergeDescendants = true) { stateDescription = spoken }
+        } else {
+            Modifier.clickable(role = Role.Button, onClick = onAction)
+        }
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
+                .then(answer)
                 .topLine(LockemTheme.colors.line)
                 .heightIn(min = 59.dp),
         horizontalArrangement = Arrangement.spacedBy(LockemSpacing.row),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading?.invoke()
-        LockemText(
-            title,
-            Modifier.weight(1f).semantics { if (done) stateDescription = state },
-            style = LockemType.rowTitle,
-        )
-        if (done) DoneMark(Modifier.padding(horizontal = 7.dp)) else SmallButton(action, onAction)
+        LockemText(title, Modifier.weight(1f), style = LockemType.rowTitle)
+        if (done) DoneMark(Modifier.padding(horizontal = 7.dp)) else SmallButtonMark(action)
     }
 }

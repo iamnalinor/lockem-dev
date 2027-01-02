@@ -62,7 +62,7 @@ fun LockemButton(
                 .then(outline)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(LockemSpacing.buttonIcon, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, contentDescription = null, size = 18.dp, strokeWidth = 2f, tint = ink)
@@ -70,20 +70,17 @@ fun LockemButton(
     }
 }
 
-/** A small outlined button at the end of a row. */
+/** The picture of a small button at the end of a row. The row around it takes the press and speaks. */
 @Composable
-fun SmallButton(
+internal fun SmallButtonMark(
     text: String,
-    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
         modifier =
             modifier
                 .heightIn(min = 34.dp)
-                .clip(LockemShapes.control)
                 .border(1.dp, LockemTheme.colors.outline, LockemShapes.control)
-                .clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
