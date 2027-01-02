@@ -36,7 +36,12 @@ internal class SetupFile(
             buildJsonObject { put("version", 1) }
         }
     private val progress = root["full"]?.jsonObject
-    private val steps = progress?.get("steps")?.jsonObject.orEmpty().toMutableMap()
+    private val steps =
+        progress
+            ?.get("steps")
+            ?.jsonObject
+            .orEmpty()
+            .toMutableMap()
     var accounts =
         progress
             ?.get("accounts")

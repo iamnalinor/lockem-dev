@@ -127,7 +127,12 @@ class FullSetup internal constructor(
     private suspend fun restore(setup: SetupFile): FullState {
         if (setup.restored) return FullState.Ready(false)
         setup.mark(Step.ASSIGN, true)
-        val value = originals.saved(RestoreAt.RESET)?.get(BACKUP)?.value?.toBooleanStrictOrNull()
+        val value =
+            originals
+                .saved(RestoreAt.RESET)
+                ?.get(BACKUP)
+                ?.value
+                ?.toBooleanStrictOrNull()
         if (value == null) return FullState.Ready(true)
         setup.mark(Step.RESTORE, false)
         val restored = !value || restoreBackup()
