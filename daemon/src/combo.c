@@ -162,16 +162,12 @@ int combo_format(const combo_t *combo, char *buf, size_t cap) {
     return (int)pos;
 }
 
-static bool key_in_ancestors(const parser_t *p, uint8_t depth, int32_t key) {
-    for (uint8_t d = 0; d < depth; d++) {
-        if (p->anc_key1[d] == key) {
-            return true;
-        }
-        if (p->anc_count[d] == 2u && p->anc_key2[d] == key) {
-            return true;
-        }
+static bool key_is_direct_single_parent(const parser_t *p, uint8_t depth, int32_t key) {
+    if (depth == 0u) {
+        return false;
     }
-    return false;
+    uint8_t parent = (uint8_t)(depth - 1u);
+    return p->anc_count[parent] == 1u && p->anc_key1[parent] == key;
 }
 
 static bool parse_press_token(parser_t *p, int32_t *out_key, combo_kind_t *out_kind) {
@@ -218,7 +214,7 @@ static bool parse_list(parser_t *p, uint8_t depth) {
         if (!parse_press_token(p, &k1, &kind1)) {
             return false;
         }
-        if (p->out->len >= COMBO_MAX_PRESSES || key_in_ancestors(p, depth, k1)) {
+        if (p->out->len >= COMBO_MAX_PRESSES || key_is_direct_single_parent(p, depth, k1)) {
             return false;
         }
         p->out->presses[p->out->len++] = (combo_press_t){
@@ -239,7 +235,7 @@ static bool parse_list(parser_t *p, uint8_t depth) {
                 return false;
             }
             if (k1 >= k2 || kind1 != kind2 || p->out->len >= COMBO_MAX_PRESSES ||
-                key_in_ancestors(p, depth, k2)) {
+                key_is_direct_single_parent(p, depth, k2)) {
                 return false;
             }
             p->out->presses[p->out->len++] = (combo_press_t){
@@ -389,10 +385,11 @@ static int8_t find_enclosing_unit(const combo_raw_press_t *raw, const cluster_un
     for (int k = (int)unit_count - 1; k >= 0; k--) {
         uint8_t a = units[k].first_raw;
         uint8_t b = units[k].second_raw;
-        if (raw[a].up_ms >= raw[raw_idx].up_ms) {
+        if (raw[raw_idx].down_seq < raw[a].up_seq && raw[a].up_ms >= raw[raw_idx].up_ms) {
             return (int8_t)k;
         }
-        if (b != UNIT_NONE && raw[b].up_ms >= raw[raw_idx].up_ms) {
+        if (b != UNIT_NONE && raw[raw_idx].down_seq < raw[b].up_seq &&
+            raw[b].up_ms >= raw[raw_idx].up_ms) {
             return (int8_t)k;
         }
     }

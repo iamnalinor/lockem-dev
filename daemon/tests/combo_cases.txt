@@ -466,6 +466,30 @@ recorded 116h(115c),114c
 recorded_presses 116:h:0:0,115:c:1:0,114:c:0:0
 end
 
+case pair_with_re_pressed_member_as_child
+mode record
+# 114 and 115 pair (down_diff=40<=80, up_diff=250<=300); 114 is re-pressed while 115 stays held.
+down 0 114
+down 40 115
+up 150 114
+down 200 114
+up 300 114
+up 400 115 expect RECORDED
+recorded 114h+115h(114c)
+recorded_presses 114:h:0:0,115:h:0:1,114:c:1:0
+end
+
+case same_ms_sequential_inside_hold_not_nested
+mode record
+down 0 116
+down 100 115
+up 100 115
+down 100 114
+up 100 114
+up 200 116 expect RECORDED
+recorded 116h(115c,114c)
+end
+
 # ============================================================================
 # 9. Duplicate downs (autorepeat), missing downs (stray ups), invalid keys, reset
 # ============================================================================
@@ -777,6 +801,8 @@ case text_parser_valid_canonical
 parse_ok 115c,114c,115c
 parse_ok 115h(114c),114c+115c
 parse_ok 114h+115h(116c)
+parse_ok 114h+115h(114c)
+parse_ok 115h(114h(115c))
 parse_ok 116h(115h(114c))
 parse_ok 116h(114c+115c)
 parse_ok 1c,2h,65535c
@@ -799,10 +825,8 @@ parse_err |114h+115c,116c|
 parse_err |115c(114c),116c|
 parse_err |114c+115c(116c)|
 parse_err |114h(116c)+115h|
-# Self-nesting (physically impossible)
+# Direct single-parent self-nesting (physically impossible)
 parse_err |115h(115c),114c|
-parse_err |115h(114h(115c))|
-parse_err |114h+115h(115c)|
 # Bad key syntax / range / kind case
 parse_err |0c,114c,115c|
 parse_err |0115c,114c,115c|
