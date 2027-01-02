@@ -95,29 +95,37 @@ class Wireless:
         # Settings switches its developer page on only when another of its pages opens after that.
         self._device.shell("am", "start", "-a", "android.settings.DEVICE_INFO_SETTINGS")
         page = "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+        resolve = ("cmd", "package", "resolve-activity", "--brief", "-a", page)
         wait_until(
             "the developer page is switched on",
-            lambda: "com.android.settings/" in self._device.shell("cmd", "package", "resolve-activity", "--brief", "-a", page),
+            lambda: "com.android.settings/" in self._device.shell(*resolve),
         )
         self.close_settings()
         # Without -W: it waits forever for a page that Settings replaces with another one.
         self._device.shell("am", "start", "-a", page, "--es", ":settings:fragment_args_key", row)
 
     def _scroll_to(self, text):
-        """The page scrolls by itself to the row it was opened for, so tap only what stands still."""
+        """Looks down the page, and back up from its end: the page itself may have jumped past the row."""
+        before, ends = None, [("450", "250"), ("250", "450")]
 
         def probe():
+            nonlocal before
             try:
-                first = self._find(text)
-                if first is not None and first == self._find(text):
-                    return first
+                now = self._ui.elements()
+                row = self._find(text)
             except CommandFailed:
                 return None
-            if first is None:
-                self._device.shell("input", "swipe", "160", "450", "160", "250", "300")
+            if row is not None:
+                # Tap only what stands still.
+                return row if row in now else None
+            if now == before:
+                ends.reverse()
+            before = now
+            # Slowly, so that the page does not fly on past a row.
+            self._device.shell("input", "swipe", "160", ends[0][0], "160", ends[0][1], "1000")
             return None
 
-        self._tap_element(wait_until(f"{text!r} stands still", probe, timeout=60))
+        self._tap_element(wait_until(f"{text!r} stands still", probe, timeout=90))
 
     # Taps by text in any letter case: older versions write buttons in capitals
 
