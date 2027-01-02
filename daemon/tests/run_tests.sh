@@ -41,6 +41,10 @@ check state state file core message combo pkgname
 check core core message combo pkgname
 check android android core message combo pkgname
 check keys keys -Wl,--wrap=ioctl
+# The daemon itself, so its main has another name.
+program=(-include "$HERE/program_config.h" -DLOCKEM_VERSION_CODE=1)
+"$CC" "${CFLAGS[@]}" "${program[@]}" -Dmain=lockem_main -c "$SRC/main.c" -o "$BIN_DIR/main.o"
+check program state file core message combo pkgname android guard home job keys "${program[@]}" "$BIN_DIR/main.o"
 
 status=0
 for i in "${!jobs[@]}"; do

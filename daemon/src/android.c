@@ -12,9 +12,12 @@
 #include <sys/system_properties.h>
 #endif
 
-#define CMD "/system/bin/cmd"
-#define DUMPSYS "/system/bin/dumpsys"
-#define APP_PROCESS "/system/bin/app_process"
+#ifndef SYSTEM_BIN /* the tests have a folder of their own */
+#define SYSTEM_BIN "/system/bin"
+#endif
+#define CMD SYSTEM_BIN "/cmd"
+#define DUMPSYS SYSTEM_BIN "/dumpsys"
+#define APP_PROCESS SYSTEM_BIN "/app_process"
 
 /* ---- programs ---- */
 

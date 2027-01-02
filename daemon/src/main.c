@@ -24,13 +24,19 @@
 #ifndef LOCKEM_VERSION_CODE
 #error "LOCKEM_VERSION_CODE comes from the build"
 #endif
+/* The tests run as anybody and do not wait that long. */
+#ifndef SHELL_UID
+#define SHELL_UID 2000
+#endif
+#ifndef RECOVER_WAIT_MS
+#define RECOVER_WAIT_MS 90000
+#endif
 
 enum {
     SCREEN_CHECK_MS = 1000, /* reading a property */
     SCREEN_DUMP_MS = 5000,  /* starting a command */
     USER_CHECK_MS = 500,
     GRAB_CHECK_MS = 50,
-    RECOVER_WAIT_MS = 90000,
     WAKE_TO_RECOVER = 1,
 };
 
@@ -791,7 +797,7 @@ static bool mode_read(const char *word, run_mode_t *mode) {
         *mode = MODE_IS_ROOT;
     else
         return false;
-    return getuid() == (*mode == MODE_IS_ROOT ? 0 : 2000);
+    return getuid() == (*mode == MODE_IS_ROOT ? 0 : SHELL_UID);
 }
 
 static const char *start_read(const char *word) {
@@ -817,7 +823,7 @@ int main(int argc, char **argv) {
     run_mode_t mode = MODE_IS_LIGHT;
     if (has_mode && (argc < 4 || !mode_read(argv[2], &mode))) return usage();
     const char *package = argv[has_mode ? 3 : 2];
-    if (!pkg_valid(package) || (getuid() != 0 && getuid() != 2000)) return usage();
+    if (!pkg_valid(package) || (getuid() != 0 && getuid() != SHELL_UID)) return usage();
     home_open(&home, package);
     if (home.refused) {
         fprintf(stderr, "%s has files that are not ours\n", home.path);

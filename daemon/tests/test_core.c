@@ -698,6 +698,19 @@ static void test_lockem_is_gone(void) {
     DID("save; forget; leave 0");
 }
 
+static void test_rest_is_not_forgotten_when_lockem_is_gone(void) {
+    begin(MODE_IS_LIGHT);
+    CHECK(apps_add(&core.held, "app.a") && apps_add(&core.held, "app.b"));
+    strcpy(broken, "app.a");
+    core_start(&core, now, true);
+    tick();
+    forget_steps();
+    core_called(&core, now, CALL_GONE);
+    android_answers();
+    DID("show app.a; show app.b; save; leave 0");
+    CHECK(core.held.count == 1 && apps_have(&core.held, "app.a"));
+}
+
 static void test_untrusted_lockem_gets_no_answer(void) {
     begin(MODE_IS_LIGHT);
     CHECK(apps_add(&core.held, "app.a"));
@@ -810,6 +823,24 @@ static void test_recover_without_any_list(void) {
     android_answers();
     CHECK(strstr(did, "show app.a; save; recovered"));
     CHECK(core.targets_from == LIST_NONE && core.targets.count == 1);
+}
+
+/* Lockem has lost its data, does not know its mode any more and sends every daemon away. */
+static void test_recover_comes_before_the_goodbye(void) {
+    begin(MODE_IS_LIGHT);
+    CHECK(apps_add(&core.chosen, "app.b"));
+    core.chosen_known = true;
+    core.start = START_COMPUTER;
+    core_start(&core, now, true);
+    core_wake(&core, now, true);
+    tick();
+    core_called(&core, now, CALL_OK);
+    forget_steps();
+    line("bye mode");
+    DID("save; show app.b");
+    android_answers();
+    DID("save; recovered; > bye mode; leave 0");
+    CHECK(core.targets_from == LIST_COPY && apps_have(&core.targets, "app.b"));
 }
 
 static void test_recover_waits_for_the_return_that_runs(void) {
@@ -972,6 +1003,14 @@ static void test_combo_works_while_keys_are_grabbed(void) {
     CHECK(strstr(did, "> trigger"));
 }
 
+static void test_debts_are_saved_when_the_session_breaks(void) {
+    ready(MODE_IS_LIGHT, NULL, "arm 4 lock");
+    line("held app.a");
+    forget_steps();
+    core_session_lost(&core, now);
+    CHECK(strstr(did, "save") != NULL);
+}
+
 /* ---- volume down after a boot ---- */
 
 static void boot(const char *held, int64_t down_after, int64_t down_for) {
@@ -1000,7 +1039,15 @@ static void test_volume_down_after_a_boot_returns_everything(void) {
     CHECK(core.trigger.active);
     boot("app.a", 1000, BOOT_KEY_HOLD_MS - 1);
     CHECK(!core.trigger.active);
-    boot("app.a", BOOT_KEY_WINDOW_MS - BOOT_KEY_HOLD_MS + 1, BOOT_KEY_HOLD_MS);
+    /* Only the beginning has to be in time. */
+    boot("app.a", 5000, BOOT_KEY_HOLD_MS);
+    CHECK(core.trigger.active);
+    boot("app.a", 5000, BOOT_KEY_HOLD_MS - 1);
+    CHECK(!core.trigger.active);
+    core_key(&core, now, VOLUME_DOWN, true); /* once more, but too late */
+    wait_ms(BOOT_KEY_HOLD_MS);
+    CHECK(!core.trigger.active);
+    boot("app.a", BOOT_KEY_WINDOW_MS + 1, BOOT_KEY_HOLD_MS);
     CHECK(!core.trigger.active);
     boot(NULL, 1000, BOOT_KEY_HOLD_MS); /* everything is in view */
     CHECK(!core.trigger.active);
@@ -1044,12 +1091,14 @@ int main(void) {
     RUN(test_full_keeps_calling_the_app);
     RUN(test_next_daemon_goes_on);
     RUN(test_lockem_is_gone);
+    RUN(test_rest_is_not_forgotten_when_lockem_is_gone);
     RUN(test_untrusted_lockem_gets_no_answer);
     RUN(test_goodbyes);
     RUN(test_goodbye_during_other_commands);
     RUN(test_recover_asks_the_app_for_its_present_list);
     RUN(test_recover_uses_the_last_list_when_nobody_answers);
     RUN(test_recover_without_any_list);
+    RUN(test_recover_comes_before_the_goodbye);
     RUN(test_recover_waits_for_the_return_that_runs);
     RUN(test_app_that_dies_after_ack_is_called_at_once);
     RUN(test_app_of_another_version_arms_only_the_way_back);
@@ -1061,6 +1110,7 @@ int main(void) {
     RUN(test_keys_go_to_the_app_only_while_it_asks);
     RUN(test_grab_ends_when_the_app_stops_asking);
     RUN(test_combo_works_while_keys_are_grabbed);
+    RUN(test_debts_are_saved_when_the_session_breaks);
     RUN(test_volume_down_after_a_boot_returns_everything);
     TEST_SUMMARY();
     return TEST_EXIT();
