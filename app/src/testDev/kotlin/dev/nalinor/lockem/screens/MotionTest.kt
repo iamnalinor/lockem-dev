@@ -1,9 +1,6 @@
 package dev.nalinor.lockem.screens
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.view.View
-import androidx.core.graphics.createBitmap
 import dev.nalinor.lockem.gallery.GalleryPage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -61,16 +58,10 @@ class MotionTest(
                 passSecond()
             }
             if (pressed != null) press(pressed)
-            val frames =
-                List(FRAMES) {
-                    nextFrame()
-                    windows().map(::picture)
-                }
+            val frames = List(FRAMES) { nextFrame() }
             (FRAMES_TO_SETTLE until FRAMES).filter { !same(frames[it], frames[it - 1]) }
         }
     }
-
-    private fun picture(view: View): Bitmap = createBitmap(view.width, view.height).also { view.draw(Canvas(it)) }
 
     private fun same(
         one: List<Bitmap>,
