@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from harness.checks import key_is_down, processes
+from harness.checks import key_down_devices, key_is_down, key_released, processes
 from harness.device import wait_until
 from harness.keys import (
     POWER,
@@ -206,10 +206,13 @@ class AndroidReactsTest(Scenario):
     def test_unplugging_releases_a_key(self):
         keys = self.plug_in_keys()
         keys.start(hold(VOLUME_UP, ms=60_000))
-        wait_until("the key is down", lambda: key_is_down(self.device, VOLUME_UP))
+        [keyboard] = wait_until("the key is down", lambda: key_down_devices(self.device, VOLUME_UP))
+        self.assertTrue(key_is_down(self.device, VOLUME_UP))
         self.assertFalse(key_is_down(self.device, VOLUME_DOWN))
+        self.assertFalse(key_released(self.device, VOLUME_UP, keyboard))
         keys.close()
-        wait_until("the key is up", lambda: not key_is_down(self.device, VOLUME_UP))
+        wait_until("the key is up", lambda: key_released(self.device, VOLUME_UP, keyboard))
+        self.assertFalse(key_is_down(self.device, VOLUME_UP))
 
 
 class TimingTest(unittest.TestCase):
