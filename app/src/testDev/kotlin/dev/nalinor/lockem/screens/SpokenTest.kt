@@ -8,13 +8,13 @@ import dev.nalinor.lockem.gallery.GalleryPage
 import dev.nalinor.lockem.ui.components.ComboBlock
 import dev.nalinor.lockem.ui.components.ComboKey
 import dev.nalinor.lockem.ui.components.spokenCombo
-import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import java.time.Duration
 
 /** What TalkBack gets. */
 @RunWith(RobolectricTestRunner::class)

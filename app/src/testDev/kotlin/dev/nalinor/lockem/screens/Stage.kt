@@ -15,9 +15,9 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import dev.nalinor.lockem.gallery.GalleryActivity
 import dev.nalinor.lockem.gallery.GalleryPage
-import java.time.Duration
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 
 /** How a phone can look to the app. Two pixels for every dp, like the pictures of the mockup. */
 enum class Look(
