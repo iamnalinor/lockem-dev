@@ -23,7 +23,15 @@ DEV_CERTIFICATE = "d84743d5b7ed211f97dbea6cc520bf80342014ce2b971ea2eb8546e804dad
 # Each ABI with the machine number in the header of its ELF files.
 ABIS = {"arm64-v8a": 183, "x86_64": 62}
 # A hidden app looks uninstalled to those who may not see every app.
-PERMISSIONS = {"android.permission.QUERY_ALL_PACKAGES"}
+PERMISSIONS = {
+    "android.permission.QUERY_ALL_PACKAGES",
+    # Wireless debugging of the phone itself, its code in a notification, and the start after a reboot.
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.INTERNET",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.WRITE_SECURE_SETTINGS",
+}
 # The daemon is a program under the name of a library: Android unpacks nothing else.
 DAEMON = "liblockemd.so"
 LOADER = "/system/bin/linker64"

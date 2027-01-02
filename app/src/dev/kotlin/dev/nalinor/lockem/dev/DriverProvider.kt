@@ -10,6 +10,8 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.Process
 import androidx.core.content.edit
+import dev.nalinor.lockem.adb.AdbAccess
+import dev.nalinor.lockem.adb.AdbResult
 import dev.nalinor.lockem.core.AutoLock
 import dev.nalinor.lockem.core.ComboText
 import dev.nalinor.lockem.core.EventLog
@@ -63,6 +65,12 @@ class DriverProvider : ContentProvider() {
     }
     private val hider by lazy { DaemonHider(requireNotNull(context), client, mode ?: Mode.LIGHT) }
 
+    private val access by lazy {
+        AdbAccess(requireNotNull(context).applicationContext, DriverOriginals(saved), client, scope) {
+            mode.takeIf { text("keeper") == "on" }
+        }
+    }
+
     private val mode get() = text("mode")?.let(Mode::valueOf)
     private val apps get() = names("apps")
 
@@ -76,6 +84,7 @@ class DriverProvider : ContentProvider() {
         DaemonLink.listen(client)
         scope.launch { client.connection.filterIsInstance<DaemonConnection.Ready>().collect(::greet) }
         scope.launch { client.events.collect(::handle) }
+        access.start()
         return true
     }
 
@@ -186,8 +195,52 @@ class DriverProvider : ContentProvider() {
             "feed" -> client.setFeed(KeyFeed.valueOf(arg)).let { "ok" }
             "stop" -> client.stop(force = arg == "force").toString()
             "mode", "apps", "answers", "target" -> save(method, listOf(arg)).also { arm() }
+            "keeper" -> save(method, listOf(arg)).also { access.keeper.wakeUp() }
             "config" -> save(method, listOf(arg)).also { config()?.let { config -> client.configure(config) } }
-            else -> throw IllegalArgumentException(method)
+            else -> answerAboutAdb(method, arg)
+        }
+
+    private suspend fun answerAboutAdb(
+        method: String,
+        arg: String,
+    ): String =
+        when (method) {
+            "ask-code" -> {
+                access.pairing.show().let { "ok" }
+            }
+
+            "pair-result" -> {
+                access.pairing.result.value
+                    .toString()
+            }
+
+            "pair" -> {
+                access.link.pair(arg).toString()
+            }
+
+            "adb-trust" -> {
+                (access.starter.trust() ?: "ok").toString()
+            }
+
+            "adb-run" -> {
+                when (val result = access.link.connected { it.run(arg.split('|')) }) {
+                    is AdbResult.Success -> "${result.value.exitCode} ${result.value.output}"
+                    is AdbResult.Failure -> result.problem.toString()
+                }
+            }
+
+            "problem" -> {
+                access.keeper.problem.value
+                    .toString()
+            }
+
+            "originals" -> {
+                DriverOriginals(saved).describe()
+            }
+
+            else -> {
+                throw IllegalArgumentException(method)
+            }
         }
 
     private fun DaemonConnection.describe() =

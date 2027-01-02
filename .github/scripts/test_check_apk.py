@@ -156,9 +156,9 @@ class ProblemsTest(unittest.TestCase):
 
     def test_rejects_a_new_permission(self):
         xml = manifest(extra="").replace(
-            "<application", '<uses-permission android:name="android.permission.INTERNET" />\n<application'
+            "<application", '<uses-permission android:name="android.permission.CAMERA" />\n<application'
         )
-        self.assertOneProblem(self.check(xml=xml), "android.permission.INTERNET")
+        self.assertOneProblem(self.check(xml=xml), "android.permission.CAMERA")
 
     def test_rejects_a_new_permission_in_any_form(self):
         for tag in ("uses-permission-sdk-23", "uses-permission-sdk-m", "permission-tree"):

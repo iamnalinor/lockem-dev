@@ -27,6 +27,12 @@ class ProtocolHeaderTest {
     }
 
     @Test
+    fun codesOfTheProgramAreTheSame() {
+        assertEquals(DaemonProgram.EXIT_STARTED.toString(), defined["EXIT_STARTED"])
+        assertEquals(DaemonProgram.EXIT_UNTRUSTED.toString(), defined["EXIT_UNTRUSTED"])
+    }
+
+    @Test
     fun wordsOfTheProviderAreTheSame() {
         assertEquals(LinkProvider.AUTHORITY_SUFFIX, defined["LINK_AUTHORITY_SUFFIX"])
         assertEquals(LinkProvider.METHOD_ATTACH, defined["LINK_METHOD_ATTACH"])

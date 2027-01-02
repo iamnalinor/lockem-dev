@@ -1,0 +1,21 @@
+Lockem itself is under the MIT license. The APK also contains these libraries.
+
+libadb-android 3.1.1, by Muntashir Al-Islam and others
+    License: GPL-3.0-or-later or Apache-2.0. Lockem uses it under Apache-2.0, see Apache-2.0.txt.
+    Sources: https://github.com/MuntashirAkon/libadb-android/tree/3.1.1
+
+spake2-android 2.2.1, by Muntashir Al-Islam and others
+    License: LGPL-3.0, see LGPL-3.0.txt and GPL-3.0.txt.
+    Sources: https://github.com/MuntashirAkon/spake2-java/tree/2.2.1
+    It was not changed. To use your own version, build it, replace the spake2-android dependency in
+    app/build.gradle.kts of Lockem and build the APK: https://github.com/iamnalinor/lockem-dev
+
+Conscrypt 2.5.3, by Google and others
+    License: Apache-2.0, see Apache-2.0.txt.
+    Sources: https://github.com/google/conscrypt/tree/2.5.3
+
+Bouncy Castle 1.81, Copyright (c) 2000-2025 The Legion of the Bouncy Castle Inc.
+    License and sources: https://www.bouncycastle.org/licence.html, https://github.com/bcgit/bc-java
+
+AndroidX, Jetpack Compose, Kotlin and kotlinx.coroutines
+    License: Apache-2.0, see Apache-2.0.txt.
