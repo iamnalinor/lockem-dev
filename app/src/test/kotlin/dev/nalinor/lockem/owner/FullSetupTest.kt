@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption.WRITE
 
 class FullSetupTest {
     @TempDir
@@ -380,6 +382,34 @@ class FullSetupTest {
             assertEquals(FullState.OpenSettings, reopen().signOut(phone))
             assertTrue(phone.changes.isEmpty())
             assertEquals(listOf(AccountReturn("mail", "", true)), reopen().accounts(phone))
+        }
+
+    @Test
+    fun accountRefreshDoesNotHoldTheLockNeededToUnlockApps() =
+        runBlocking<Unit> {
+            phone.types += "chat"
+            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            val shell =
+                object : PrivilegedShell {
+                    override suspend fun run(command: List<String>): ShellResult {
+                        FileChannel.open(files.resolve("operation").toPath(), WRITE).use { channel ->
+                            requireNotNull(channel.tryLock()).release()
+                        }
+                        return phone.run(command)
+                    }
+                }
+            assertEquals(listOf(AccountReturn("chat", "app.chat", false)), reopen().accounts(shell))
+        }
+
+    @Test
+    fun aNewAccountAfterThePromptNeedsAnotherConfirmation() =
+        runBlocking<Unit> {
+            phone.types += "mail"
+            val setup = reopen()
+            assertEquals(FullState.ConfirmSignOut, setup.check(phone))
+            phone.types += "chat"
+            assertEquals(FullState.ConfirmSignOut, setup.signOut(phone))
+            assertTrue(phone.changes.isEmpty())
         }
 
     private suspend fun assertLost(block: suspend () -> Unit) {
