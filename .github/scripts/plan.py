@@ -130,7 +130,7 @@ def _rev_parse(ref):
 
 
 def _run_title(pr_number, base_sha):
-    return f"ci pr #{pr_number} base {base_sha}"
+    return f"ci pr {pr_number} base {base_sha}"
 
 
 def _last_green_sha(runs_payload, pr_number, head_repo, base_ref, base_sha):

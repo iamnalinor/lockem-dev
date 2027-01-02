@@ -163,7 +163,7 @@ class LastGreenRunTest(unittest.TestCase):
 
     def _run(self, head_sha="aaaa", pr=10, base_ref="main", base_sha=BASE, head_repo=REPO, title=None):
         if title is None:
-            title = f"ci pr #{pr} base {base_sha}"
+            title = f"ci pr {pr} base {base_sha}"
         return {
             "head_sha": head_sha,
             "display_title": title,
