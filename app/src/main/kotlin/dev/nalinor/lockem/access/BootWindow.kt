@@ -19,15 +19,15 @@ internal class BootWindow(
     fun key(change: KeyChange) {
         if (change.key != PhoneKey.VOLUME_DOWN || used) return
         if (!change.down) {
-            deadline = null
+            // Key up and the timer can be queued together. Use the event time to settle the tie.
+            if (deadline?.let { change.timeMs < it } == true) deadline = null
         } else if (deadline == null && change.timeMs < opened + START_MS) {
             deadline = maxOf(opened, change.timeMs) + HOLD_MS
         }
     }
 
     fun due(now: Long): Boolean {
-        val end = deadline ?: return false
-        if (now < end) return false
+        if (deadline?.let { now >= it } != true) return false
         used = true
         deadline = null
         return true
