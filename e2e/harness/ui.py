@@ -44,9 +44,10 @@ class Ui:
 
     def wait_for(self, text=None, description=None, timeout=30):
         """Waits for the one element that fits. Two of them are an error: the test must say which."""
-        found = self._wait(f"on the screen: text={text!r} description={description!r}", text, description, timeout, True)
+        wanted = f"text={text!r} description={description!r}"
+        found = self._wait(f"on the screen: {wanted}", text, description, timeout, True)
         if len(found) > 1:
-            raise AssertionError(f"{len(found)} elements fit text={text!r} description={description!r}: {found}")
+            raise AssertionError(f"{len(found)} elements fit {wanted}: {found}")
         return found[0]
 
     def wait_gone(self, text=None, description=None, timeout=30):
