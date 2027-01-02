@@ -38,6 +38,11 @@ s svc wifi enable; await 40 connected; s cmd wifi status | grep -oE 'SSID: [^,]*
 validated(){ s dumpsys connectivity | grep -qE 'WIFI.*VALIDATED'; }
 await 40 validated
 s logcat -b events -c; switches; s settings put global adb_wifi_enabled 1; allow
+# Play images drop and rejoin Wi-Fi by themselves soon after boot, and the question closes with it. Ask again only when the log shows that.
+if [[ $(s settings get global adb_wifi_enabled) == 0 ]] && s logcat -d | grep -q CTRL-EVENT-DISCONNECTED; then
+  echo 'NOTE Wi-Fi dropped while the question was open, asking once more'; s logcat -d -v time | grep CTRL-EVENT-DISCONNECTED | tail -2
+  await 40 connected; await 40 validated; s settings put global adb_wifi_enabled 1; allow
+fi
 echo '-- who opened and closed the question'; s logcat -d -b events | grep -iE 'WifiDebugging' | cut -c1-200 | tail -12
 echo '-- Wi-Fi around it'; s logcat -d -v time | grep -iE 'AdbDebugging|AdbService|CTRL-EVENT|WifiDebugging' | tail -12
 sleep 1; switches
