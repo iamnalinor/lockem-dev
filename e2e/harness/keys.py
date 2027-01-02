@@ -166,7 +166,10 @@ def _normalize_cluster(raw):
 def meaning(steps):
     """Everything the recognizer looks at, so equal meanings are the same combo for it.
 
-    Matches cluster boundaries, pairing, nesting, hold duration, and pause resets in daemon/src/combo.c.
+    Matches cluster boundaries, pairing, nesting, hold duration, and pause resets in daemon/src/combo.c,
+    which e2e/combo_check.py checks in CI. Only for complete, well-formed gestures of one recording: no
+    text parser, no target and matching against it, no buffer overflow (too many presses or keys), no lost
+    input, stray or repeated events, or time going backwards.
     """
     facts = []
     active = {}
@@ -174,22 +177,24 @@ def meaning(steps):
     seq = 0
     last_release = None
     for step in steps:
+        # daemon/src/input.c drops the fraction of every event time before combo.c subtracts two of them.
+        at = int(step.at)
         if step.down:
             if not active:
                 if last_release is not None:
-                    facts.append(("pause", max(0, step.at - last_release) > PAUSE_MS))
+                    facts.append(("pause", max(0, at - last_release) > PAUSE_MS))
                 raw = []
                 seq = 0
             active[step.key] = len(raw)
-            raw.append([step.key, step.at, None, seq, None])
+            raw.append([step.key, at, None, seq, None])
             seq += 1
         else:
             raw_idx = active.pop(step.key)
-            raw[raw_idx][2] = step.at
+            raw[raw_idx][2] = at
             raw[raw_idx][4] = seq
             seq += 1
             if not active:
-                last_release = step.at
+                last_release = at
                 facts.append(("cluster", _normalize_cluster(raw)))
     return facts
 
