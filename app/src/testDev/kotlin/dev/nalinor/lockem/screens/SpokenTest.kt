@@ -29,7 +29,7 @@ class SpokenTest {
         setAnimatorScale(0f)
         GalleryPage.entries.forEach { page ->
             Look.Dark.apply(whole = true)
-            openGallery(page).use {
+            onGallery(page) {
                 passSecond()
                 val pressable = spokenNodes().filter { SemanticsActions.OnClick in it.config }
                 assertTrue("$page has nothing to press", pressable.isNotEmpty())
@@ -43,7 +43,7 @@ class SpokenTest {
     fun aSwitchRowSaysItsTextAndState() {
         setAnimatorScale(0f)
         Look.Dark.apply()
-        openGallery(GalleryPage.Settings).use {
+        onGallery(GalleryPage.Settings) {
             passSecond()
             val states =
                 spokenNodes()

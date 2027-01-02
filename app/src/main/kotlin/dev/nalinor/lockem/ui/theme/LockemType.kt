@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -35,6 +36,9 @@ private fun style(
     fontSize = size,
     lineHeight = lineHeight,
     fontWeight = weight,
+    // Letters keep their true width. By default Android rounds it to whole pixels, and then lines
+    // come out about 1 % longer and break earlier than in the mockup.
+    textMotion = TextMotion.Animated,
     // Spare height goes half above and half below the letters, as in the mockup.
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
 )
@@ -56,6 +60,10 @@ object LockemType {
     val button = style(15.sp, 1.4.em, FontWeight.SemiBold)
     val rowTitle = style(15.sp, 1.3.em, FontWeight.Medium)
     val optionTitle = style(15.sp, 1.3.em, FontWeight.SemiBold)
+
+    /** What was checked and what came out. */
+    val value = style(15.sp, 1.3.em)
+    val problemValue = style(15.sp, 1.3.em, FontWeight.SemiBold)
 
     val smallButton = style(14.sp, 1.4.em, FontWeight.SemiBold)
     val bullet = style(14.sp, 1.4.em)

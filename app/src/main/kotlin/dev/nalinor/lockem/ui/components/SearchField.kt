@@ -48,7 +48,7 @@ fun SearchField(
                         .background(colors.surface, LockemShapes.control)
                         .heightIn(min = 44.dp)
                         .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(LockemIcons.Search, contentDescription = null, size = 18.dp, tint = colors.muted)

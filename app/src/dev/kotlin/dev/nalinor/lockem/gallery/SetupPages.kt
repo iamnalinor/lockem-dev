@@ -118,6 +118,7 @@ private fun ModeBlock(
         LockemButton(
             stringResource(mode.action),
             onClick = {},
+            modifier = Modifier.padding(top = 4.dp),
             kind = if (first) ButtonKind.Primary else ButtonKind.Secondary,
         )
     }
@@ -319,7 +320,7 @@ internal fun ProblemPage(onBack: () -> Unit) {
                 title = stringResource(R.string.gallery_problem_title, app.label),
                 titleApp = TitleApp(app.label, app.painter),
                 supporting = stringResource(R.string.gallery_problem_text),
-                icon = { RoundIcon(LockemIcons.Warning, Modifier.padding(bottom = 12.dp), warning = true) },
+                icon = { RoundIcon(LockemIcons.Warning, warning = true) },
             )
         },
         footer = {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -243,6 +244,7 @@ fun ComboRow(
             LockemText(title, Modifier.weight(1f).semantics { heading() }, style = LockemType.rowTitle)
             actions()
         }
-        if (blocks != null) ComboBlocks(blocks, Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(4.dp))
+        if (blocks != null) ComboBlocks(blocks)
     }
 }
