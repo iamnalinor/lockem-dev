@@ -1,0 +1,4 @@
+# Only for modules with the Compose rules: others reject the unknown section.
+Compose:
+  CompositionLocalAllowlist:
+    allowedCompositionLocals: ['LocalLockemColors', 'LocalOpenedFromScreen']

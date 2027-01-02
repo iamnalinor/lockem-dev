@@ -14,7 +14,3 @@ complexity:
   TooManyFunctions:
     # A file of small composables is easier to read than a file for each.
     ignoreAnnotatedFunctions: ['Composable']
-
-Compose:
-  CompositionLocalAllowlist:
-    allowedCompositionLocals: ['LocalLockemColors', 'LocalOpenedFromScreen']
