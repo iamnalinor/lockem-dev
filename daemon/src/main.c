@@ -110,19 +110,20 @@ static void do_screen(const void *input, job_answer_t *answer) {
 
 /* ---- returning without a daemon ---- */
 
-/* Returns what the last daemon left. True when everything is back and that is on the disk. */
+/* Returns what the last daemon left and the apps in `more`. True when everything is back and that
+   is on the disk. Without a folder there is no list, and nowhere to write one. */
 static bool return_left(run_mode_t mode, const app_list_t *more) {
     static core_t left;
-    if (home.folder < 0) return true;
+    bool saved = home.folder >= 0;
     left.mode = mode;
-    state_result_t result = state_load(&left, home.folder);
+    state_result_t result = saved ? state_load(&left, home.folder) : STATE_MISSING;
     bool known = result != STATE_DAMAGED && result != STATE_REFUSED;
     for (int i = 0; more && i < more->count; i++) apps_add(&left.held, more->names[i]);
     if (left.held.count) {
         apps_return(mode, home.package, &left.held);
         for (int i = 0; i < left.held.count; i++) printf("%s\n", left.held.names[i]);
         /* A damaged file stays as it is: it may have names that we have not read. */
-        if (!known || !state_save(&left, home.folder)) return false;
+        if (!known || (saved && !state_save(&left, home.folder))) return false;
     }
     if (!known) fprintf(stderr, "the list of hidden apps is damaged\n");
     return known && !left.held.count;

@@ -197,9 +197,10 @@ class SessionTest(DaemonScenario):
         self.daemon.drive("answers", "no")
         self.unhide(keys)
         self.daemon.drive("answers", "yes")
-        session = self.daemon.session()
+        # A new process hears about it in the first greeting.
+        self.device.shell("am", "force-stop", self.package)
         self.daemon.start()
-        self.daemon.wait_until_connected(after=session)
+        self.daemon.wait_until_connected()
         self.assertIn("alone=COMBO", self.daemon.state())
 
     def test_killed_daemon_remembers_what_to_return(self):
@@ -342,6 +343,10 @@ class KeysTest(DaemonScenario):
         keys.close()
         self.unhide(self.plug_in_keys())
 
+    def _change_volume(self, keys):
+        """The first press only shows the slider."""
+        keys.play(sequence(click(VOLUME_UP), click(VOLUME_UP), gap=1000))
+
     def _grab(self, recorder):
         self.daemon.drive("feed", "GRAB")
         wait_until("only the daemon has the keys", lambda: not recorder.sees_the_keys())
@@ -352,12 +357,12 @@ class KeysTest(DaemonScenario):
         self.connect()
         self._set_volume(5)
         self._grab(recorder)
-        keys.play(click(VOLUME_UP))
+        self._change_volume(keys)
         eventually(self.daemon.expect_event, "key VOLUME_UP false")
         self.assertEqual(self._volume(), 5)
         self.daemon.drive("feed", "OFF")
         wait_until("Android has the keys", recorder.sees_the_keys)
-        keys.play(click(VOLUME_UP))
+        self._change_volume(keys)
         wait_until("the volume changed", lambda: self._volume() != 5)
 
     def test_stopped_daemon_gives_the_keys_back(self):

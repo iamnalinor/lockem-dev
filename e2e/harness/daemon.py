@@ -83,8 +83,9 @@ class Daemon:
         wait_until("the daemon is dead", lambda: not self.processes())
 
     def files(self):
+        """Without the previous copy of the state, which is there from the second change on."""
         try:
-            return sorted(self.device.shell("ls", "-A", self.folder).split())
+            return sorted(set(self.device.shell("ls", "-A", self.folder).split()) - {"state.old"})
         except CommandFailed:
             return None
 
