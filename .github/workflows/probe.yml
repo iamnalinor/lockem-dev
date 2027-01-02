@@ -5,29 +5,16 @@ on:
 permissions:
   contents: read
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  arm-host:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        # Finished questions are removed here; earlier runs are linked from context/decisions.md.
-        include:
-          - {check: wifi, api: '35', image: google_apis_playstore}
-    name: ${{ matrix.check }} ${{ matrix.api }} ${{ matrix.image }}
+        # The earlier questions are finished; their runs are linked from context/decisions.md.
+        cpu: ['max,pauth-impdef=on,sve=off,sme=off,lpa2=off', 'cortex-a76']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: |
-          for f in probe/s3/*.sh; do bash -n "$f"; done
-          bash probe/s3/build.sh ${{ matrix.check == 'wifi' && 'adb' || '' }}
-      - run: |
-          sudo chown "$(id -u)" /dev/kvm
-          bash probe/s3/boot.sh ${{ matrix.api }} ${{ matrix.check }} ${{ matrix.image }}
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: always() && matrix.check == 'org'
-        with:
-          name: org-${{ matrix.api }}
-          path: probe/s3/out/shots
-          retention-days: 7
+      - run: bash probe/arm-host.sh '${{ matrix.cpu }}'
