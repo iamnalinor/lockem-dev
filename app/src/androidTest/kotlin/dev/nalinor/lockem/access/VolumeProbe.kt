@@ -66,7 +66,8 @@ class VolumeProbe : Instrumentation() {
             val manager = checkNotNull(targetContext.getSystemService(AccessibilityManager::class.java))
             val service =
                 manager.installedAccessibilityServiceList.single {
-                    it.resolveInfo.serviceInfo.name == VolumeService::class.java.name
+                    val info = it.resolveInfo.serviceInfo
+                    info.packageName == targetContext.packageName && info.name == VolumeService::class.java.name
                 }
             check(service.capabilities == AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS)
             check(service.eventTypes == 0)
