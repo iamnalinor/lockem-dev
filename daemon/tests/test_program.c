@@ -377,10 +377,9 @@ static void recover_without_any_list_says_what_to_do(void) {
 
 /* ---- all at once ---- */
 
-#define TEST(name)                                                                                 \
-    { #name, name }
+#define TEST(name) {.title = #name, .run = name}
 static const struct {
-    const char *name;
+    const char *title;
     void (*run)(void);
 } TESTS[] = {
     TEST(copy_without_the_last_app_is_completed_by_the_chosen_ones),
@@ -450,7 +449,7 @@ int main(int argc, char **argv) {
     }
     for (int i = 0; i < TEST_COUNT; i++) {
         int code = end_of(pids[i]);
-        fprintf(stderr, "- %s: %s\n", TESTS[i].name, code ? "FAILED" : "ok");
+        fprintf(stderr, "- %s: %s\n", TESTS[i].title, code ? "FAILED" : "ok");
         CHECK(code == 0);
     }
     snprintf(command, sizeof command, "rm -rf %s", root);
