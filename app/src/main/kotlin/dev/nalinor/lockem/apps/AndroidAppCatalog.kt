@@ -1,5 +1,6 @@
 package dev.nalinor.lockem.apps
 
+import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -20,6 +21,7 @@ class AndroidAppCatalog(
     context: Context,
 ) : AppCatalog {
     private val app = context.applicationContext
+    internal val packageName: String get() = app.packageName
     private val packages = app.packageManager
     private val entries = MutableStateFlow<List<AppEntry>?>(null)
     override val apps = entries.asStateFlow()
@@ -32,7 +34,9 @@ class AndroidAppCatalog(
                 query {
                     packages
                         .getInstalledApplications(FLAGS)
-                        .filter { it.packageName != app.packageName && it.flags and ApplicationInfo.FLAG_INSTALLED != 0 }
+                        .filter {
+                            it.packageName != app.packageName && it.flags and ApplicationInfo.FLAG_INSTALLED != 0
+                        }
                         .map {
                             val name = it.packageName
                             AppEntry(
@@ -55,6 +59,32 @@ class AndroidAppCatalog(
         withContext(Dispatchers.IO) {
             query { packages.getApplicationInfo(packageName, FLAGS).loadIcon(packages) }
         }
+
+    internal val isOwner: Boolean
+        get() {
+            val policy = app.getSystemService(DevicePolicyManager::class.java)
+            return query { policy?.isDeviceOwnerApp(app.packageName) } == true
+        }
+
+    internal fun launcherVisible(): Boolean? =
+        query {
+            val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
+            packages.queryIntentActivities(main, 0).isNotEmpty()
+        }
+
+    internal fun restoreLauncher(): Boolean =
+        query {
+            if (launcherVisible() == false) {
+                val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
+                val entry = packages.queryIntentActivities(main, PackageManager.MATCH_DISABLED_COMPONENTS).single()
+                packages.setComponentEnabledSetting(
+                    ComponentName(app.packageName, entry.activityInfo.name),
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP,
+                )
+            }
+            launcherVisible()
+        } == true
 
     private fun readRoles(): Set<String>? =
         query {
