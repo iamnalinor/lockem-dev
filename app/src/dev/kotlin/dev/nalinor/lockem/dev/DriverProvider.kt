@@ -79,11 +79,13 @@ class DriverProvider : ContentProvider() {
 
     private suspend fun greet(ready: DaemonConnection.Ready) {
         config()?.let { client.configure(it) }
-        if (ready.mode == heldBy) client.keep(ready.session, held)
         if (!answers) return
+        if (ready.mode == heldBy) client.keep(ready.session, held)
         ready.alone?.let {
-            save("held", ready.held)
+            save("held", held + ready.held)
             client.acknowledge(it.id)
+            // The daemon may have died before the last app, so the return is finished here.
+            unlock()
         }
         arm()
     }
