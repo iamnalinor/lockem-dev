@@ -130,7 +130,7 @@ private val PACKAGE = Regex("[A-Za-z][A-Za-z0-9._]{0,254}")
 internal fun validName(name: String): Boolean = PACKAGE.matches(name)
 
 private fun PersistentLockEngine.switchedFrom(release: RightsRelease): Boolean =
-    now.leaving == Leaving.MODE_CHANGE && settings.mode != null && settings.mode != release.from
+    now.leaving == Leaving.MODE_CHANGE && disk.hasSettings && settings.mode != null && settings.mode != release.from
 
 private fun PersistentLockEngine.unseenGreeting(): Boolean {
     val session = ready ?: return false

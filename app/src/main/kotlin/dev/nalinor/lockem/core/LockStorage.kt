@@ -51,7 +51,8 @@ internal class LockStorage(
                 null
             }
         hasSettings = saved != null
-        choices.value = saved ?: Settings(mode = Mode.FULL.takeIf { platform.isOwner })
+        val values = saved ?: Settings()
+        choices.value = if (values.mode == null && platform.isOwner) values.copy(mode = Mode.FULL) else values
         val disk = loadRecord()
         // A failed return write is authoritative in this process only until another writer commits.
         val next = if (disk == previous) record else disk

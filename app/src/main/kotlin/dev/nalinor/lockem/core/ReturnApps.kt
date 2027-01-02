@@ -39,10 +39,11 @@ private fun PersistentLockEngine.returnTargets(
     source: Mode?,
 ): LockRecord {
     val owner = settings.mode
+    val ownList = hasList && (source == null || owner == source)
     val more =
         when (reason) {
             UnlockReason.BUTTON -> now.strays
-            UnlockReason.COMPUTER -> if (hasList && (source == null || owner == source)) settings.apps.toSet() else emptySet()
+            UnlockReason.COMPUTER -> if (ownList) settings.apps.toSet() else emptySet()
             else -> emptySet()
         }
     val targets = if (owner == null) now else now.withHeld(owner, now.heldByMode[owner].orEmpty() + more)
