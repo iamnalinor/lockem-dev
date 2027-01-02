@@ -14,9 +14,10 @@ import java.io.File
 
 class FileRig(
     private val files: File,
+    initialMode: Mode = Mode.LIGHT,
 ) : LockRig {
     val phone = FakeHider(setOf("app.a", "app.b", "app.c", "app.other"))
-    val daemon = FakeDaemonClient().apply { connect() }
+    val daemon = FakeDaemonClient().apply { connect(hasKeys = true, mode = initialMode) }
     private val catalog =
         FakeAppCatalog(phone.apps.keys.map { AppEntry(it, it, false, Protection.NONE) })
     override val hidden: MutableSet<String> =
@@ -54,7 +55,7 @@ class FileRig(
             val result =
                 engine.store.update {
                     it.copy(
-                        mode = Mode.LIGHT,
+                        mode = initialMode,
                         setupDone = true,
                         lockCombo = ComboText("115c,115c,115c"),
                         unlockCombo = ComboText("114c,114c,114c"),
@@ -62,6 +63,20 @@ class FileRig(
                 }
             check(result == SettingsUpdate.SAVED)
         }
+    }
+
+    override var mode: Mode
+        get() = requireNotNull(engine.store.settings.value.mode)
+        set(value) {
+            runBlocking {
+                check(engine.store.update { it.copy(mode = value) } == SettingsUpdate.SAVED)
+                daemon.connect(hasKeys = true, mode = value)
+            }
+        }
+
+    override fun loseSettings() {
+        files.resolve("settings").delete()
+        files.resolve("settings.old").delete()
     }
 
     override var apps: Set<String>

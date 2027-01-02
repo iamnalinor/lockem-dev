@@ -68,7 +68,7 @@ class RecoveryTest : LogOwner {
                 assertTrue(rig.hidden.isEmpty())
                 assertFalse(status.mustReturn)
                 assertEquals(LockReport.Interrupted, engine.failure.value)
-                assertTrue(engine.dismissFailure(LockReport.Interrupted))
+                assertTrue(engine.dismissReport(LockReport.Interrupted))
                 rig.restart()
                 assertNull(engine.failure.value)
             }

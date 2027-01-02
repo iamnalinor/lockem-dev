@@ -52,7 +52,7 @@ class PersistentLockEngine private constructor(
     override suspend fun setPaused(paused: Boolean): Boolean =
         disk.operation(false) { disk.save(record.copy(status = now.copy(paused = paused))) }
 
-    suspend fun dismissFailure(shown: LockReport): Boolean =
+    override suspend fun dismissReport(shown: LockReport): Boolean =
         disk.operation(false) { record.failure == shown && disk.save(record.copy(failure = null)) }
 
     override suspend fun startTrial(packageName: String): LockReport =
