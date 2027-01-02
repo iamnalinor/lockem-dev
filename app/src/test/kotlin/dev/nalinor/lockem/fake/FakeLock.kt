@@ -44,13 +44,14 @@ class FakeLockEngine(
     override var hasAccess = true
     override var diskWorks = true
     var hideSelf = true
-    var mode = Mode.LIGHT
+    override var mode = Mode.LIGHT
     private var connectedMode = mode
     private val queue = Mutex()
     private var onDisk = Saved(initial, answered = emptyMap())
     private var answered = emptyMap<String, Long>()
     private val pending = mutableMapOf<RequestId, Request>()
     private var endsTrial = false
+    private var hasSettings = true
 
     override fun restart(onDisk: LockStatus?) {
         if (onDisk != null) this.onDisk = Saved(onDisk, answered = emptyMap())
@@ -59,6 +60,11 @@ class FakeLockEngine(
         pending.clear()
         connectedMode = mode
         endsTrial = false
+    }
+
+    override fun loseSettings() {
+        hasSettings = false
+        apps = emptySet()
     }
 
     override suspend fun lock(
@@ -84,8 +90,9 @@ class FakeLockEngine(
     ): LockReport =
         queue.withLock {
             if (request != null && request.id in pending) return@withLock resumeReturn(request)
+            if (isForTheDaemon(reason, request)) return@withLock LockReport.Pending(saved = false)
             val refusal = staleness(request) ?: Refusal.NOT_NOW.takeIf { isNothingToReturn(reason) }
-            if (refusal != null) refuse(refusal, request) else giveBack(reason, request)
+            if (refusal != null) refuse(refusal, request) else giveBack(reason, request).also { settleDamage() }
         }
 
     override suspend fun resumeInterrupted(): LockReport =
@@ -99,38 +106,46 @@ class FakeLockEngine(
         }
 
     override suspend fun adopt(findings: DaemonFindings): LockReport =
-        queue.withLock {
-            val now = status.value
-            connectedMode = findings.mode
-            val known = now.heldByMode[connectedMode].orEmpty()
-            if (!known.containsAll(findings.held)) {
-                val state = if (now.isUnlocked) LockState.LOCKED else now.state
-                move(now.withHeld(connectedMode, known + findings.held).copy(state = state))
-            }
-            val alone = findings.alone
-            if (alone != null) {
-                val request = alone.request
-                if (request.id in pending) return@withLock resumeReturn(request)
-                if (!isAnswered(request.id)) return@withLock giveBack(alone.reason, request)
-                request.answer()
-            }
-            when {
-                endsTrial -> finishTrial()
-                status.value.state == LockState.UNLOCKING -> resumeReturn()
-                pending.isNotEmpty() -> resumeReturn()
-                isAllInView() -> giveBack(UnlockReason.COMBO, null, status.value.lastReport)
-                else -> LockReport.Completed
-            }
+        queue.withLock { accept(findings).also { settleDamage() } }
+
+    private suspend fun accept(findings: DaemonFindings): LockReport {
+        val now = status.value
+        connectedMode = findings.mode
+        val known = now.heldByMode[connectedMode].orEmpty()
+        if (!known.containsAll(findings.held)) {
+            val state = if (now.isUnlocked) LockState.LOCKED else now.state
+            move(now.withHeld(connectedMode, known + findings.held).copy(state = state))
+        }
+        val alone = findings.alone
+        return when {
+            alone == null -> reconcile()
+            alone.request.id in pending -> resumeReturn(alone.request)
+            !isAnswered(alone.request.id) -> giveBack(alone.reason, alone.request)
+            else -> alone.request.answer().let { reconcile() }
+        }
+    }
+
+    private suspend fun reconcile(): LockReport =
+        when {
+            endsTrial -> finishTrial()
+            status.value.state == LockState.UNLOCKING -> resumeReturn()
+            pending.isNotEmpty() -> resumeReturn()
+            isAllInView() -> giveBack(UnlockReason.COMBO, null, status.value.lastReport)
+            else -> LockReport.Completed
         }
 
     override suspend fun setPaused(paused: Boolean): Boolean =
         queue.withLock { change(status.value.copy(paused = paused)) }
+
+    override suspend fun dismissReport(shown: LockReport): Boolean =
+        queue.withLock { status.value.unread == shown && change(status.value.copy(unread = null)) }
 
     override suspend fun startTrial(packageName: String): LockReport =
         queue.withLock {
             val now = status.value
             when {
                 now.leaving != null -> LockReport.Refused(Refusal.LEAVING)
+                now.damaged -> LockReport.Refused(Refusal.DAMAGED)
                 now.mustReturn -> LockReport.Refused(Refusal.NOT_NOW)
                 change(now.copy(trial = packageName)) -> LockReport.Completed
                 else -> LockReport.Refused(Refusal.NOT_SAVED)
@@ -141,9 +156,11 @@ class FakeLockEngine(
 
     override suspend fun leave(purpose: Leaving): LockReport =
         queue.withLock {
+            val now = status.value
+            val release = now.release?.copy(verified = false)
             when {
-                status.value.release != null -> LockReport.Refused(Refusal.LEAVING)
-                !change(status.value.copy(leaving = purpose)) -> LockReport.Refused(Refusal.NOT_SAVED)
+                release != null && purpose != Leaving.RESET -> LockReport.Refused(Refusal.LEAVING)
+                !change(now.copy(leaving = purpose, release = release)) -> LockReport.Refused(Refusal.NOT_SAVED)
                 status.value.trial != null -> finishTrial()
                 status.value.isUnlocked -> LockReport.Completed
                 else -> giveBack(UnlockReason.COMBO, request = null)
@@ -155,7 +172,9 @@ class FakeLockEngine(
             val now = status.value
             val release = now.release
             val switched = now.leaving == Leaving.MODE_CHANGE && release?.verified == true && mode != release.from
-            hasAccess && (release == null || switched) && change(now.copy(leaving = null, release = null))
+            val canCancel = release == null && !now.damaged
+            val after = now.copy(leaving = null, release = null, damaged = false)
+            hasAccess && (canCancel || switched) && change(after)
         }
 
     override suspend fun giveUpRights(
@@ -168,7 +187,8 @@ class FakeLockEngine(
             val allowed = now.leaving != null && (forced || !now.mustReturn)
             if (!allowed) return@withLock false
             val release = RightsRelease(now.release?.from ?: mode)
-            if (!change(now.copy(release = release)) || !step()) return@withLock false
+            val switched = now.leaving == Leaving.MODE_CHANGE && mode != release.from
+            if (!change(now.copy(release = release)) || !(switched || step())) return@withLock false
             val result =
                 if (now.mustReturn) {
                     LockStatus(turn = now.turn + 1, paused = now.paused, leaving = now.leaving)
@@ -195,6 +215,7 @@ class FakeLockEngine(
         val now = status.value
         return when {
             now.leaving != null -> Refusal.LEAVING
+            now.damaged -> Refusal.DAMAGED
             now.paused && now.trial == null -> Refusal.PAUSED
             pending.isNotEmpty() || !canStart(now, reason) -> Refusal.NOT_NOW
             !hasAccess || connectedMode != mode || now.heldByMode.keys.any { it != mode } -> Refusal.NO_ACCESS
@@ -216,6 +237,20 @@ class FakeLockEngine(
         val now = status.value
         val returnsStrays = reason == UnlockReason.BUTTON && now.strays.isNotEmpty()
         return now.isUnlocked && !returnsStrays && reason != UnlockReason.COMPUTER
+    }
+
+    /** The list is lost, so the daemon has to return its own copy. An old id is answered as always. */
+    private fun isForTheDaemon(
+        reason: UnlockReason,
+        request: Request?,
+    ): Boolean = reason == UnlockReason.COMPUTER && !hasSettings && request != null && !isAnswered(request.id)
+
+    /** Nothing is left that the damaged file could have known about, so locking is safe again. */
+    private fun settleDamage() {
+        val now = status.value
+        val isKnown = hasSettings && hasAccess && connectedMode == mode
+        val isQuiet = now.isUnlocked && now.held.isEmpty() && now.leaving == null && now.release == null
+        if (now.damaged && isKnown && isQuiet) change(now.copy(damaged = false))
     }
 
     private fun isAnswered(id: RequestId): Boolean = id.sequence <= (answered[id.daemon] ?: 0L)
@@ -257,6 +292,7 @@ class FakeLockEngine(
                 state = if (trialFailed) LockState.UNLOCKED else LockState.LOCKED,
                 selfHidden = hidesSelf,
                 lastReport = report,
+                unread = if (report == LockReport.Completed) now.unread else report,
             ),
         )
         return report
@@ -359,8 +395,9 @@ class FakeLockEngine(
     }
 
     private fun interrupted(): LockReport {
-        move(status.value.copy(state = LockState.LOCKED, selfHidden = false, lastReport = LockReport.Interrupted))
-        return LockReport.Interrupted
+        val report = LockReport.Interrupted
+        move(status.value.copy(state = LockState.LOCKED, selfHidden = false, lastReport = report, unread = report))
+        return report
     }
 
     private fun isAllInView(): Boolean {
@@ -414,9 +451,9 @@ class FakeSettingsStore(
         val old = settings.value
         val new = change(old)
         val lock = lockStatus()
-        val switches = old.mode != null && new.mode != old.mode
+        val switches = new.mode != old.mode && (old.mode != null || lock.leaving != null)
         val released = lock.leaving == Leaving.MODE_CHANGE && lock.release?.verified == true
-        val frozen = lock.mustReturn || lock.leaving != null
+        val frozen = lock.mustReturn || lock.leaving != null || lock.damaged
         return when {
             switches && (lock.mustReturn || !released) -> SettingsUpdate.MUST_LEAVE_FIRST
             frozen && !new.apps.containsAll(old.apps) -> SettingsUpdate.MUST_RETURN_FIRST

@@ -197,7 +197,7 @@ class SocketDaemonClient(
             when (message.word) {
                 "bye" -> return message.count(expected = 1).text(0)
                 "result" -> message.atLeast(expected = 2).result(session)
-                "trigger" -> channel.send(message.count(expected = 6).trigger())
+                "trigger" -> channel.send(message.count(expected = 6).trigger(session))
                 "key" -> channel.send(message.count(expected = 3).key())
                 "keys" -> keys(session, message.count(expected = 1).flag(0))
                 "held" -> session.left += message.count(expected = 1).packageName(0)
@@ -219,8 +219,9 @@ class SocketDaemonClient(
     }
 
     @Suppress("MagicNumber") // Positions of the fields.
-    private fun Message.trigger() =
+    private fun Message.trigger(session: DaemonSession) =
         DaemonEvent.Trigger(
+            session = session.id,
             id = RequestId(daemon(0), number(1, 1..SEQUENCE_MAX)),
             turn = number(2, 0..Long.MAX_VALUE),
             timeMs = number(3, 0..Long.MAX_VALUE),

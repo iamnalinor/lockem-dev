@@ -88,7 +88,9 @@ class SocketDaemonClientTest : DaemonClientContract() {
             assertEquals(TriggerAction.LOCK, trigger.action)
             rig.disconnect()
             rig.connect()
-            assertEquals(trigger, withTimeout(WAIT_MS) { client.events.first() })
+            val repeated = withTimeout(WAIT_MS) { client.events.first() } as DaemonEvent.Trigger
+            assertEquals(ready.session, repeated.session)
+            assertEquals(trigger.copy(session = ready.session), repeated)
             client.acknowledge(trigger.id)
             client.arm(ready.session, turn = 8, ComboTarget.LOCK)
             assertTrue(rig.fires(TriggerAction.LOCK, TriggerCause.COMBO))
