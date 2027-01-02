@@ -558,9 +558,18 @@ class ButtonPositionResolverTest {
 
         val nothing3a = resolver.resolve(DeviceInfo("Nothing", "Nothing", "Phone (3a)", "Asteroids", 2392))
         val n3aAnchored = assertInstanceOf(ButtonLayout.Anchored::class.java, nothing3a)
+        assertEquals(ButtonLayoutSource.MANUFACTURER_LAYOUT, n3aAnchored.source)
         assertEquals(ButtonSide.RIGHT, n3aAnchored.power.side)
-        assertEquals(ButtonSide.RIGHT, n3aAnchored.volumeUp.side)
-        assertTrue(n3aAnchored.volumeDown.yPx < n3aAnchored.power.yPx)
+        assertEquals(ButtonSide.LEFT, n3aAnchored.volumeUp.side)
+        assertEquals(ButtonSide.LEFT, n3aAnchored.volumeDown.side)
+        assertTrue(n3aAnchored.volumeUp.yPx < n3aAnchored.volumeDown.yPx)
+
+        val nothing3aPro = resolver.resolve(DeviceInfo("Nothing", "Nothing", "A059", "asteroids", 2392))
+        val n3aProAnchored = assertInstanceOf(ButtonLayout.Anchored::class.java, nothing3aPro)
+        assertEquals(ButtonLayoutSource.MANUFACTURER_LAYOUT, n3aProAnchored.source)
+        assertEquals(ButtonSide.RIGHT, n3aProAnchored.power.side)
+        assertEquals(ButtonSide.LEFT, n3aProAnchored.volumeUp.side)
+        assertEquals(ButtonSide.LEFT, n3aProAnchored.volumeDown.side)
     }
 
     @Test
@@ -612,5 +621,121 @@ class ButtonPositionResolverTest {
         assertEquals(1050, anchored.volumeUp.yPx)
         assertEquals(1220, anchored.volumeDown.yPx)
         assertTrue(anchored.power.yPx < anchored.volumeUp.yPx)
+    }
+
+    @Test
+    fun knownManufacturerProfilesIncludeVerifiableSourceUrls() {
+        val sampleDevices =
+            listOf(
+                DeviceInfo("Google", "google", "Pixel 7", "panther", 2400),
+                DeviceInfo("samsung", "samsung", "SM-S921B", "e1s", 2340),
+                DeviceInfo("samsung", "samsung", "SM-N975F", "d2s", 3040),
+                DeviceInfo("samsung", "samsung", "SM-G973F", "beyond1", 3040),
+                DeviceInfo("Nothing", "Nothing", "A065", "Pong", 2412),
+                DeviceInfo("Nothing", "Nothing", "Phone (3a)", "Asteroids", 2392),
+                DeviceInfo("OnePlus", "OnePlus", "OnePlus 10 Pro", "OP515BL1", 3216),
+                DeviceInfo("OnePlus", "OnePlus", "OnePlus 12", "OP5929L1", 3168),
+                DeviceInfo("Xiaomi", "Xiaomi", "24031PN0DC", "aurora", 3200),
+                DeviceInfo("motorola", "motorola", "motorola edge 50 pro", "eqs", 2712),
+                DeviceInfo("Sony", "Sony", "XQ-EC54", "pdx245", 2340),
+            )
+        sampleDevices.forEach { device ->
+            val rule = DefaultButtonCatalog.resolveManufacturerRule(device)
+            val known = assertInstanceOf(ManufacturerRule.Known::class.java, rule)
+            assertTrue(
+                known.profile.source.contains("https://"),
+                "Expected verifiable URL in source for ${device.model}, got: ${known.profile.source}",
+            )
+        }
+    }
+
+    @Test
+    fun audioPanelPreferenceDoesNotOverrideKnownHardwareSide() {
+        val nothingPhone2 = DeviceInfo("Nothing", "Nothing", "A065", "Pong", 2412)
+        val tier3Split = resolver.resolve(nothingPhone2, SystemButtonReadings(volumeOnLeftSide = false))
+        val splitAnchored = assertInstanceOf(ButtonLayout.Anchored::class.java, tier3Split)
+        assertEquals(ButtonSide.RIGHT, splitAnchored.power.side)
+        assertEquals(ButtonSide.LEFT, splitAnchored.volumeUp.side)
+        assertEquals(ButtonSide.LEFT, splitAnchored.volumeDown.side)
+
+        val tier2Split =
+            resolver.resolve(
+                nothingPhone2,
+                SystemButtonReadings(
+                    powerYPx = 1100,
+                    volumeUpYPx = 760,
+                    volumeDownYPx = 940,
+                    volumeOnLeftSide = false,
+                ),
+            )
+        val tier2Anchored = assertInstanceOf(ButtonLayout.Anchored::class.java, tier2Split)
+        assertEquals(ButtonLayoutSource.SYSTEM_RESOURCES, tier2Anchored.source)
+        assertEquals(ButtonSide.RIGHT, tier2Anchored.power.side)
+        assertEquals(ButtonSide.LEFT, tier2Anchored.volumeUp.side)
+        assertEquals(ButtonSide.LEFT, tier2Anchored.volumeDown.side)
+
+        val galaxyS24 = DeviceInfo("samsung", "samsung", "SM-S921B", "e1s", 2340)
+        val tier3Right = resolver.resolve(galaxyS24, SystemButtonReadings(volumeOnLeftSide = true))
+        val rightAnchored = assertInstanceOf(ButtonLayout.Anchored::class.java, tier3Right)
+        assertEquals(ButtonSide.RIGHT, rightAnchored.power.side)
+        assertEquals(ButtonSide.RIGHT, rightAnchored.volumeUp.side)
+        assertEquals(ButtonSide.RIGHT, rightAnchored.volumeDown.side)
+    }
+
+    @Test
+    fun tabletsAndPadsReturnNeutralAmbiguous() {
+        val tablets =
+            listOf(
+                DeviceInfo("Google", "google", "Pixel Tablet", "tangorpro", 1600),
+                DeviceInfo("Xiaomi", "Xiaomi", "Xiaomi Pad 6", "pipa", 1800),
+                DeviceInfo("samsung", "samsung", "Galaxy Tab S9", "gts9", 1600),
+            )
+        tablets.forEach { tablet ->
+            assertEquals(
+                ButtonLayout.Neutral(NeutralReason.AMBIGUOUS_ORDER_OR_SIDE),
+                resolver.resolve(tablet),
+                "Expected neutral ambiguous layout for tablet ${tablet.model}",
+            )
+        }
+    }
+
+    @Test
+    fun tinyScreenHeightsReturnInvalidScreenHeightWithoutThrowing() {
+        val tinyDevices =
+            listOf(
+                DeviceInfo("Google", "google", "Pixel 9a", "tegu", 5),
+                DeviceInfo("Google", "google", "Pixel 7", "panther", 5),
+                DeviceInfo("samsung", "samsung", "SM-S921B", "e1s", 5),
+                DeviceInfo("samsung", "samsung", "SM-S921B", "e1s", 99),
+            )
+        tinyDevices.forEach { device ->
+            assertEquals(
+                ButtonLayout.Neutral(NeutralReason.INVALID_SCREEN_HEIGHT),
+                resolver.resolve(device),
+                "Expected INVALID_SCREEN_HEIGHT for height=${device.screenHeightPx}",
+            )
+        }
+    }
+
+    @Test
+    fun clampingThatSqueezesVolumeRockerNearEdgeReturnsNeutral() {
+        val galaxyS24 = DeviceInfo("samsung", "samsung", "SM-S921B", "e1s", 2340)
+        assertEquals(
+            ButtonLayout.Neutral(NeutralReason.INCONSISTENT_SYSTEM_VALUES),
+            resolver.resolve(galaxyS24, SystemButtonReadings(powerYPx = 150)),
+        )
+
+        val pixel7 = DeviceInfo("Google", "google", "Pixel 7", "panther", 2400)
+        assertEquals(
+            ButtonLayout.Neutral(NeutralReason.INCONSISTENT_SYSTEM_VALUES),
+            resolver.resolve(pixel7, SystemButtonReadings(powerYPx = 2250)),
+        )
+
+        // Mild clamping that shifts volumeUp by less than one rocker span still yields a valid layout.
+        val mildClamp = resolver.resolve(galaxyS24, SystemButtonReadings(powerYPx = 400))
+        val anchored = assertInstanceOf(ButtonLayout.Anchored::class.java, mildClamp)
+        assertEquals(400, anchored.power.yPx)
+        assertTrue(anchored.volumeUp.yPx < anchored.volumeDown.yPx)
+        assertTrue(anchored.volumeDown.yPx < anchored.power.yPx)
     }
 }
