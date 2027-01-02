@@ -15,15 +15,16 @@ import dev.nalinor.lockem.daemon.DaemonStarter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-/** Everything about ADB in one process. [scope] lives as long as the process. */
+/** Everything about ADB in one process. [context] and [scope] are the application's. */
 class AdbAccess(
-    private val context: Context,
+    context: Context,
     originals: OriginalValues,
     client: DaemonClient,
-    private val scope: CoroutineScope,
+    internal val scope: CoroutineScope,
     /** The mode that needs ADB now: Full, Light or null. */
     mode: () -> Mode?,
 ) {
+    private val networks = context.getSystemService(ConnectivityManager::class.java)
     private val phone = AndroidAdbPhone(context, context.getString(R.string.system_name))
     val link: AdbLink =
         WirelessAdb(phone, originals, context.packageName)
@@ -36,7 +37,7 @@ class AdbAccess(
         current = this
         scope.launch { keeper.run() }
         var isNew = !phone.hasWifi
-        context.getSystemService(ConnectivityManager::class.java).registerNetworkCallback(
+        networks.registerNetworkCallback(
             wifi(),
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {

@@ -9,10 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import dev.nalinor.lockem.daemon.AccessProblem
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
@@ -20,13 +17,13 @@ import kotlinx.coroutines.launch
  * job until there is Wi-Fi, and keeps the process awake while the job runs.
  */
 class AccessJob : JobService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var work: Job? = null
 
     override fun onStartJob(parameters: JobParameters): Boolean {
-        val keeper = AdbAccess.current?.keeper ?: return false
+        val access = AdbAccess.current ?: return false
+        val keeper = access.keeper
         work =
-            scope.launch {
+            access.scope.launch {
                 keeper.settle()
                 // Other reasons need the person: trying again would only show them Android's question.
                 jobFinished(parameters, keeper.problem.value in PASSING)

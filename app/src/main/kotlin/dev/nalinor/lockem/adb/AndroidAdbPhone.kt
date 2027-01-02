@@ -12,6 +12,7 @@ import io.github.muntashirakon.adb.AdbAuthenticationFailedException
 import io.github.muntashirakon.adb.AdbConnection
 import io.github.muntashirakon.adb.AdbPairingRequiredException
 import io.github.muntashirakon.adb.PairingConnectionCtx
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -161,7 +162,9 @@ private class LibAdbWire(
     override fun close() = connection.close()
 }
 
-private val threads = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+private val threads = threadsOn()
+
+private fun threadsOn(io: CoroutineDispatcher = Dispatchers.IO) = CoroutineScope(SupervisorJob() + io)
 
 /**
  * Runs code of the library, which does not listen to cancellation. When time is up or the caller is

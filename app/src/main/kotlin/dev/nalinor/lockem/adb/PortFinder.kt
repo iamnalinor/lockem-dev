@@ -3,6 +3,7 @@ package dev.nalinor.lockem.adb
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.awaitClose
@@ -23,6 +24,7 @@ import kotlin.coroutines.resume
 /** Looks for the ports of wireless debugging in what this phone announces to the network. */
 internal class PortFinder(
     context: Context,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val manager = context.getSystemService(NsdManager::class.java)
 
@@ -48,7 +50,7 @@ internal class PortFinder(
                     awaitCancellation()
                 }
             }
-        }.flowOn(Dispatchers.IO)
+        }.flowOn(io)
 
     private fun announced(service: String): Flow<NsdServiceInfo> =
         callbackFlow {
