@@ -118,7 +118,7 @@ class FakeDaemonClient :
         sequence += 1
         val trigger =
             DaemonEvent.Trigger(
-                session = 0,
+                session = lastSession,
                 id = RequestId(daemon, sequence),
                 turn = turn,
                 timeMs = sequence,
@@ -129,9 +129,9 @@ class FakeDaemonClient :
         return trigger
     }
 
-    /** What the daemon does while there is no answer to [trigger]. */
+    /** What the daemon does while there is no answer to [trigger], also in a later session. */
     fun repeat(trigger: DaemonEvent.Trigger) {
-        channel.trySend(trigger)
+        channel.trySend(trigger.copy(session = lastSession))
     }
 
     fun press(change: KeyChange) {
