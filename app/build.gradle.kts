@@ -13,8 +13,6 @@ android {
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }
-    // The debug build type is off, so the tests run against dev.
-    testBuildType = "dev"
 
     defaultConfig {
         applicationId = "dev.nalinor.lockem"

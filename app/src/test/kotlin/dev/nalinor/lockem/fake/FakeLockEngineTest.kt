@@ -1,7 +1,9 @@
 package dev.nalinor.lockem.fake
 
+import dev.nalinor.lockem.contract.LockEngineContract
 import dev.nalinor.lockem.core.AloneUnlock
 import dev.nalinor.lockem.core.DaemonFindings
+import dev.nalinor.lockem.core.Leaving
 import dev.nalinor.lockem.core.LockReason
 import dev.nalinor.lockem.core.LockReport
 import dev.nalinor.lockem.core.LockState
@@ -22,7 +24,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /** The screens are tested against this fake, so it must refuse what the real engine refuses. */
-class FakeLockEngineTest {
+class FakeLockEngineTest : LockEngineContract() {
+    override val rig = FakeLockEngine()
     private val engine = FakeLockEngine(apps = setOf(A, B))
     private val status get() = engine.status.value
 
@@ -77,8 +80,8 @@ class FakeLockEngineTest {
     fun daemonThatActedAloneWinsOverInterruptedLocking() =
         runBlocking {
             engine.status.value = LockStatus(state = LockState.LOCKING, held = setOf(A))
-            engine.resumeInterrupted()
-            assertEquals(LockState.LOCKING, status.state)
+            assertEquals(LockReport.Interrupted, engine.resumeInterrupted())
+            assertEquals(LockState.LOCKED, status.state)
             var answers = 0
             val alone = AloneUnlock(UnlockReason.BOOT_KEY, Request(ID, turn = null) { answers++ })
             engine.adopt(DaemonFindings(held = setOf(B), alone = alone))
@@ -102,7 +105,7 @@ class FakeLockEngineTest {
         runBlocking {
             engine.lock(LockReason.COMBO)
             engine.hasAccess = false
-            assertEquals(LockReport.Pending, engine.unlock(UnlockReason.COMBO))
+            assertEquals(LockReport.Pending(saved = true), engine.unlock(UnlockReason.COMBO))
             assertTrue(status.waitingForAccess)
             assertEquals(LockReport.Refused(Refusal.NOT_NOW), engine.lock(LockReason.COMBO))
             engine.hasAccess = true
@@ -153,7 +156,7 @@ class FakeLockEngineTest {
             engine.startTrial(C)
             engine.lock(LockReason.COMBO)
             engine.hasAccess = false
-            assertEquals(LockReport.Pending, engine.endTrial())
+            assertEquals(LockReport.Pending(saved = true), engine.endTrial())
             assertEquals(C, status.trial)
             engine.hasAccess = true
             engine.adopt(DaemonFindings(held = setOf(C), alone = null))
@@ -168,12 +171,15 @@ class FakeLockEngineTest {
             engine.lock(LockReason.BUTTON)
             assertEquals(emptySet<String>(), status.held)
             assertEquals(SettingsUpdate.MUST_RETURN_FIRST, store.update { it.copy(apps = listOf(A)) })
-            assertEquals(SettingsUpdate.MUST_RETURN_FIRST, store.update { it.copy(mode = Mode.FULL) })
+            assertEquals(SettingsUpdate.MUST_LEAVE_FIRST, store.update { it.copy(mode = Mode.FULL) })
             assertEquals(SettingsUpdate.SAVED, store.update { it.copy(apps = it.apps + C) })
             assertEquals(SettingsUpdate.SAVED, store.forgetGone(A))
             assertEquals(listOf(B, C), store.settings.value.apps)
             engine.unlock(UnlockReason.BUTTON)
             assertEquals(SettingsUpdate.SAVED, store.update { it.copy(apps = listOf(C)) })
+            assertEquals(SettingsUpdate.MUST_LEAVE_FIRST, store.update { it.copy(mode = Mode.FULL) })
+            engine.leave(Leaving.MODE_CHANGE)
+            assertEquals(SettingsUpdate.SAVED, store.update { it.copy(mode = Mode.FULL) })
         }
 
     @Test

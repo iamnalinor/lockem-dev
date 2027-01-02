@@ -1,5 +1,7 @@
 package dev.nalinor.lockem.daemon
 
+import java.io.IOException
+
 data class ShellResult(
     val exitCode: Int,
     val output: String,
@@ -8,11 +10,16 @@ data class ShellResult(
     override fun toString(): String = "ShellResult($exitCode)"
 }
 
+/** The connection is gone in the middle of a command, which may have run. */
+class ShellLost(
+    cause: Throwable? = null,
+) : IOException(cause)
+
 /** Commands with the rights of ADB or root. */
 interface PrivilegedShell {
     /**
      * Every element reaches the command as one argument: the implementation does the quoting. Throws
-     * [java.io.IOException] when the connection is lost; the command may have run.
+     * [ShellLost] when the connection is lost.
      */
     suspend fun run(command: List<String>): ShellResult
 }

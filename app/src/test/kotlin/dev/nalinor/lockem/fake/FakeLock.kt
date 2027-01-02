@@ -1,6 +1,9 @@
 package dev.nalinor.lockem.fake
 
+import dev.nalinor.lockem.apps.Protection
+import dev.nalinor.lockem.contract.LockRig
 import dev.nalinor.lockem.core.DaemonFindings
+import dev.nalinor.lockem.core.Leaving
 import dev.nalinor.lockem.core.LockEngine
 import dev.nalinor.lockem.core.LockReason
 import dev.nalinor.lockem.core.LockReport
@@ -26,17 +29,39 @@ import kotlinx.coroutines.flow.update
  */
 class FakeLockEngine(
     initial: LockStatus = LockStatus(),
-    var apps: Set<String> = emptySet(),
-) : LockEngine {
+    override var apps: Set<String> = emptySet(),
+) : LockEngine,
+    LockRig {
     override val status = MutableStateFlow(initial)
+    override val engine get() = this
+    override val hidden = mutableSetOf<String>()
+    override val protection = mutableMapOf<String, Protection>()
+    override var diskWorks = true
 
     /** Apps that refuse to hide or to come back. */
-    val failures = mutableMapOf<String, HideResult>()
-    var hasAccess = true
+    override val failures = mutableMapOf<String, HideResult>()
+    override var hasAccess = true
     var hideSelf = true
     private var accepted: RequestId? = null
     private var hidesSelf = false
     private var endsTrial = false
+
+    override fun restart(onDisk: LockStatus?) {
+        if (onDisk != null) status.value = onDisk
+    }
+
+    override suspend fun leave(purpose: Leaving): LockReport = unlock(UnlockReason.BUTTON)
+
+    override suspend fun stay(): Boolean = true
+
+    override suspend fun giveUpRights(
+        force: Boolean,
+        step: suspend () -> Boolean,
+    ): Boolean {
+        if (status.value.mustReturn && !force) return false
+        move { LockStatus(paused = it.paused, turn = it.turn) }
+        return step()
+    }
 
     override suspend fun lock(
         reason: LockReason,
@@ -86,7 +111,7 @@ class FakeLockEngine(
         }
         val alone = findings.alone
         if (alone != null && alone.request.id != accepted) return unlock(alone.reason, alone.request)
-        alone?.request?.onAccepted?.invoke()
+        alone?.request?.answer?.invoke()
         return when {
             endsTrial -> endTrial()
             status.value.state == LockState.LOCKING -> finishLock()
@@ -111,10 +136,6 @@ class FakeLockEngine(
         endsTrial = report != LockReport.Completed
         if (!endsTrial) status.update { it.copy(trial = null) }
         return report
-    }
-
-    override suspend fun abandon() {
-        move { LockStatus(paused = it.paused, turn = it.turn) }
     }
 
     private fun lockRefusal(reason: LockReason): Refusal? {
@@ -147,20 +168,21 @@ class FakeLockEngine(
         refusal: Refusal,
         request: Request?,
     ): LockReport {
-        request?.onAccepted?.invoke()
+        request?.answer?.invoke()
         return LockReport.Refused(refusal)
     }
 
     private suspend fun accept(request: Request?) {
         if (request == null) return
         accepted = request.id
-        request.onAccepted()
+        request.answer()
     }
 
     private fun finishLock(): LockReport {
         val now = status.value
         val gone = now.held.filterTo(mutableSetOf()) { failures[it] == HideResult.Gone }
         val failed = failures.filterKeys { it in now.held && it !in gone }
+        hidden += now.held - failures.keys
         val report = if (failed.isEmpty()) LockReport.Completed else LockReport.Partial(failed)
         val trialFailed = now.trial != null && failed[now.trial].isUnchanged
         move {
@@ -176,10 +198,12 @@ class FakeLockEngine(
 
     private fun finishUnlock(): LockReport {
         if (!hasAccess) {
-            status.update { it.copy(waitingForAccess = true, lastReport = LockReport.Pending) }
-            return LockReport.Pending
+            val report = LockReport.Pending(saved = true)
+            status.update { it.copy(waitingForAccess = true, lastReport = report) }
+            return report
         }
         val failed = failures.filter { (app, result) -> app in status.value.held && result != HideResult.Gone }
+        hidden -= status.value.held - failed.keys
         val report = if (failed.isEmpty()) LockReport.Completed else LockReport.Partial(failed)
         move {
             it.copy(

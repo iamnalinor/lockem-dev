@@ -3,6 +3,7 @@
 #include "combo.h"
 #include "pkgname.h"
 #include "test.h"
+#include <signal.h>
 #include <string.h>
 
 _Static_assert(PROTO_COMBO_MAX == COMBO_TEXT_MAX, "a stored combo fits a message");
@@ -46,7 +47,7 @@ static void test_longest_lines_fit(void) {
     CHECK(pkg_valid(package_max));
     check_fits((const char *const[]){MSG_RESULT, ID_MAX, RESULT_UNKNOWN, text_max, NULL});
     check_fits((const char *const[]){MSG_CONFIG, LONG_MAX_TEXT, combo_max, combo_max, "1",
-                                     AUTO_FIVE_MINUTES_OFF, NULL});
+                                     AUTO_FIVE_MINUTES_OFF, "1000", NULL});
     check_fits((const char *const[]){MSG_TRIGGER, DAEMON, ID_MAX, LONG_MAX_TEXT, LONG_MAX_TEXT,
                                      TARGET_UNLOCK, CAUSE_COMPUTER, NULL});
     check_fits((const char *const[]){MSG_HELLO, INT_MAX_TEXT, INT_MAX_TEXT, MODE_LIGHT,
@@ -55,11 +56,28 @@ static void test_longest_lines_fit(void) {
     CHECK(sizeof DAEMON == PROTO_DAEMON_MAX);
 }
 
+static void test_package_grammar(void) {
+    static const char *const good[] = {"a", "android", "com.example", "com.a_b.C9", "A.1"};
+    static const char *const bad[] = {"",      "9a",    ".a",        "_a",  "-a",
+                                      "com-a", "com a", "a\n",       "a\r", "a\t",
+                                      "com/a", "a\x7f", "a\xc3\xa9", " a",  "a "};
+    static char too_long[PROTO_PACKAGE_MAX + 1];
+    fill(too_long, sizeof too_long, 'a');
+    for (size_t i = 0; i < sizeof good / sizeof good[0]; i++) CHECK(pkg_valid(good[i]));
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) CHECK(!pkg_valid(bad[i]));
+    CHECK(!pkg_valid(too_long));
+}
+
 static void test_words_follow_the_grammar(void) {
-    static const char *const words[] = {MSG_HELD,   MSG_HELLO, MSG_ALONE, MSG_READY, MSG_TRIGGER,
-                                        MSG_RESULT, MSG_STAY,  MSG_KEY,   MSG_KEYS,  MSG_LOG,
-                                        MSG_CONFIG, MSG_ARM,   MSG_ACK,   MSG_HIDE,  MSG_SHOW,
-                                        MSG_DO,     MSG_FEED,  MSG_BYE,   STATE_END};
+    static const char *const words[] = {
+        MSG_HELD,          MSG_HELLO,       MSG_ALONE,          MSG_READY,
+        MSG_TRIGGER,       MSG_RESULT,      MSG_STAY,           MSG_KEY,
+        MSG_KEYS,          MSG_LOG,         MSG_CONFIG,         MSG_ARM,
+        MSG_ACK,           MSG_HIDE,        MSG_SHOW,           MSG_DO,
+        MSG_FEED,          MSG_BYE,         MSG_CHOSEN,         STATE_END,
+        LOG_STARTED,       LOG_ACTED_ALONE, LOG_COURIER_FAILED, LOG_GRAB_FAILED,
+        LOG_HELD_OVERFLOW, LOG_PM_TIMEOUT,  LOG_STATE_DAMAGED,  LOG_STATE_NOT_SAVED,
+        LOG_UNTRUSTED};
     enum { COUNT = sizeof words / sizeof words[0] };
     for (int i = 0; i < COUNT; i++) {
         size_t length = strlen(words[i]);
@@ -99,6 +117,7 @@ static void test_frozen_lines(void) {
         {"ack " DAEMON " 3", MSG_ACK " " DAEMON " 3"},
         {"show 4 com.example", MSG_SHOW " 4 com.example"},
         {"bye replaced", MSG_BYE " " BYE_REPLACED},
+        {"bye busy", MSG_BYE " " BYE_BUSY},
         {"bye upgrade", MSG_BYE " " BYE_UPGRADE},
         {"bye mode", MSG_BYE " " BYE_MODE},
         {"bye reset", MSG_BYE " " BYE_RESET},
@@ -109,10 +128,17 @@ static void test_frozen_lines(void) {
         CHECK_STREQ(lines[i].actual, lines[i].expected);
 }
 
+static void test_frozen_signals(void) {
+    CHECK(SIGNAL_CONNECT == SIGUSR1);
+    CHECK(SIGNAL_RECOVER == SIGUSR2);
+}
+
 int main(void) {
     RUN(test_longest_lines_fit);
     RUN(test_words_follow_the_grammar);
+    RUN(test_package_grammar);
     RUN(test_frozen_lines);
+    RUN(test_frozen_signals);
     TEST_SUMMARY();
     return TEST_EXIT();
 }

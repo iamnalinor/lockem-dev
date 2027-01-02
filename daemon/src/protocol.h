@@ -20,13 +20,16 @@
    breaks its grammar or range, or a line longer than PROTO_LINE_MAX ends the session with
    `bye protocol`. It never changes what is held.
 
+   `package` is stricter than Android's own rule only in the first character, which is always a
+   letter there too, except for a name that starts with a dot. Such an app cannot be chosen.
+
    `text` is Android's own answer. The sender replaces every control byte and every broken UTF-8
    sequence with a space and cuts it to PROTO_TEXT_MAX - 1 bytes at the edge of a character. The
    receiver does the same again instead of ending the session. An empty text is left out.
 
    Ranges: protocol and version code 0..2147483647, revision, turn and ms 0..9223372036854775807,
-   id and sequence 1..4294967295, count 0..PROTO_HELD_LIMIT, code -999999..999999, the only number
-   that may have a minus. */
+   id, sequence and unix seconds 1..4294967295, count 0..PROTO_HELD_LIMIT, the number of apps in
+   `config` 0..PROTO_HELD_MAX, code -999999..999999, the only number that may have a minus. */
 
 /* Raised when the meaning of a message changes. Messages marked "frozen" never change: after an
    update the new app uses them to get the apps back from the old daemon. */
@@ -43,12 +46,14 @@
 
 /* Nothing new is hidden when more apps than this would be held. */
 #define PROTO_HELD_MAX 1000
-/* What the daemon can hold: its own list and the app's, both full and with nothing in common.
-   Returning never depends on the count. */
+/* What the daemon can hold: its own list and the app's, both full and with nothing in common. When
+   it is full, a new app is not added, and nothing that is held is dropped: `held` is ignored with
+   `log held-overflow`, `hide` answers failed. The session goes on, and `show` works for any app,
+   listed or not, so returning never depends on the count. */
 #define PROTO_HELD_LIMIT (2 * PROTO_HELD_MAX)
 
-/* Both ways. From the daemon: an app it still has to return. From the app: an app to remember, sent
-   for every held app after `ready` and before `arm`. It only adds. An app leaves the daemon's list
+/* Both ways. From the daemon: an app it still has to return. From the app, not in full mode: an app
+   to remember, sent for every held app before `arm`. It only adds. An app leaves the daemon's list
    when `show` ends with ok or gone, or `hide` with gone, and in no other way. */
 #define MSG_HELD "held" /* frozen: held <package> */
 
@@ -56,27 +61,36 @@
 /* frozen: hello <protocol> <version code> <mode> <start reason> <daemon> */
 #define MSG_HELLO "hello"
 /* frozen: alone <daemon> <sequence> <cause>: the daemon began to return the apps by itself. What it
-   could not return is in `held`. Repeated in every greeting until the app answers `ack`. */
+   could not return is in `held`. Repeated in every greeting until the app answers `ack`. It takes
+   the next sequence of its own: the app may have answered the trigger before and must still not
+   miss this. */
 #define MSG_ALONE "alone"
 #define MSG_READY "ready" /* frozen: ready <config revision> <has keys 0|1> */
 /* frozen: trigger <daemon> <sequence> <turn> <ms> <lock|unlock> <cause>. The turn comes from the
    last `arm`, ms is CLOCK_MONOTONIC. Repeated unchanged until the app answers `ack`. */
 #define MSG_TRIGGER "trigger"
 #define MSG_RESULT "result" /* frozen: result <id> <ok|gone|failed|unknown> [text] */
-#define MSG_STAY "stay" /* frozen: stay <count>: refused to leave, so many apps are still held */
+/* frozen: stay <count>: refused to leave. Comes after held for every app that is left. */
+#define MSG_STAY "stay"
 #define MSG_KEY "key"   /* key <ms> <114|115|116> <1 down|0 up> */
 #define MSG_KEYS "keys" /* keys <0|1>: the phone's keys disappeared or came back */
-#define MSG_LOG "log"   /* log <unix seconds> <i|w|e> <event> <code> */
+#define MSG_LOG "log"   /* log <unix seconds> <i|w|e> <event> <code>, event is LOG_* */
 
 /* App to daemon. The app answers the greeting with its own frozen `hello <protocol> <version
-   code>`, then config, held for every app, arm. */
-/* config <revision> <lock combo> <unlock combo> <vibrate 0|1> <auto> */
+   code>`. Then, to a daemon of the same protocol and mode: config with its apps, held for every
+   app, arm. To any other daemon only held for every app and arm, so no settings. */
+/* config <revision> <lock combo> <unlock combo> <vibrate 0|1> <auto> <number of apps>, and right
+   after it exactly so many `chosen`. The daemon takes all of it at once or nothing. The apps are
+   the chosen ones in light and root, for START_COMPUTER. In full there are none. */
 #define MSG_CONFIG "config"
-#define MSG_ARM "arm" /* frozen: arm <turn> <none|lock|unlock|both> */
+#define MSG_CHOSEN "chosen" /* chosen <package> */
+#define MSG_ARM "arm"       /* frozen: arm <turn> <none|lock|unlock|both> */
 /* frozen: ack <daemon> <sequence>, for a trigger or for alone. The app has taken over: the new
    state is on its disk, or the request is refused for good. A repeat is acknowledged again. */
 #define MSG_ACK "ack"
-#define MSG_HIDE "hide" /* hide <id> <package> */
+/* hide <id> <package>: failed before the first `arm` of the session and while `alone` waits for its
+   `ack`, so an app the daemon has just returned is not hidden by an old command */
+#define MSG_HIDE "hide"
 #define MSG_SHOW "show" /* frozen: show <id> <package> */
 #define MSG_DO "do"     /* do <id> <action>: a fixed list, filled in by step 16 */
 #define MSG_FEED "feed" /* feed <off|watch|grab>: grab is repeated to keep it */
@@ -90,7 +104,7 @@
 
 #define START_APP "app"           /* started by Lockem */
 #define START_BOOT "boot"         /* started by the root manager's boot script */
-#define START_COMPUTER "computer" /* started by the recovery command: return everything */
+#define START_COMPUTER "computer" /* started by the recovery command */
 
 #define TARGET_NONE "none"
 #define TARGET_LOCK "lock"
@@ -109,6 +123,10 @@
 #define AUTO_SCREEN_OFF "screen-off"
 #define AUTO_FIVE_MINUTES_OFF "five-minutes-off"
 
+/* `trigger ... unlock computer` and, without an answer, `alone` with this cause return what is held
+   and every chosen app, whoever disabled it. Nothing else is looked for or enabled. Every other
+   cause returns only what is held. */
+
 /* ok: Android confirms the new state. gone: the app is not installed. failed: Android refused and
    confirms that nothing changed. unknown: anything else, so the app stays held. */
 #define RESULT_OK "ok"
@@ -120,10 +138,11 @@
 #define FEED_WATCH "watch"
 #define FEED_GRAB "grab"
 
-#define BYE_REPLACED "replaced" /* a newer session of the same daemon took over */
-#define BYE_UPGRADE "upgrade"   /* a daemon of the app's version is about to start */
-/* Return what is held, then answer `bye mode` and exit. If an app did not come back, answer `stay`
-   and keep working. */
+#define BYE_REPLACED "replaced" /* a newer session of the same mode took over */
+#define BYE_BUSY "busy"       /* a daemon of another mode still returns its apps, try again later */
+#define BYE_UPGRADE "upgrade" /* a daemon of the app's version is about to start */
+/* To a daemon that is not wanted any more: return what is held, then answer `bye mode` and exit. If
+   an app did not come back, answer held for each, then `stay`, and keep working. */
 #define BYE_MODE "mode"
 /* The same, and delete the daemon's files before the answer. */
 #define BYE_RESET "reset"
@@ -131,6 +150,16 @@
    Full and Root, and in the reset of Light. */
 #define BYE_RESET_FORCE "reset-force"
 #define BYE_PROTOCOL "protocol" /* the other side broke the rules above */
+
+#define LOG_STARTED "started"
+#define LOG_ACTED_ALONE "acted-alone"
+#define LOG_COURIER_FAILED "courier-failed"
+#define LOG_GRAB_FAILED "grab-failed"
+#define LOG_HELD_OVERFLOW "held-overflow"
+#define LOG_PM_TIMEOUT "pm-timeout"
+#define LOG_STATE_DAMAGED "state-damaged"
+#define LOG_STATE_NOT_SAVED "state-not-saved"
+#define LOG_UNTRUSTED "untrusted"
 
 /* Every trigger resets the target to none until the app arms it again. An abandoned lock trigger
    restores the target it came from. */
@@ -167,6 +196,12 @@
 #define EXIT_FAILED 1    /* anything without a code of its own */
 #define EXIT_USAGE 2     /* wrong arguments */
 #define EXIT_UNTRUSTED 3 /* no pinned certificate, or the installed app has another one */
+#define EXIT_NOT_ALL 4   /* recover: some apps did not come back, their names are printed */
+#define EXIT_NO_LIST 5   /* recover: neither Lockem nor the daemon has a list of apps */
+
+/* Signals for a running daemon. They mean the same in every version, like frozen messages. */
+#define SIGNAL_CONNECT SIGUSR1 /* call the app now */
+#define SIGNAL_RECOVER SIGUSR2 /* the recovery command was run: trigger unlock computer */
 
 /* The daemon's files, %s is the package name. Only shell or root can open the directories. */
 #define SHELL_DIR "/data/local/tmp/.lockem-%s"
@@ -175,7 +210,10 @@
 #define FILE_SIGNER "signer"       /* SHA-256 of the trusted signing certificate */
 #define FILE_COURIER "courier.apk" /* the trusted copy of the courier */
 #define FILE_PROGRAM "lockemd"     /* root only: what the boot script runs */
-#define FILE_STATE "state"         /* root only: config, arm, held, alone as protocol lines */
+/* In light and root: held, alone, chosen as protocol lines, written before the first `hide` of an
+   app and before the first `show` of a return. In root also config and arm, because the boot script
+   starts the daemon without the app. No combos in light, no file in full. */
+#define FILE_STATE "state"
 
 /* The last line of FILE_STATE and of the app's own state files: end <lines before it> <CRC-32 of
    the bytes before it, 8 lower-case hex digits>. */

@@ -22,42 +22,47 @@ class AloneUnlock(
  * caller is cancelled, and do not throw: a failure is a [LockReport]. [LockReport.Completed] is also
  * the answer when there was nothing to do.
  *
- * [LockStatus.held] only grows while locking. An app leaves it when Android confirms that it is back
- * or not installed, and in no other way except [abandon].
+ * Only [lock] hides anything. Neither a restart, nor a new connection, nor the return of the access
+ * goes on with hiding: apps may have been returned since, and not every return can be written down.
+ *
+ * An app leaves [LockStatus.held] when Android confirms that it is back or not installed, and in no
+ * other way except a forced [giveUpRights].
  */
 interface LockEngine {
     val status: StateFlow<LockStatus>
 
     /**
-     * Hides everything in [LockStatus.held] again and every chosen app that is in view now.
+     * Adds every chosen app that is in view to [LockStatus.held], then hides what is there. Asks about
+     * the protection of every app right before its command, also of an app that was held already.
      *
      * When the apps are already hidden but Lockem is in view, [LockReason.COMBO] hides Lockem and
-     * whatever came back in the meantime. Any other reason is refused with [Refusal.NOT_NOW], and so is
-     * a [request] accepted before.
+     * whatever is in view. Any other reason is refused with [Refusal.NOT_NOW]. During a trial only
+     * [LockReason.COMBO] works.
      */
     suspend fun lock(
         reason: LockReason,
         request: Request? = null,
     ): LockReport
 
-    /** Returns [LockReport.Pending] at once when the access is missing. Also returns [LockStatus.strays]. */
+    /** Returns [LockReport.Pending] at once when the access is missing. */
     suspend fun unlock(
         reason: UnlockReason,
         request: Request? = null,
     ): LockReport
 
     /**
-     * Runs at every start of the process. Goes on with returning apps at once. Goes on with hiding,
-     * Lockem included, at once only in Full: in Light and Root the daemon may have returned the apps
-     * already, so hiding waits for [adopt].
+     * Runs at every start of the process. Goes on with returning apps and ends a trial. Interrupted
+     * locking becomes [LockState.LOCKED] with [LockReport.Interrupted], and nothing more is hidden. If
+     * everything turns out to be in view, ends unlocked; in Light and Root only [adopt] does that,
+     * because a command of the previous process may still be running.
      */
     suspend fun resumeInterrupted(): LockReport
 
     /**
      * Runs after every connection of a daemon, before it is armed. Saves [DaemonFindings.held]
-     * together with our own. Then [DaemonFindings.alone] wins over everything that was interrupted: it
-     * is an unlock that has already begun, and nothing is hidden again. Without it, or when it was
-     * accepted before and only the answer was lost, goes on with what was interrupted.
+     * together with our own, goes on with returning apps, and never hides. A new
+     * [DaemonFindings.alone] is an unlock that has already begun, so the engine finishes it in any
+     * state. If everything turns out to be in view, ends unlocked and keeps [LockStatus.lastReport].
      */
     suspend fun adopt(findings: DaemonFindings): LockReport
 
@@ -77,17 +82,50 @@ interface LockEngine {
     suspend fun endTrial(): LockReport
 
     /**
-     * Forgets what could not be returned. The only way to lose an app on purpose: for a reset after
-     * `unlock(RESET)` failed, when the person agreed in Full or Root, and always in Light.
+     * Begins a reset or a change of mode: saves [LockStatus.leaving] and returns everything held. From
+     * then on nothing can be hidden, also after a restart, until [stay]. Repeat it to try again. Refused
+     * only with [Refusal.NOT_SAVED]. [LockStatus.strays] are left alone: the person decides.
      */
-    suspend fun abandon()
+    suspend fun leave(purpose: Leaving): LockReport
+
+    /** Ends [leave]: the person changed their mind, or the new mode is saved. False if not saved. */
+    suspend fun stay(): Boolean
+
+    /**
+     * The only place where Lockem loses the right to hide and return apps. [step] removes the daemon or
+     * Device Owner and returns true when it is done. It runs in the engine's queue, so nothing changes
+     * between the check and the step, and must not call the engine.
+     *
+     * Returns false without running [step] when [leave] was not called or [LockStatus.mustReturn].
+     * [force] goes on in spite of [LockStatus.mustReturn], only for [Leaving.RESET], when the person
+     * agreed in Full or Root and always in Light. After a forced step what could not be returned is
+     * forgotten: the only way to lose an app on purpose.
+     */
+    suspend fun giveUpRights(
+        force: Boolean,
+        step: suspend () -> Boolean,
+    ): Boolean
 }
 
-/** Something else that happens with the lock, such as closing Private Space. */
+/**
+ * Something else that happens with the lock, such as closing Private Space. A failure is logged and
+ * stops nothing.
+ */
 interface LockExtra {
-    /** Runs after the apps are hidden. A failure is logged and stops nothing. */
+    /**
+     * Runs before the first app is hidden, when [LockState.LOCKING] is on disk, and gets at most 2
+     * seconds. [hiding] is what is about to be hidden. The place to save what hiding destroys, such as
+     * positions of icons. What is already saved for an app that did not come back must stay: the
+     * second look would save its absence.
+     */
+    suspend fun prepare(hiding: Set<String>)
+
+    /** Runs after the apps are hidden. */
     suspend fun onLock()
 
-    /** Runs after the apps are back. Must be safe to repeat. */
-    suspend fun onUnlock()
+    /**
+     * Runs after the return, also a partial one. [returned] is what Android confirmed: forget only
+     * what was saved for these apps. Must be safe to repeat.
+     */
+    suspend fun onUnlock(returned: Set<String>)
 }

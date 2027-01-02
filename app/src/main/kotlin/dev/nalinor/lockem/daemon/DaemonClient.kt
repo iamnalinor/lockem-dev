@@ -20,6 +20,9 @@ enum class AccessProblem {
     /** The access works, but the daemon does not start or does not answer. */
     DAEMON_FAILED,
 
+    /** The connection broke in the middle of the work. Trying again is enough. */
+    CONNECTION_LOST,
+
     /** The daemon trusts a Lockem with another signature. Setting up the access again fixes it. */
     DAEMON_UNTRUSTED,
 }
@@ -28,8 +31,9 @@ enum class DaemonAbility {
     FULL,
 
     /**
-     * A daemon of another version that could not be replaced yet, or one started for another mode. It
-     * returns apps and listens to combos, but hides nothing and takes no settings.
+     * A daemon of another version that could not be replaced yet, or one of the previous mode that
+     * still holds apps. It returns apps and listens to combos. It hides nothing, and no settings are
+     * sent to it.
      */
     RETURN_ONLY,
 }
@@ -44,6 +48,11 @@ sealed interface DaemonConnection {
     data object Connecting : DaemonConnection
 
     data class Ready(
+        /**
+         * Grows with every greeting, so two greetings are never equal and a slow collector sees the
+         * last one. [hasKeys] can change within a session, and nothing else does.
+         */
+        val session: Long,
         val ability: DaemonAbility,
         val versionCode: Int,
         val startedBy: DaemonStart,
@@ -55,13 +64,14 @@ sealed interface DaemonConnection {
         val held: Set<String>,
         val alone: StandaloneReturn?,
     ) : DaemonConnection {
-        override fun toString(): String = "Ready($ability, held=${held.size}, alone=${alone != null})"
+        override fun toString(): String = "Ready($session, $ability, held=${held.size}, alone=${alone != null})"
     }
 }
 
 /**
  * The daemon began to return the apps by itself, because Lockem did not answer. What it could not
- * return is in [DaemonConnection.Ready.held]. Comes in every greeting until it is acknowledged.
+ * return is in [DaemonConnection.Ready.held]. Comes in every greeting until it is acknowledged. [id] is
+ * its own, not that of the trigger nobody answered.
  */
 data class StandaloneReturn(
     val id: RequestId,
@@ -111,27 +121,45 @@ data class DaemonConfig(
     val unlockCombo: ComboText?,
     val vibrate: Boolean,
     val autoLock: AutoLock,
-)
+    /**
+     * [dev.nalinor.lockem.core.Settings.apps] in Light and Root, so that the command from a computer
+     * returns them without Lockem. Empty in Full, where the daemon cannot return anything.
+     */
+    val apps: Set<String>,
+) {
+    /** App names and combos must not reach logs. */
+    override fun toString(): String = "DaemonConfig(revision=$revision, apps=${apps.size})"
+}
 
-enum class StopResult {
-    STOPPED,
+sealed interface StopResult {
+    data object Stopped : StopResult
 
-    /** An app did not come back, so the daemon stays. Never the answer to a forced stop. */
-    HOLDS_APPS,
+    /**
+     * These apps did not come back, so the daemon stays. Give them to
+     * [dev.nalinor.lockem.core.LockEngine.adopt]. Never the answer to a forced stop.
+     */
+    data class HoldsApps(
+        val held: Set<String>,
+    ) : StopResult {
+        override fun toString(): String = "HoldsApps(${held.size})"
+    }
 
     /** There is no session, or it broke before the answer. The daemon may still run. */
-    NO_ANSWER,
+    data object NoAnswer : StopResult
 }
 
 /**
- * One live session with one daemon. The newest daemon wins, the previous one is told to leave.
+ * One live session with one daemon. A newer session of the same mode replaces the previous one. A daemon
+ * of another mode gets a session only while it still holds apps, and then the others wait.
  *
  * Safe to call from any coroutine. Lines are sent in the order of the calls. Nothing here throws when
  * the session breaks: [hide], [show] and [stop] say so in their result, the rest is dropped, and the
  * caller does it again after the next [DaemonConnection.Ready]. Cancelling a caller does not take back
  * a line that was sent.
  *
- * After every [DaemonConnection.Ready], in this order: `LockEngine.adopt`, [keep], [arm].
+ * After every new [DaemonConnection.Ready.session], in this order: `LockEngine.adopt`, [keep], [arm].
+ * Calls that name a session do nothing when it is over. [hide] works only after [arm] in the same
+ * session, so nothing is hidden before the daemon's findings are saved.
  */
 interface DaemonClient {
     val connection: StateFlow<DaemonConnection>
@@ -142,32 +170,36 @@ interface DaemonClient {
      */
     val events: Flow<DaemonEvent>
 
-    /** Keeps [config] and sends it to every daemon that connects. */
+    /** Keeps [config] and sends it in every session with [DaemonAbility.FULL], now and later. */
     suspend fun configure(config: DaemonConfig)
 
     /**
      * Gives the daemon our list, so that it can return the apps without us. Only adds: an app leaves
-     * the daemon's list when [show] is done. Needed after a new daemon replaced the old one, whose list
-     * was in memory.
+     * the daemon's list when [show] is done. Not needed in Full.
      */
-    suspend fun keep(held: Set<String>)
+    suspend fun keep(
+        session: Long,
+        held: Set<String>,
+    )
 
     /** Chooses what the daemon listens to. Every trigger resets it to [ComboTarget.NONE]. */
     suspend fun arm(
+        session: Long,
         turn: Long,
         target: ComboTarget,
     )
 
     /**
      * Answers a [DaemonEvent.Trigger] or a [StandaloneReturn], and answers again when it is repeated.
-     * Call it from [dev.nalinor.lockem.core.Request.onAccepted]. Without it the daemon acts alone.
+     * Call it from [dev.nalinor.lockem.core.Request.answer]. Without it the daemon acts alone.
      */
     suspend fun acknowledge(id: RequestId)
 
     suspend fun setFeed(feed: KeyFeed)
 
     /**
-     * [HideResult.NoAccess] when nothing was sent, or the daemon is [DaemonAbility.RETURN_ONLY].
+     * [HideResult.NoAccess] when nothing was sent: no session, no [arm] in it yet, or
+     * [DaemonAbility.RETURN_ONLY].
      * [HideResult.Unknown] when the session broke or time ran out after that.
      */
     suspend fun hide(packageName: String): HideResult
@@ -176,8 +208,8 @@ interface DaemonClient {
 
     /**
      * Makes the daemon return what it holds, delete its files and leave. With [force] it leaves even if
-     * an app did not come back. Use [force] only for a reset: in Full and Root after the person agreed,
-     * in Light always. A change of mode never forces.
+     * an app did not come back. Call it only from the step of
+     * [dev.nalinor.lockem.core.LockEngine.giveUpRights], with the same [force].
      */
     suspend fun stop(force: Boolean): StopResult
 }

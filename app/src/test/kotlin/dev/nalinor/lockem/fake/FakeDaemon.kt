@@ -3,6 +3,7 @@ package dev.nalinor.lockem.fake
 import dev.nalinor.lockem.adb.AdbLink
 import dev.nalinor.lockem.adb.AdbResult
 import dev.nalinor.lockem.adb.PairResult
+import dev.nalinor.lockem.contract.DaemonRig
 import dev.nalinor.lockem.core.KeyChange
 import dev.nalinor.lockem.core.KeyFeed
 import dev.nalinor.lockem.core.KeyInput
@@ -32,7 +33,10 @@ import kotlinx.coroutines.flow.receiveAsFlow
  * Plays both the session and the daemon behind it. [connect] starts a session, [trigger] is a combo.
  * Calls that need a session do nothing or fail without one, as in the app.
  */
-class FakeDaemonClient : DaemonClient {
+class FakeDaemonClient :
+    DaemonClient,
+    DaemonRig {
+    override val client get() = this
     private val channel = Channel<DaemonEvent>(Channel.UNLIMITED)
     private var sequence = 0L
     private var turn = 0L
@@ -41,23 +45,33 @@ class FakeDaemonClient : DaemonClient {
     override val events = channel.receiveAsFlow()
 
     /** What the daemon would return without Lockem. It outlives a session, but not the daemon. */
-    val held = mutableSetOf<String>()
+    override val held = mutableSetOf<String>()
 
     /** Answers other than [HideResult.Done], by app. */
-    val failures = mutableMapOf<String, HideResult>()
+    override val failures = mutableMapOf<String, HideResult>()
     val acknowledged = mutableListOf<RequestId>()
     var daemon = "00000000000000d1"
-    var config: DaemonConfig? = null
+    override var config: DaemonConfig? = null
     var armed = ComboTarget.NONE
     var feed = KeyFeed.OFF
 
+    override fun connect(ability: DaemonAbility) = connect(ability, hasKeys = true)
+
+    override fun disconnect() = disconnect(problem = null)
+
+    override fun fires(
+        action: TriggerAction,
+        cause: TriggerCause,
+    ): Boolean = trigger(action, cause) != null
+
     fun connect(
         ability: DaemonAbility = DaemonAbility.FULL,
-        hasKeys: Boolean = true,
+        hasKeys: Boolean,
         alone: StandaloneReturn? = null,
     ) {
         connection.value =
             DaemonConnection.Ready(
+                session = 1,
                 ability = ability,
                 versionCode = 1,
                 startedBy = DaemonStart.APP,
@@ -68,7 +82,7 @@ class FakeDaemonClient : DaemonClient {
             )
     }
 
-    fun disconnect(problem: AccessProblem? = null) {
+    fun disconnect(problem: AccessProblem?) {
         connection.value = DaemonConnection.Off(problem)
     }
 
@@ -112,11 +126,15 @@ class FakeDaemonClient : DaemonClient {
         this.config = config
     }
 
-    override suspend fun keep(held: Set<String>) {
+    override suspend fun keep(
+        session: Long,
+        held: Set<String>,
+    ) {
         if (ready != null) this.held += held
     }
 
     override suspend fun arm(
+        session: Long,
         turn: Long,
         target: ComboTarget,
     ) {
@@ -145,13 +163,13 @@ class FakeDaemonClient : DaemonClient {
     }
 
     override suspend fun stop(force: Boolean): StopResult {
-        if (ready == null) return StopResult.NO_ANSWER
+        if (ready == null) return StopResult.NoAnswer
         held.toList().forEach { show(it) }
-        if (held.isNotEmpty() && !force) return StopResult.HOLDS_APPS
+        if (held.isNotEmpty() && !force) return StopResult.HoldsApps(held.toSet())
         held.clear()
         armed = ComboTarget.NONE
         disconnect()
-        return StopResult.STOPPED
+        return StopResult.Stopped
     }
 
     private val ready get() = connection.value as? DaemonConnection.Ready

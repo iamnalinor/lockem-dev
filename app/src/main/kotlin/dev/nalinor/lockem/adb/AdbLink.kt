@@ -48,8 +48,9 @@ interface AdbLink {
      * [dev.nalinor.lockem.core.OriginalValues.change], so a reset can put them back. USB debugging is
      * on before [block] starts: switching it can restart adbd and kill a running daemon.
      *
-     * A connection lost in the middle of [block] is an [AdbResult.Failure], and its commands may have
-     * run. Any other exception from [block] goes to the caller.
+     * [dev.nalinor.lockem.daemon.ShellLost] from [block] becomes an [AdbResult.Failure] with
+     * [AccessProblem.CONNECTION_LOST], and its commands may have run. Any other exception from [block]
+     * goes to the caller.
      */
     suspend fun <T> connected(block: suspend (PrivilegedShell) -> T): AdbResult<T>
 }

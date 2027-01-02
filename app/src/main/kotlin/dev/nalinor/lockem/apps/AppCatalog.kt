@@ -11,6 +11,9 @@ enum class Protection {
 
     /** The current launcher, keyboard, dialer or WebView. */
     BY_ROLE,
+
+    /** Android did not answer. Such an app is not hidden. */
+    UNKNOWN,
 }
 
 data class AppEntry(
@@ -28,7 +31,10 @@ interface AppCatalog {
     /** Installed apps, hidden ones included, without Lockem. Null until the first load. */
     val apps: StateFlow<List<AppEntry>?>
 
-    /** Asks Android again. Runs before every lock, because roles change. */
+    /**
+     * Asks Android again. Runs right before every command that hides an app, because roles change.
+     * Does not throw: any error is [Protection.UNKNOWN].
+     */
     suspend fun protection(packageName: String): Protection
 
     suspend fun icon(packageName: String): Drawable?

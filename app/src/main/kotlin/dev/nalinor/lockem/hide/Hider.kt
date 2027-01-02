@@ -1,5 +1,7 @@
 package dev.nalinor.lockem.hide
 
+import dev.nalinor.lockem.apps.Protection
+
 /** What is known after a command. Only [Done] and [Gone] let an app leave the list of held ones. */
 sealed interface HideResult {
     /** Android confirms the requested state. */
@@ -28,6 +30,14 @@ sealed interface HideResult {
      * [Hider.show] is [Done].
      */
     data object Unknown : HideResult
+
+    /**
+     * Nothing was sent, because the app is protected now or Android did not say whether it is. Comes
+     * only from `LockEngine`: a [Hider] does not know about protection.
+     */
+    data class Skipped(
+        val protection: Protection,
+    ) : HideResult
 }
 
 enum class Presence {

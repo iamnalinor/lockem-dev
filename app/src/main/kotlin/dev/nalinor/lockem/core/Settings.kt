@@ -50,8 +50,14 @@ data class Settings(
 enum class SettingsUpdate {
     SAVED,
 
-    /** [LockStatus.mustReturn], and the change would drop an app from the list or switch the mode. */
+    /** [LockStatus.mustReturn], and the change would drop an app from the list. */
     MUST_RETURN_FIRST,
+
+    /**
+     * The mode can be switched only between [LockEngine.leave] and [LockEngine.stay], when nothing must
+     * return. The first choice of a mode is free.
+     */
+    MUST_LEAVE_FIRST,
 
     /** More than [Settings.MAX_APPS] apps. */
     TOO_MANY_APPS,
