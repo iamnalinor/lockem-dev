@@ -1,9 +1,9 @@
 package dev.nalinor.lockem.fake
 
 import android.graphics.drawable.Drawable
-import dev.nalinor.lockem.apps.AppCatalog
 import dev.nalinor.lockem.apps.AppEntry
 import dev.nalinor.lockem.apps.Protection
+import dev.nalinor.lockem.core.RecoveryPlatform
 import dev.nalinor.lockem.hide.HideResult
 import dev.nalinor.lockem.hide.Hider
 import dev.nalinor.lockem.hide.Presence
@@ -11,7 +11,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 class FakeAppCatalog(
     initial: List<AppEntry>? = emptyList(),
-) : AppCatalog {
+) : RecoveryPlatform {
+    override val packageName = "app.lockem"
+    override var isOwner = false
+    var visible = true
+
+    override suspend fun refresh(): Boolean = apps.value != null
+
+    override fun launcherVisible() = visible
+
+    override fun restoreLauncher(): Boolean {
+        visible = true
+        return visible
+    }
+
     override val apps = MutableStateFlow(initial)
     val icons = mutableMapOf<String, Drawable>()
     val roles = mutableMapOf<String, Protection>()

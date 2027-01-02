@@ -12,6 +12,7 @@ internal class LockStorage(
     private val files: File,
     private val hiders: Map<Mode, Hider>,
     val log: EventLog,
+    private val platform: RecoveryPlatform,
 ) : SettingsStore {
     private val stateFile = StateFile(files, "lock")
     private val preferences = StateFile(files, "settings")
@@ -50,7 +51,7 @@ internal class LockStorage(
                 null
             }
         hasSettings = saved != null
-        choices.value = saved ?: Settings()
+        choices.value = saved ?: Settings(mode = Mode.FULL.takeIf { platform.isOwner })
         val disk = loadRecord()
         // A failed return write is authoritative in this process only until another writer commits.
         val next = if (disk == previous) record else disk

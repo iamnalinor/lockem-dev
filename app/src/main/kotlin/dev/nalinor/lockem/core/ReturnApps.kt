@@ -61,13 +61,13 @@ internal suspend fun PersistentLockEngine.returnHeld(
     val saved = disk.save(accepted, keepOnFailure = true, fallback = next)
     if (start.reason == UnlockReason.COMPUTER.name) ready?.let { sendTargets(it) }
     if (saved) answerPending()
-    val launcher = android?.restoreLauncher() ?: true
+    val launcher = catalog.restoreLauncher()
     val returns = Returns()
     val session = ready?.session
     for ((mode, held) in now.heldByMode) {
-        val available = mode == Mode.FULL || (source == mode && session != null)
+        val available = if (mode == Mode.FULL) catalog.isOwner else source == mode && session != null
         val hider = hiders[mode].takeIf { available }
-        returns.show(mode, held, hider, this) { mode == Mode.FULL || ready?.session == session }
+        returns.show(mode, held, hider, this) { if (mode == Mode.FULL) catalog.isOwner else ready?.session == session }
     }
     val confirmed = returns.done - returns.remaining.values.flatten().toSet()
     if (now.trial == null && confirmed.isNotEmpty()) runExtras { onUnlock(confirmed) }
@@ -116,7 +116,7 @@ private suspend fun PersistentLockEngine.finishReturn(
     saved: Boolean,
     retain: LockReport?,
 ): LockReport {
-    if (!launcher) android?.let { returns.failed[it.packageName] = HideResult.Unknown }
+    if (!launcher) returns.failed[catalog.packageName] = HideResult.Unknown
     val waiting = returns.waiting
     val completed = launcher && returns.remaining.isEmpty()
     val result = returns.outcome(saved, completed)

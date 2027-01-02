@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable
 import android.provider.Settings
 import android.telecom.TelecomManager
 import android.webkit.WebView
+import dev.nalinor.lockem.core.RecoveryPlatform
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,15 +22,15 @@ private const val FLAGS = PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageMa
 class AndroidAppCatalog(
     context: Context,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-) : AppCatalog {
+) : RecoveryPlatform {
     private val app = context.applicationContext
-    internal val packageName: String get() = app.packageName
+    override val packageName: String get() = app.packageName
     private val packages = app.packageManager
     private val entries = MutableStateFlow<List<AppEntry>?>(null)
     override val apps = entries.asStateFlow()
 
     /** Reload on every opening. Null on failure is different from an empty phone. */
-    suspend fun refresh(): Boolean =
+    override suspend fun refresh(): Boolean =
         withContext(io) {
             val roles = readRoles()
             entries.value =
@@ -61,19 +62,19 @@ class AndroidAppCatalog(
             query { packages.getApplicationInfo(packageName, FLAGS).loadIcon(packages) }
         }
 
-    internal val isOwner: Boolean
+    override val isOwner: Boolean
         get() {
             val policy = app.getSystemService(DevicePolicyManager::class.java)
             return query { policy?.isDeviceOwnerApp(app.packageName) } == true
         }
 
-    internal fun launcherVisible(): Boolean? =
+    override fun launcherVisible(): Boolean? =
         query {
             val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
             packages.queryIntentActivities(main, 0).isNotEmpty()
         }
 
-    internal fun restoreLauncher(): Boolean =
+    override fun restoreLauncher(): Boolean =
         query {
             if (launcherVisible() == false) {
                 val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)

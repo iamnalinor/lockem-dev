@@ -4,28 +4,32 @@ import dev.nalinor.lockem.hide.Presence
 
 internal suspend fun PersistentLockEngine.recover(): LockReport {
     val interrupted = checkInterruption()
+    val wasUnlocked = now.state == LockState.UNLOCKED
+    val scan = if (catalog.isOwner) scanOwner() else null
     return when {
         now.trial != null -> finishTrial()
         now.state == LockState.UNLOCKING -> returnHeld()
-        android?.isOwner == true -> recoverOwner()
-        settings.mode == Mode.FULL -> reconcile(Mode.FULL)
+        wasUnlocked && !scan?.held.isNullOrEmpty() -> returnHeld()
+        scan != null || settings.mode == Mode.FULL -> reconcile(Mode.FULL)
         else -> interrupted
     }
 }
 
-private suspend fun PersistentLockEngine.recoverOwner(): LockReport {
-    val found = findOwnerDebts() ?: return LockReport.Pending(false)
-    val unlocked = now.state == LockState.UNLOCKED
-    merge(Mode.FULL, found)
-    return if (unlocked && found.isNotEmpty()) returnHeld() else reconcile(Mode.FULL)
-}
+internal data class OwnerScan(
+    val held: Set<String>,
+    val complete: Boolean,
+)
 
-internal suspend fun PersistentLockEngine.findOwnerDebts(): Set<String>? {
+internal suspend fun PersistentLockEngine.scanOwner(): OwnerScan {
     val owner = hiders[Mode.FULL]
-    val entries = if (android?.refresh() == true) catalog.apps.value else null
-    if (owner == null || entries == null) return null
+    val entries = if (catalog.refresh()) catalog.apps.value else null
+    ownerChecked = false
+    if (owner == null || entries == null) return OwnerScan(emptySet(), false)
     val packages = entries.associate { it.packageName to owner.presence(it.packageName) }
-    return packages.filterValues { it == Presence.HIDDEN }.keys.takeUnless { Presence.UNKNOWN in packages.values }
+    val held = packages.filterValues { it == Presence.HIDDEN }.keys
+    ownerChecked = Presence.UNKNOWN !in packages.values && catalog.isOwner
+    merge(Mode.FULL, held)
+    return OwnerScan(held, ownerChecked)
 }
 
 internal suspend fun PersistentLockEngine.accept(findings: DaemonFindings): LockReport {
@@ -60,7 +64,7 @@ private fun PersistentLockEngine.merge(
 }
 
 private fun PersistentLockEngine.checkInterruption(): LockReport {
-    val visible = if (android == null) true else android?.launcherVisible()
+    val visible = catalog.launcherVisible()
     val interrupted = now.state == LockState.LOCKING
     val missed = now.state == LockState.LOCKED && now.selfHidden && visible == true
     if (!interrupted && !missed) return LockReport.Completed

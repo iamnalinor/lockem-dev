@@ -16,12 +16,17 @@ class FileRig(
     private val files: File,
     initialMode: Mode = Mode.LIGHT,
 ) : LockRig {
-    var owner = false
     override val extras = mutableListOf<LockExtra>()
     val phone = FakeHider(setOf("app.a", "app.b", "app.c", "app.other"))
     val daemon = FakeDaemonClient().apply { connect(hasKeys = true, mode = initialMode) }
     private val catalog =
         FakeAppCatalog(phone.apps.keys.map { AppEntry(it, it, false, Protection.NONE) })
+    var owner: Boolean
+        get() = catalog.isOwner
+        set(value) {
+            catalog.isOwner = value
+        }
+
     override val hidden: MutableSet<String> =
         object : AbstractMutableSet<String>() {
             private val names get() = phone.apps.filterValues { it == Presence.HIDDEN }.keys

@@ -1,7 +1,5 @@
 package dev.nalinor.lockem.core
 
-import dev.nalinor.lockem.apps.AndroidAppCatalog
-import dev.nalinor.lockem.apps.AppCatalog
 import dev.nalinor.lockem.daemon.DaemonAbility
 import dev.nalinor.lockem.daemon.DaemonClient
 import dev.nalinor.lockem.daemon.DaemonConnection
@@ -11,7 +9,7 @@ import java.io.File
 /** The commands below share one transaction boundary, including the rescue process. */
 class PersistentLockEngine private constructor(
     internal val disk: LockStorage,
-    internal val catalog: AppCatalog,
+    internal val catalog: RecoveryPlatform,
     internal val hiders: Map<Mode, Hider>,
     internal val daemon: DaemonClient,
     internal val extras: List<LockExtra>,
@@ -23,10 +21,10 @@ class PersistentLockEngine private constructor(
     internal val record get() = disk.record
     internal val settings get() = disk.settings.value
     internal val ready get() = daemon.connection.value as? DaemonConnection.Ready
-    internal val android get() = catalog as? AndroidAppCatalog
     internal val pending = mutableMapOf<RequestId, Request>()
     internal var endingTrial = false
     internal var reconciledSession: Long? = null
+    internal var ownerChecked = false
 
     override suspend fun lock(
         reason: LockReason,
@@ -113,12 +111,12 @@ class PersistentLockEngine private constructor(
 
         suspend fun open(
             files: File,
-            catalog: AppCatalog,
+            catalog: RecoveryPlatform,
             hiders: Map<Mode, Hider>,
             daemon: DaemonClient,
             extras: List<LockExtra> = emptyList(),
         ): PersistentLockEngine {
-            val disk = LockStorage(files, hiders, FileEventLog(files))
+            val disk = LockStorage(files, hiders, FileEventLog(files), catalog)
             val engine = PersistentLockEngine(disk, catalog, hiders, daemon, extras)
             disk.operation(Unit) { disk.reserve() }
             return engine
@@ -141,7 +139,9 @@ private fun PersistentLockEngine.unseenGreeting(): Boolean {
 
 private suspend fun PersistentLockEngine.debtsChecked(force: Boolean): Boolean {
     if (unseenGreeting()) return false
-    return force || android?.isOwner != true || findOwnerDebts()?.isEmpty() == true
+    if (force) return true
+    val scan = if (catalog.isOwner) scanOwner() else null
+    return scan == null || (scan.complete && scan.held.isEmpty())
 }
 
 private fun PersistentLockEngine.mayRelease(force: Boolean): Boolean =
@@ -156,7 +156,7 @@ internal fun PersistentLockEngine.hasAccess(mode: Mode?): Boolean {
     val session = ready
     return when (mode) {
         null -> false
-        Mode.FULL -> android?.isOwner == true
+        Mode.FULL -> catalog.isOwner
         else -> session?.mode == mode && session.ability == DaemonAbility.FULL
     }
 }
