@@ -221,6 +221,81 @@ class ReturnSessionTest : LogOwner {
             assertEquals(LockReport.Completed, engine.lock(LockReason.BUTTON))
         }
 
+    @Test
+    fun aDeferredStandaloneAnswerNeverGoesToAnUnrelatedSession() =
+        runBlocking<Unit> {
+            rig.hidden += A
+            daemon.held += A
+            val id = RequestId(daemon.daemon, 1)
+            daemon.connect(hasKeys = true, alone = StandaloneReturn(id, TriggerCause.BOOT_KEY))
+            rig.diskWorks = false
+            rig.failures[A] = HideResult.Unknown
+            assertEquals(LockReport.Partial(mapOf(A to HideResult.Unknown)), engine.connected(session))
+            assertTrue(daemon.acknowledged.isEmpty())
+
+            daemon.replaceDaemon("00000000000000d2")
+            daemon.connect()
+            rig.diskWorks = true
+            rig.failures.clear()
+            assertEquals(LockReport.Completed, engine.connected(session))
+            assertTrue(rig.hidden.isEmpty())
+            assertTrue(daemon.acknowledged.isEmpty())
+        }
+
+    @Test
+    fun aStaleAutomaticRequestIsNeitherRecordedNorAnswered() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            val old = event(TriggerAction.LOCK, TriggerCause.AUTO)
+            daemon.connect()
+            val before = engine.now
+            assertEquals(LockReport.Refused(Refusal.STALE), engine.returnRequested(session, old))
+            assertEquals(before, engine.now)
+            assertFalse(engine.record.answered(old.id))
+            assertTrue(daemon.acknowledged.isEmpty())
+            assertTrue(rig.phone.commands.isEmpty())
+        }
+
+    @Test
+    fun aReturnWithTheLiveNumberButWrongModeIsNotAcknowledged() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            engine.lock(LockReason.BUTTON)
+            daemon.connect(hasKeys = true, mode = Mode.ROOT)
+            val invalid = event().copy(mode = Mode.LIGHT)
+            assertEquals(LockReport.Refused(Refusal.STALE), engine.returnRequested(session, invalid))
+            assertEquals(setOf(A), rig.hidden)
+            assertFalse(engine.record.answered(invalid.id))
+            assertTrue(daemon.acknowledged.isEmpty())
+        }
+
+    @Test
+    fun anOfflineOwnerCanFinishAnOldReturnWithoutTheSettingsFile() =
+        runBlocking<Unit> {
+            val full = FileRig(files, Mode.FULL)
+            full.owner = true
+            full.hidden += A
+            val debts = mapOf(Mode.FULL to setOf(A))
+            full.restart(LockStatus(state = LockState.LOCKED, heldByMode = debts))
+            val old = full.daemon.connection.value as DaemonConnection.Ready
+            val trigger =
+                DaemonEvent.Trigger(
+                    old.session,
+                    Mode.FULL,
+                    RequestId("00000000000000d1", 1),
+                    0,
+                    1,
+                    TriggerAction.UNLOCK,
+                    TriggerCause.BOOT_KEY,
+                )
+            full.loseSettings()
+            full.daemon.disconnect()
+            assertEquals(LockReport.Completed, full.engine.returnRequested(old, trigger))
+            assertTrue(full.hidden.isEmpty())
+            assertTrue(full.engine.now.paused)
+            assertTrue(full.daemon.acknowledged.isEmpty())
+        }
+
     private companion object {
         const val A = "app.a"
         const val B = "app.b"

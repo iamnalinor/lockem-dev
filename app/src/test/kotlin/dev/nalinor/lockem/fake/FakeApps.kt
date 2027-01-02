@@ -15,12 +15,14 @@ class FakeAppCatalog(
     override val packageName = "app.lockem"
     override var isOwner = false
     var visible = true
+    var restoreFails = false
 
     override suspend fun refresh(): Boolean = apps.value != null
 
     override fun launcherVisible() = visible
 
     override fun restoreLauncher(): Boolean {
+        if (restoreFails) return false
         visible = true
         return visible
     }

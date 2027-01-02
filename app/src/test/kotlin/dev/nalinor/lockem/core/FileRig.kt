@@ -19,7 +19,7 @@ class FileRig(
     override val extras = mutableListOf<LockExtra>()
     val phone = FakeHider(setOf("app.a", "app.b", "app.c", "app.other"))
     val daemon = FakeDaemonClient().apply { connect(hasKeys = true, mode = initialMode) }
-    private val catalog =
+    val catalog =
         FakeAppCatalog(phone.apps.keys.map { AppEntry(it, it, false, Protection.NONE) })
     var owner: Boolean
         get() = catalog.isOwner
