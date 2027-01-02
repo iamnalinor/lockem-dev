@@ -21,18 +21,29 @@ class HardcodedUiTextTest(
         annotation class Composable
         """.trimIndent()
 
+    private val animationStub =
+        """
+        package androidx.compose.animation.core
+
+        import androidx.compose.runtime.Composable
+
+        @Composable fun animateFloatAsState(targetValue: Float, label: String) = Unit
+        """.trimIndent()
+
     private val declarations =
         """
+        import androidx.compose.animation.core.animateFloatAsState
         import androidx.compose.runtime.Composable
 
         @Composable fun Text(text: String) = Unit
-        @Composable fun animateAlpha(target: Float, label: String) = Unit
+        @Composable fun Chip(label: String) = Unit
+        @Composable fun remembered(vararg keys: Any?) = Unit
         fun log(message: String) = Unit
         var contentDescription: String = ""
         """.trimIndent()
 
     private fun findings(body: String) =
-        rule.lintWithContext(env, declarations + "\n" + body.trimIndent(), composeStub)
+        rule.lintWithContext(env, declarations + "\n" + body.trimIndent(), composeStub, animationStub)
 
     @Test
     fun `reports a literal passed to a composable`() {
@@ -66,7 +77,7 @@ class HardcodedUiTextTest(
     fun `reports words glued to values`() {
         val findings =
             findings(
-                """
+                $$"""
                 @Composable fun Screen(count: Int, name: String?) {
                     Text("Hidden: " + count)
                     Text("$count apps")
@@ -76,6 +87,20 @@ class HardcodedUiTextTest(
             )
 
         assertThat(findings).hasSize(3)
+    }
+
+    @Test
+    fun `reports a literal label of the app's own composable`() {
+        val findings =
+            findings(
+                """
+                @Composable fun Screen() {
+                    Chip(label = "New")
+                }
+                """,
+            )
+
+        assertThat(findings).hasSize(1)
     }
 
     @Test
@@ -96,7 +121,7 @@ class HardcodedUiTextTest(
     fun `allows text that is not written in the call`() {
         val findings =
             findings(
-                """
+                $$"""
                 @Composable fun Screen(title: String, count: Int, total: Int) {
                     Text(title)
                     Text("$count/$total")
@@ -115,7 +140,8 @@ class HardcodedUiTextTest(
                 """
                 @Composable fun Screen() {
                     log("screen shown")
-                    animateAlpha(1f, label = "alpha")
+                    animateFloatAsState(1f, label = "alpha")
+                    remembered("row")
                 }
                 """,
             )
