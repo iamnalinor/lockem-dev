@@ -112,11 +112,11 @@ class VolumeInput internal constructor(
         if (current.value != KeySource.ACCESSIBILITY || change.key == PhoneKey.POWER) return null
         if (feed != KeyFeed.OFF) changes.tryEmit(change)
         window?.key(change)
-        val action = pair.feed(change) ?: return null
-        match = Match(action, checkNotNull(armed).turn)
-        busy = true
-        if (engine.settings.vibrate) buzz()
-        return action
+        return pair.feed(change)?.also { action ->
+            match = Match(action, checkNotNull(armed).turn)
+            busy = true
+            if (engine.settings.vibrate) buzz()
+        }
     }
 
     internal suspend fun performCombo(): LockReport? {

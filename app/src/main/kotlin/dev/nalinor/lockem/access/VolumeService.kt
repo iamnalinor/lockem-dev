@@ -73,12 +73,18 @@ class VolumeService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val current = input ?: return false
-        val key =
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_VOLUME_DOWN -> PhoneKey.VOLUME_DOWN
-                KeyEvent.KEYCODE_VOLUME_UP -> PhoneKey.VOLUME_UP
-                else -> return false
-            }
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> deliver(current, event, PhoneKey.VOLUME_DOWN)
+            KeyEvent.KEYCODE_VOLUME_UP -> deliver(current, event, PhoneKey.VOLUME_UP)
+            else -> false
+        }
+    }
+
+    private fun deliver(
+        current: VolumeInput,
+        event: KeyEvent,
+        key: PhoneKey,
+    ): Boolean {
         current.refresh()
         if (!interactive || event.isCanceled) {
             onInterrupt()
