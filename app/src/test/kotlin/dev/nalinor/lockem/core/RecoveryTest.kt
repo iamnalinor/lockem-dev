@@ -17,9 +17,9 @@ import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.StandardOpenOption
 
-class RecoveryTest {
+class RecoveryTest : LogOwner {
     @TempDir
-    lateinit var files: File
+    override lateinit var files: File
 
     private val rig by lazy { FileRig(files) }
     private val engine get() = rig.engine

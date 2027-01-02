@@ -10,9 +10,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-class PersistentLockEngineTest : LockEngineContract() {
+class PersistentLockEngineTest :
+    LockEngineContract(),
+    LogOwner {
     @TempDir
-    lateinit var files: File
+    override lateinit var files: File
 
     override val rig by lazy { FileRig(files) }
     private val engine get() = rig.engine

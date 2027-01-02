@@ -1,5 +1,6 @@
 package dev.nalinor.lockem.core
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -28,11 +29,14 @@ private class Operation(
 }
 
 /** Acquire the JVM queue before opening the inode. Nested writes reuse the same descriptor. */
-internal suspend fun <T> File.exclusive(block: suspend () -> T): T {
+internal suspend fun <T> File.exclusive(
+    io: CoroutineDispatcher = Dispatchers.IO,
+    block: suspend () -> T,
+): T {
     if (coroutineContext[Operation]?.directory == this) return block()
     return withContext(NonCancellable) {
         queue.withLock {
-            withContext(Dispatchers.IO + Operation(this@exclusive)) {
+            withContext(io + Operation(this@exclusive)) {
                 FileChannel.open(resolve("operation").toPath(), CREATE, WRITE, NOFOLLOW_LINKS).use { channel ->
                     channel.lock().use { block() }
                 }

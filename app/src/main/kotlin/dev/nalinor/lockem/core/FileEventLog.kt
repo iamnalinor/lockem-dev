@@ -6,6 +6,7 @@ import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /** Reads and clears queue behind earlier writes, including writes from a previous instance. */
@@ -47,7 +48,7 @@ class FileEventLog(
 
     private companion object {
         const val DAYS = 7L
-        val executor = Executors.newSingleThreadExecutor()
+        val executor: ExecutorService = Executors.newSingleThreadExecutor()
         val dispatcher = executor.asCoroutineDispatcher()
     }
 }

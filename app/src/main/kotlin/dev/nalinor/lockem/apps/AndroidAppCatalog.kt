@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable
 import android.provider.Settings
 import android.telecom.TelecomManager
 import android.webkit.WebView
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +20,7 @@ private const val FLAGS = PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageMa
 
 class AndroidAppCatalog(
     context: Context,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : AppCatalog {
     private val app = context.applicationContext
     internal val packageName: String get() = app.packageName
@@ -28,7 +30,7 @@ class AndroidAppCatalog(
 
     /** Reload on every opening. Null on failure is different from an empty phone. */
     suspend fun refresh(): Boolean =
-        withContext(Dispatchers.IO) {
+        withContext(io) {
             val roles = readRoles()
             entries.value =
                 query {
@@ -50,12 +52,12 @@ class AndroidAppCatalog(
         }
 
     override suspend fun protection(packageName: String): Protection =
-        withContext(Dispatchers.IO) {
+        withContext(io) {
             if (packageName == app.packageName) Protection.BY_NAME else classifyProtection(packageName, readRoles())
         }
 
     override suspend fun icon(packageName: String): Drawable? =
-        withContext(Dispatchers.IO) {
+        withContext(io) {
             query { packages.getApplicationInfo(packageName, FLAGS).loadIcon(packages) }
         }
 

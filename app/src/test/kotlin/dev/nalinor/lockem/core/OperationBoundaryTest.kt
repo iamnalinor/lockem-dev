@@ -11,9 +11,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-class OperationBoundaryTest {
+class OperationBoundaryTest : LogOwner {
     @TempDir
-    lateinit var files: File
+    override lateinit var files: File
 
     private val rig by lazy { FileRig(files) }
     private val engine get() = rig.engine

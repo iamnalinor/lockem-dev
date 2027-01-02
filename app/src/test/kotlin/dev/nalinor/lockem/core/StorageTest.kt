@@ -13,9 +13,9 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.time.LocalDate
 
-class StorageTest {
+class StorageTest : LogOwner {
     @TempDir
-    lateinit var files: File
+    override lateinit var files: File
 
     @Test
     fun settingsSurviveWithoutDaemonAndOldFileSurvivesATornWrite() =

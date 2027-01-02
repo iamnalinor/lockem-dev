@@ -9,6 +9,7 @@ import dev.nalinor.lockem.fake.FakeDaemonClient
 import dev.nalinor.lockem.fake.FakeHider
 import dev.nalinor.lockem.hide.Presence
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.AfterEach
 import java.io.File
 
 class FileRig(
@@ -85,4 +86,15 @@ class FileRig(
         }
         engine = open()
     }
+}
+
+interface LogOwner {
+    val files: File
+
+    /** A read waits for all prior writes before JUnit removes the directory. */
+    @AfterEach
+    fun finishLogWrites() =
+        runBlocking<Unit> {
+            FileEventLog(files).read()
+        }
 }
