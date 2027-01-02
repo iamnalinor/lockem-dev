@@ -13,7 +13,12 @@ import dev.nalinor.lockem.core.Settings
 import dev.nalinor.lockem.core.StateFile
 import dev.nalinor.lockem.core.connected
 import dev.nalinor.lockem.core.encode
+import dev.nalinor.lockem.core.exclusive
 import dev.nalinor.lockem.daemon.DaemonConnection
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -28,6 +33,44 @@ class VolumeRecoveryTest : LogOwner {
     override lateinit var files: File
 
     private val rig by lazy { FileRig(files) }
+
+    @Test
+    fun doNotScheduleRecoveryBeforeTheBootMarkerIsCheckedButKeepAnEarlyPress() =
+        runBlocking {
+            rig.apps = setOf("app.a")
+            rig.engine.lock(LockReason.BUTTON)
+            rig.hasAccess = false
+            VolumeInput(rig.engine) { error("Unexpected recovery") }.use { input ->
+                for (attempt in 1..2) {
+                    val acquired = CompletableDeferred<Unit>()
+                    val release = CompletableDeferred<Unit>()
+                    val other =
+                        launch {
+                            files.exclusive {
+                                acquired.complete(Unit)
+                                release.await()
+                            }
+                        }
+                    acquired.await()
+                    val connection = async(start = CoroutineStart.UNDISPATCHED) { input.connect(77, 0) }
+                    try {
+                        input.volume(down(100))
+                        assertNull(input.deadline)
+                    } finally {
+                        release.complete(Unit)
+                    }
+                    other.join()
+                    connection.await()
+                    if (attempt == 1) {
+                        assertEquals(3_100L, input.deadline)
+                    } else {
+                        assertNull(input.deadline)
+                        assertNull(input.recover(3_100))
+                    }
+                    input.disconnect()
+                }
+            }
+        }
 
     @Test
     fun aReleaseAtThreeSecondsStillCountsIfDeliveryBeatsTheTimer() {
