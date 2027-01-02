@@ -50,7 +50,7 @@ data class Settings(
 enum class SettingsUpdate {
     SAVED,
 
-    /** [LockStatus.mustReturn], and the change would drop an app from the list. */
+    /** A return or exit is pending, and the change would drop an app from the list. */
     MUST_RETURN_FIRST,
 
     /**

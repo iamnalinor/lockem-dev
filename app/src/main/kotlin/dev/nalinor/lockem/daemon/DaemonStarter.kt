@@ -35,7 +35,8 @@ interface DaemonStarter {
 
     /**
      * Makes this installation of Lockem the one the daemon trusts, by its signing certificate. Only the
-     * setup calls it, after the person has just paired ADB or granted root.
+     * setup calls it, after the person has just paired ADB or granted root. Never replace trust
+     * or discard the old state until all apps held by the previous installation are back.
      */
     suspend fun trust(): AccessProblem?
 }

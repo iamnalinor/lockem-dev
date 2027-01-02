@@ -252,8 +252,9 @@ class FakeLockEngine(
         val failed = results.filterValues { it != HideResult.Done && it != HideResult.Gone }
         val report = if (failed.isEmpty()) LockReport.Completed else LockReport.Partial(failed)
         val trialFailed = now.trial != null && failed[now.trial].isUnchanged
+        val remaining = now.withHeld(mode, if (trialFailed) emptySet() else now.held - gone)
         move(
-            now.withHeld(mode, if (trialFailed) emptySet() else now.held - gone).copy(
+            remaining.copy(
                 state = if (trialFailed) LockState.UNLOCKED else LockState.LOCKED,
                 selfHidden = hidesSelf,
                 lastReport = report,
@@ -281,8 +282,9 @@ class FakeLockEngine(
                 UnlockReason.COMPUTER -> apps
                 UnlockReason.COMBO, UnlockReason.BOOT_KEY -> emptySet()
             }
+        val combined = now.withHeld(mode, now.heldByMode[mode].orEmpty() + more)
         val next =
-            now.withHeld(mode, now.heldByMode[mode].orEmpty() + more).copy(
+            combined.copy(
                 state = LockState.UNLOCKING,
                 strays = now.strays - more,
                 paused = now.paused || reason == UnlockReason.BOOT_KEY || reason == UnlockReason.COMPUTER,
@@ -415,9 +417,10 @@ class FakeSettingsStore(
         val lock = lockStatus()
         val switches = old.mode != null && new.mode != old.mode
         val released = lock.leaving == Leaving.MODE_CHANGE && lock.release?.verified == true
+        val frozen = lock.mustReturn || lock.leaving != null
         return when {
             switches && (lock.mustReturn || !released) -> SettingsUpdate.MUST_LEAVE_FIRST
-            lock.mustReturn && !new.apps.containsAll(old.apps) -> SettingsUpdate.MUST_RETURN_FIRST
+            frozen && !new.apps.containsAll(old.apps) -> SettingsUpdate.MUST_RETURN_FIRST
             new.apps.size > Settings.MAX_APPS -> SettingsUpdate.TOO_MANY_APPS
             else -> save(new)
         }

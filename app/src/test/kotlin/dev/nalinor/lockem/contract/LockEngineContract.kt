@@ -219,6 +219,7 @@ abstract class LockEngineContract {
             waitForAccess()
             engine.leave(Leaving.RESET)
             val before = status
+            rig.hasAccess = true
             rig.diskWorks = false
             assertFalse(engine.stay())
             assertFalse(engine.setPaused(true))

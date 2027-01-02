@@ -53,7 +53,7 @@
 #define PROTO_HELD_LIMIT (2 * PROTO_HELD_MAX)
 
 /* Both ways. From the daemon: an app it still has to return. From the app, not in full mode: an app
-   to remember, sent for every held app before `arm`. It only adds. An app leaves the daemon's list
+   to remember, sent only for this greeting's mode before `arm`. It only adds. A debt leaves the list
    when `show` ends with ok or gone, or `hide` with gone, and in no other way. */
 #define MSG_HELD "held" /* frozen: held <package> */
 
@@ -78,7 +78,8 @@
 
 /* App to daemon. The app answers the greeting with its own frozen `hello <protocol> <version
    code>`. Then, to a daemon of the same protocol and mode: config with its apps, held for every
-   app, arm. To any other daemon only held for every app and arm, so no settings. */
+   app of its mode, arm. In return-only sessions: debts of that mode, arm none or unlock, no
+   settings and no lock events. Check hello against the caller: root UID 0, light/full UID 2000. */
 /* config <revision> <lock combo> <unlock combo> <vibrate 0|1> <auto> <number of apps>, and right
    after it exactly so many `chosen`. The daemon takes all of it at once or nothing. The apps are
    the chosen ones in light and root, for START_COMPUTER. In full there are none. */
@@ -86,7 +87,9 @@
 #define MSG_CHOSEN "chosen" /* chosen <package> */
 #define MSG_ARM "arm"       /* frozen: arm <turn> <none|lock|unlock|both> */
 /* frozen: ack <daemon> <sequence>, for a trigger or for alone. The app has taken over: the new
-   state is on its disk, or the request is refused for good. A repeat is acknowledged again. */
+   state and id are on its disk, the return is complete, or the request was refused for good.
+   Only those repeats are acknowledged. An unsaved partial or pending return still needs the daemon.
+   After ack the app resumes from disk, even if it dies before the first show. */
 #define MSG_ACK "ack"
 /* hide <id> <package>: failed before the first `arm` of the session and while `alone` waits for its
    `ack`, so an app the daemon has just returned is not hidden by an old command */
@@ -123,8 +126,9 @@
 #define AUTO_SCREEN_OFF "screen-off"
 #define AUTO_FIVE_MINUTES_OFF "five-minutes-off"
 
-/* The daemon returns only what is held. For CAUSE_COMPUTER it first adds every chosen app to what
-   is held, whoever disabled it. Nothing else is looked for or enabled. */
+/* For CAUSE_COMPUTER ask the app before adding anything to held. Use its current list, even
+   when empty. Without a reply or after data loss, use the last complete list, which may be
+   stale. Always return existing debts. Never scan for other disabled apps. */
 
 /* ok: Android confirms the new state. gone: the app is not installed. failed: Android refused and
    confirms that nothing changed. unknown: anything else, so the app stays held. */
@@ -176,7 +180,7 @@
 #define TERM_TIMEOUT_MS 20000
 #define GRAB_RENEW_MS 2000 /* how often the app repeats `feed grab` */
 #define GRAB_LEASE_MS 5000 /* without a repeat the keys go back to Android */
-#define GRAB_WATCHDOG_S 10 /* alarm(2) that kills a stuck daemon and so frees the keys */
+#define GRAB_WATCHDOG_S 10 /* alarm(2), not a bound while stopped by SIGSTOP */
 #define COURIER_TIMEOUT_MS 5000
 #define COURIER_HOLD_MS 60000 /* how long a courier keeps the app awake, at most */
 #define BOOT_KEY_WINDOW_MS 6000
@@ -195,14 +199,16 @@
 #define EXIT_FAILED 1    /* anything without a code of its own */
 #define EXIT_USAGE 2     /* wrong arguments */
 #define EXIT_UNTRUSTED 3 /* no pinned certificate, or the installed app has another one */
-#define EXIT_NOT_ALL 4   /* recover: some apps did not come back, their names are printed */
+#define EXIT_NOT_ALL 4   /* recover or trust: apps still held, keep old trust and state */
 #define EXIT_NO_LIST 5   /* recover: neither Lockem nor the daemon has a list of apps */
 
 /* Wakes a running daemon: look at FILE_RECOVER and call the app now. Means the same in every
    version, like frozen messages. */
 #define SIGNAL_WAKE SIGUSR1
 
-/* The daemon's files, %s is the package name. Only shell or root can open the directories. */
+/* The daemon's files, %s is the package name. Check existing objects too, including backups and
+   temporary files: expected owner, type and permissions, no symlinks or extra hard links. Fail
+   closed on mismatch. Never discard unresolved debts on uninstall, signer change or trust. */
 #define SHELL_DIR "/data/local/tmp/.lockem-%s"
 #define ROOT_DIR "/data/adb/lockem/%s"
 #define FILE_LOCK "lock"           /* flock, with the PID and the version */
@@ -213,10 +219,9 @@
    app and before the first `show` of a return. In root also config and arm, because the boot script
    starts the daemon without the app. No combos in light, no file in full. */
 #define FILE_STATE "state"
-/* Empty. The command from a computer creates it and wakes or starts the daemon, which adds the
-   chosen apps to what is held, saves FILE_STATE and sends the trigger. It deletes this file after
-   the app's `ack` or after its own return. So the request also reaches a daemon that was running
-   already and one that starts after a crash. */
+/* Empty. The command creates it and wakes or starts the daemon, which sends the trigger first.
+   Delete after ack or standalone return. Neither deletion nor ack proves that the apps are back.
+   See CAUSE_COMPUTER for the list and the fallback if the app does not answer. */
 #define FILE_RECOVER "recover"
 
 /* The last line of FILE_STATE and of the app's own state files: end <lines before it> <CRC-32 of

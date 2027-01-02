@@ -107,7 +107,8 @@ sealed interface LockReport {
 
     /**
      * The process died while it was hiding apps. Nothing more was hidden after that: what is in view
-     * stays in view until the person locks again. Only [LockEngine.resumeInterrupted] finds it.
+     * stays in view until the person locks again. Also reported when reconciliation finds Lockem
+     * still in view after the final state was written with [LockStatus.selfHidden].
      */
     data object Interrupted : LockReport
 
@@ -147,7 +148,8 @@ data class LockStatus(
     val lastReport: LockReport? = null,
 ) {
     /** For display only. Return each debt through its own mode, even for the same package name. */
-    val held: Set<String> get() = heldByMode.values.flatten().toSet()
+    val held: Set<String>
+        get() = heldByMode.values.flatten().toSet()
 
     /**
      * Something may still have to come back. Until it is false, no app leaves the list, the mode does
