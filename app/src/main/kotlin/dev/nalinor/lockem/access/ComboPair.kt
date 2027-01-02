@@ -32,8 +32,9 @@ internal class ComboPair : Closeable {
         val hide = lock.feed(change.timeMs, change.key.code, change.down) == ComboEvent.MATCH
         val show = unlock.feed(change.timeMs, change.key.code, change.down) == ComboEvent.MATCH
         if (!hide && !show) return null
+        val action = if (hide && (!show || lockLonger)) TriggerAction.LOCK else TriggerAction.UNLOCK
         arm(ComboTarget.NONE, null, null)
-        return if (hide && (!show || lockLonger)) TriggerAction.LOCK else TriggerAction.UNLOCK
+        return action
     }
 
     fun reset() {

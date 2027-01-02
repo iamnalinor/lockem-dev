@@ -37,7 +37,7 @@ class VolumeInput internal constructor(
     private var feed = KeyFeed.OFF
     private var window: BootWindow? = null
     private var armed: Arm? = null
-    private var match: TriggerAction? = null
+    private var match: Match? = null
     private var busy = false
     internal var observer: Job? = null
     internal val grabbing get() = feed == KeyFeed.GRAB && current.value == KeySource.ACCESSIBILITY
@@ -109,17 +109,16 @@ class VolumeInput internal constructor(
         if (feed != KeyFeed.OFF) changes.tryEmit(change)
         window?.key(change)
         val action = pair.feed(change) ?: return null
-        match = action
+        match = Match(action, checkNotNull(armed).turn)
         busy = true
         if (engine.settings.vibrate) buzz()
         return action
     }
 
     internal suspend fun performCombo(): LockReport? {
-        val action = match ?: return null
+        val recognized = match ?: return null
         match = null
-        val turn = checkNotNull(armed).turn
-        val report = engine.volumeCombo(action, turn)
+        val report = engine.volumeCombo(recognized.action, recognized.turn)
         busy = false
         armed = null
         refresh()
@@ -142,6 +141,11 @@ class VolumeInput internal constructor(
         observer?.cancel()
         pair.close()
     }
+
+    private data class Match(
+        val action: TriggerAction,
+        val turn: Long,
+    )
 
     private data class Arm(
         val turn: Long,
