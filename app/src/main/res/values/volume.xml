@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="volume_service_label">Lockem volume buttons</string>
+    <string name="volume_service_description">Lockem uses the volume buttons for shortcuts and recovery when ADB is unavailable. It does not read your screen.</string>
+    <string name="unlock_volume_advice">Use only the volume buttons to unlock. They work with the screen on even without ADB.</string>
+    <string name="unlock_power_warning">Power needs ADB. This combination won’t work if you restart without Wi-Fi.</string>
+</resources>

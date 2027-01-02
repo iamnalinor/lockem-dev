@@ -1,0 +1,46 @@
+package dev.nalinor.lockem.access
+
+import dev.nalinor.lockem.core.KeyChange
+import dev.nalinor.lockem.core.LockState
+import dev.nalinor.lockem.core.Mode
+import dev.nalinor.lockem.core.PersistentLockEngine
+import dev.nalinor.lockem.core.PhoneKey
+
+private const val START_MS = 6_000L
+private const val HOLD_MS = 3_000L
+
+internal class BootWindow(
+    private val opened: Long,
+) {
+    var deadline: Long? = null
+        private set
+    private var used = false
+
+    fun key(change: KeyChange) {
+        if (change.key != PhoneKey.VOLUME_DOWN || used) return
+        if (!change.down) {
+            deadline = null
+        } else if (deadline == null && change.timeMs < opened + START_MS) {
+            deadline = maxOf(opened, change.timeMs) + HOLD_MS
+        }
+    }
+
+    fun due(now: Long): Boolean {
+        val end = deadline ?: return false
+        if (now < end) return false
+        used = true
+        deadline = null
+        return true
+    }
+}
+
+internal fun offersVolumeRecovery(mode: Mode?): Boolean = mode == Mode.FULL || mode == Mode.LIGHT
+
+/** Consume the first connection even when unlocked. A later rebind is not a reboot. */
+internal suspend fun PersistentLockEngine.claimBoot(count: Long): Boolean =
+    disk.operation(false) {
+        if (count < 0 || record.boot == count || !offersVolumeRecovery(settings.mode)) return@operation false
+        // Like an unsaved return, a failed marker write can only survive in this process.
+        disk.save(record.copy(boot = count), keepOnFailure = true)
+        now.state != LockState.UNLOCKED
+    }
