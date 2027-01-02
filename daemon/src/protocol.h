@@ -30,9 +30,10 @@
 #define MSG_KEYS "keys"       /* keys <0|1>: the phone's keys disappeared or came back */
 #define MSG_LOG "log"         /* log <unix seconds> <i|w|e> <event> <code> */
 
-/* App to daemon. The app answers the greeting with its own frozen `hello <protocol> <version code>`,
-   then config and arm. */
-#define MSG_CONFIG "config" /* config <revision> <lock combo> <unlock combo> <vibrate 0|1> <auto> */
+/* App to daemon. The app answers the greeting with its own frozen `hello <protocol> <version
+   code>`, then config and arm. */
+#define MSG_CONFIG "config" /* config <revision> <lock combo> <unlock combo> <vibrate 0|1> <auto>  \
+                             */
 #define MSG_ARM "arm"       /* frozen: arm <none|lock|unlock> */
 #define MSG_ACK "ack"       /* frozen: ack <sequence>, or ack 0 for alone */
 #define MSG_HIDE "hide"     /* hide <id> <package> */
@@ -71,19 +72,20 @@
 #define FEED_WATCH "watch"
 #define FEED_GRAB "grab"
 
-#define BYE_REPLACED "replaced"       /* a newer session of the same daemon took over */
-#define BYE_UPGRADE "upgrade"         /* a daemon of the app's version is about to start */
-#define BYE_MODE "mode"               /* the daemon runs for another mode */
+#define BYE_REPLACED "replaced" /* a newer session of the same daemon took over */
+#define BYE_UPGRADE "upgrade"   /* a daemon of the app's version is about to start */
+#define BYE_MODE "mode"         /* the daemon runs for another mode */
 /* Return what is held, delete the root files, answer `bye reset` and exit. If an app did not come
    back, answer `result 0 failed` and stay. The forced form exits anyway. */
 #define BYE_RESET "reset"
 #define BYE_RESET_FORCE "reset-force"
-#define BYE_PROTOCOL "protocol"       /* the other side broke the rules above */
+#define BYE_PROTOCOL "protocol" /* the other side broke the rules above */
 
 /* Times in milliseconds. */
 #define HELLO_TIMEOUT_MS 5000
-#define ACK_TIMEOUT_MS 1000 /* then the session counts as dead and a courier is sent */
-#define ALONE_AFTER_MS 10000 /* without an ack since the trigger, the daemon returns apps itself */
+#define ACK_TIMEOUT_MS 1000  /* then the session counts as dead and a courier is sent */
+#define ALONE_AFTER_MS 10000 /* without an ack since the trigger, the daemon returns apps itself   \
+                              */
 #define WRITE_TIMEOUT_MS 1000
 #define GRAB_RENEW_MS 2000 /* how often the app repeats `feed grab` */
 #define GRAB_LEASE_MS 5000 /* without a repeat the keys go back to Android */
