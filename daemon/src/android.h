@@ -10,7 +10,9 @@
 
 typedef enum {
     APP_VISIBLE,
-    APP_HIDDEN, /* disabled, hidden, or both */
+    APP_DISABLED, /* still in Android's settings */
+    APP_HIDDEN,
+    APP_DISABLED_AND_HIDDEN, /* what root does */
     APP_GONE,
     APP_UNKNOWN,
 } app_state_t;
@@ -18,6 +20,10 @@ typedef enum {
 /* Reads what `dumpsys package <package>` printed. */
 app_state_t app_state_read(FILE *in, const char *package);
 app_state_t app_state(const char *package);
+
+static inline bool app_out_of_view(app_state_t state) {
+    return state == APP_DISABLED || state == APP_HIDDEN || state == APP_DISABLED_AND_HIDDEN;
+}
 
 /* Hides or returns an app and asks Android what came out of it. `text` gets Android's own answer
    when it refused. */

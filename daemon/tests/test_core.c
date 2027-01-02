@@ -18,6 +18,8 @@ static char did[1 << 16]; /* every step, separated with "; " */
 static bool save_works;
 static char broken[256]; /* this app answers every command with a failure */
 
+static const char *light_owes; /* in the files of light, to a daemon of full */
+
 static void note(const char *step, const char *detail) {
     size_t used = strlen(did);
     snprintf(did + used, sizeof did - used, "%s%s%s", used ? "; " : "", step, detail);
@@ -56,9 +58,14 @@ static bool op_save(void *context) {
     note(save_works ? "save" : "save fails", "");
     return save_works;
 }
-static void op_forget(void *context) {
+static bool op_forget(void *context, app_list_t *left) {
     (void)context;
+    if (light_owes[0]) {
+        note("forget fails", "");
+        return !apps_add(left, light_owes);
+    }
     note("forget", "");
+    return true;
 }
 static void op_recovered(void *context) {
     (void)context;
@@ -88,6 +95,7 @@ static void forget_steps(void) {
 static void begin(run_mode_t mode) {
     now = 1000;
     save_works = true;
+    light_owes = "";
     broken[0] = '\0';
     forget_steps();
     core_init(&core, &OPS, NULL, mode, START_APP, LOCKEM, 7, ME);
@@ -1011,6 +1019,46 @@ static void test_debts_are_saved_when_the_session_breaks(void) {
     CHECK(strstr(did, "save") != NULL);
 }
 
+static void test_nobody_sleeps_through_the_five_minutes(void) {
+    ready_for_auto("five-minutes-off");
+    core_screen(&core, now, 0, true);
+    core_screen(&core, now, 1000, false);
+    /* The phone slept all this time, and a person has just turned the screen on. */
+    core_screen(&core, now, 301000, true);
+    CHECK(core.trigger.active && core.trigger.lock);
+
+    ready_for_auto("five-minutes-off");
+    core_screen(&core, now, 1000, false);
+    core_screen(&core, now, 300999, true);
+    core_screen(&core, now, 301000, true);
+    CHECK(!core.trigger.active);
+}
+
+static void test_damaged_file_is_kept_until_the_app_sends_its_list(void) {
+    begin(MODE_IS_LIGHT);
+    core.damaged = true;
+    core_start(&core, now, true);
+    connect_app();
+    forget_steps();
+    line("bye reset");
+    DID("> stay 0");
+    line("config 5 " LOCK_COMBO " " UNLOCK_COMBO " 1 never 0");
+    line("bye reset");
+    DID("save; forget; > bye reset; leave 0");
+}
+
+static void test_full_stays_for_the_apps_of_light(void) {
+    ready(MODE_IS_FULL, NULL, "arm 4 lock");
+    line("feed grab");
+    light_owes = "app.b";
+    forget_steps();
+    line("bye reset");
+    DID("release; forget fails; > held app.b; > stay 1");
+    light_owes = "";
+    line("bye reset");
+    DID("forget; > bye reset; leave 0");
+}
+
 /* ---- volume down after a boot ---- */
 
 static void boot(const char *held, int64_t down_after, int64_t down_for) {
@@ -1111,6 +1159,9 @@ int main(void) {
     RUN(test_grab_ends_when_the_app_stops_asking);
     RUN(test_combo_works_while_keys_are_grabbed);
     RUN(test_debts_are_saved_when_the_session_breaks);
+    RUN(test_nobody_sleeps_through_the_five_minutes);
+    RUN(test_damaged_file_is_kept_until_the_app_sends_its_list);
+    RUN(test_full_stays_for_the_apps_of_light);
     RUN(test_volume_down_after_a_boot_returns_everything);
     TEST_SUMMARY();
     return TEST_EXIT();

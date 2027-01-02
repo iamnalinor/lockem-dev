@@ -32,18 +32,19 @@ static app_state_t read_text(const char *text, const char *package) {
 static void test_states(void) {
     CHECK_STATE(APP_VISIBLE, BEFORE PACKAGE("com.chat") USER("0", "true", "false", "0"));
     CHECK_STATE(APP_VISIBLE, BEFORE PACKAGE("com.chat") USER("0", "true", "false", "1"));
-    CHECK_STATE(APP_HIDDEN, BEFORE PACKAGE("com.chat") USER("0", "true", "false", "2"));
-    CHECK_STATE(APP_HIDDEN, BEFORE PACKAGE("com.chat") USER("0", "true", "false", "3"));
-    CHECK_STATE(APP_HIDDEN, BEFORE PACKAGE("com.chat") USER("0", "true", "false", "4"));
+    CHECK_STATE(APP_DISABLED, BEFORE PACKAGE("com.chat") USER("0", "true", "false", "2"));
+    CHECK_STATE(APP_DISABLED, BEFORE PACKAGE("com.chat") USER("0", "true", "false", "3"));
+    CHECK_STATE(APP_DISABLED, BEFORE PACKAGE("com.chat") USER("0", "true", "false", "4"));
     CHECK_STATE(APP_HIDDEN, BEFORE PACKAGE("com.chat") USER("0", "true", "true", "1"));
+    CHECK_STATE(APP_DISABLED_AND_HIDDEN, BEFORE PACKAGE("com.chat") USER("0", "true", "true", "3"));
     CHECK_STATE(APP_GONE, BEFORE PACKAGE("com.chat") USER("0", "false", "false", "0"));
 }
 
 static void test_only_the_main_user_counts(void) {
     CHECK_STATE(APP_VISIBLE, BEFORE PACKAGE("com.chat") USER("0", "true", "false", "0")
                                  USER("10", "true", "true", "3"));
-    CHECK_STATE(APP_HIDDEN, BEFORE PACKAGE("com.chat") USER("10", "true", "false", "0")
-                                USER("0", "true", "false", "3"));
+    CHECK_STATE(APP_DISABLED, BEFORE PACKAGE("com.chat") USER("10", "true", "false", "0")
+                                  USER("0", "true", "false", "3"));
 }
 
 static void test_other_apps_do_not_count(void) {
@@ -51,10 +52,10 @@ static void test_other_apps_do_not_count(void) {
                                  PACKAGE("com.chat") USER("0", "true", "false", "0"));
     CHECK_STATE(APP_UNKNOWN, BEFORE PACKAGE("com.chat.two") USER("0", "true", "false", "3"));
     /* The factory version of an updated system app. */
-    CHECK_STATE(APP_HIDDEN, BEFORE PACKAGE("com.chat")
-                                USER("0", "true", "false",
-                                     "3") "\nHidden system packages:\n" PACKAGE("com.chat")
-                                    USER("0", "true", "false", "0"));
+    CHECK_STATE(APP_DISABLED, BEFORE PACKAGE("com.chat")
+                                  USER("0", "true", "false",
+                                       "3") "\nHidden system packages:\n" PACKAGE("com.chat")
+                                      USER("0", "true", "false", "0"));
     CHECK_STATE(APP_UNKNOWN, BEFORE "\nHidden system packages:\n" PACKAGE("com.chat")
                                  USER("0", "true", "false", "0"));
 }
@@ -74,7 +75,7 @@ static void test_strange_answers(void) {
     CHECK_STATE(
         APP_UNKNOWN,
         BEFORE PACKAGE("com.chat") "    User 0: installed=true nothidden=false enabled=0\n");
-    CHECK_STATE(APP_HIDDEN, BEFORE PACKAGE("com.chat") USER("0", "true", "false", "9"));
+    CHECK_STATE(APP_DISABLED, BEFORE PACKAGE("com.chat") USER("0", "true", "false", "9"));
 }
 
 int main(void) {

@@ -7,10 +7,13 @@
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
-#define FOLDER "/dev/input"
+#ifndef INPUT_FOLDER /* the tests have a folder of their own */
+#define INPUT_FOLDER "/dev/input"
+#endif
 
 static const int OUR_KEYS[] = {KEY_VOLUMEDOWN, KEY_VOLUMEUP, KEY_POWER};
 enum { OUR_KEYS_COUNT = sizeof OUR_KEYS / sizeof OUR_KEYS[0] };
@@ -42,11 +45,13 @@ static bool add(keys_t *keys, const char *name) {
     key_bits_t bits = {0};
     char path[64];
     if (keys->count == KEYS_DEVICES || strlen(name) >= sizeof keys->devices[0].name) return false;
-    strcpy(path, FOLDER "/");
+    strcpy(path, INPUT_FOLDER "/");
     strcat(path, name);
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return false; /* no rights yet: an IN_ATTRIB follows */
     bool ours = false;
+    struct stat info = {0};
+    fstat(fd, &info);
     if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) >= 0)
         for (int i = 0; i < OUR_KEYS_COUNT; i++) ours |= has(bits, OUR_KEYS[i]);
     if (!ours) {
@@ -58,30 +63,31 @@ static bool add(keys_t *keys, const char *name) {
     memset(&keys->devices[i], 0, sizeof keys->devices[i]);
     keys->devices[i].fd = fd;
     keys->devices[i].monotonic = ioctl(fd, EVIOCSCLOCKID, &clock) == 0;
+    keys->devices[i].device = info.st_dev;
+    keys->devices[i].node = info.st_ino;
     strcpy(keys->devices[i].name, name);
     return true;
 }
 
+static bool is_same(const keys_t *keys, int i, int folder) {
+    struct stat info;
+    return fstatat(folder, keys->devices[i].name, &info, 0) == 0 &&
+           info.st_dev == keys->devices[i].device && info.st_ino == keys->devices[i].node;
+}
+
 static bool scan(keys_t *keys) {
     bool changed = false;
-    DIR *folder = opendir(FOLDER);
+    DIR *folder = opendir(INPUT_FOLDER);
     if (!folder) return false;
-    bool present[KEYS_DEVICES] = {false};
-    int before = keys->count;
-    for (struct dirent *entry; (entry = readdir(folder));) {
-        if (strncmp(entry->d_name, "event", 5) != 0) continue;
-        int i = known(keys, entry->d_name);
-        if (i >= 0 && i < before)
-            present[i] = true;
-        else if (i < 0)
-            changed |= add(keys, entry->d_name);
-    }
-    closedir(folder);
-    for (int i = before - 1; i >= 0; i--) {
-        if (present[i]) continue;
+    for (int i = keys->count - 1; i >= 0; i--) {
+        if (is_same(keys, i, dirfd(folder))) continue;
         drop(keys, i);
         changed = true;
     }
+    for (struct dirent *entry; (entry = readdir(folder));)
+        if (!strncmp(entry->d_name, "event", 5) && known(keys, entry->d_name) < 0)
+            changed |= add(keys, entry->d_name);
+    closedir(folder);
     return changed;
 }
 
@@ -89,7 +95,8 @@ void keys_open(keys_t *keys) {
     memset(keys, 0, sizeof *keys);
     keys->watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     /* Before the first look, so nothing is missed in between. */
-    if (keys->watch >= 0) inotify_add_watch(keys->watch, FOLDER, IN_CREATE | IN_ATTRIB | IN_DELETE);
+    if (keys->watch >= 0)
+        inotify_add_watch(keys->watch, INPUT_FOLDER, IN_CREATE | IN_ATTRIB | IN_DELETE);
     scan(keys);
 }
 
@@ -123,6 +130,7 @@ keys_read_t keys_read(keys_t *keys, int fd, key_event_t *out) {
     if (got < 0 && (errno == EAGAIN || errno == EINTR)) return KEYS_NOTHING;
     if (got != (ssize_t)sizeof event) { /* unplugged */
         drop(keys, i);
+        scan(keys); /* the next one may be there already */
         return KEYS_LOST;
     }
     /* The kernel's buffer was full. Everything up to the next report is a fragment. */

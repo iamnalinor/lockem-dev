@@ -5,6 +5,7 @@
 #include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #define KEYS_DEVICES 16
 
@@ -14,6 +15,8 @@ typedef struct {
     struct {
         int fd;
         char name[32];
+        dev_t device; /* and the number of its node, because names are used again */
+        ino_t node;
         bool monotonic;
         bool dropped;
         bool grabbed;
@@ -33,7 +36,7 @@ typedef enum { KEYS_NOTHING, KEYS_EVENT, KEYS_LOST } keys_read_t;
 void keys_open(keys_t *keys);
 /* Fills in KEYS_DEVICES + 1 entries at most and returns how many. */
 int keys_poll(const keys_t *keys, struct pollfd *out);
-/* True when a device came or went. */
+/* True when a device came, went or was replaced by another one of the same name. */
 bool keys_rescan(keys_t *keys);
 /* One event of a device. KEYS_LOST: some events are missing, so a half-typed combo is void. */
 keys_read_t keys_read(keys_t *keys, int fd, key_event_t *out);

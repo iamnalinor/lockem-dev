@@ -75,7 +75,7 @@ void core_log(core_t *core, char level, const char *event, int code) {
 
 static bool save(core_t *core) {
     if (core->mode == MODE_IS_FULL) return true;
-    if (core->ops->save(core->context)) return true;
+    if (!core->damaged && core->ops->save(core->context)) return true;
     core_log(core, 'e', LOG_STATE_NOT_SAVED, 0);
     return false;
 }
@@ -158,6 +158,8 @@ static void plan_next_call(core_t *core, int64_t now) {
 
 static void end_session(core_t *core, int64_t now) {
     if (core->session == SESSION_NONE) return;
+    if (core->held_unsaved) save(core);
+    core->held_unsaved = false;
     core->session = SESSION_NONE;
     core->session_ends_at = -1;
     core->armed = false;
@@ -307,28 +309,50 @@ static void add_all(core_t *core, app_list_t *to, const app_list_t *from) {
         if (!apps_add(to, from->names[i])) core_log(core, 'e', LOG_HELD_OVERFLOW, to->count);
 }
 
+/* Lockem has not answered, so its last list is the best one there is. */
+static void recover_from_copy(core_t *core) {
+    add_all(core, &core->held, &core->chosen);
+    add_all(core, &core->targets, &core->held);
+    core->targets_from = core->chosen_known ? LIST_COPY : LIST_NONE;
+    core->recover_runs = true;
+}
+
+static void finish_recover(core_t *core) {
+    if (core->recover_runs) core->ops->recovered(core->context);
+    core->recover_runs = false;
+}
+
 static void finish_alone(core_t *core, int64_t now) {
-    if (!strcmp(core->alone.cause, CAUSE_COMPUTER)) core->ops->recovered(core->context);
+    finish_recover(core);
     core_log(core, 'w', LOG_ACTED_ALONE, core->held.count);
     core->calls_failed = 0;
     listen_again(core);
     call_soon(core, now);
 }
 
+static void stay(core_t *core, int64_t now, const app_list_t *left) {
+    if (core->session == SESSION_OPEN) {
+        for (int i = 0; i < left->count; i++) say(core, MSG_HELD " %s", left->names[i]);
+        say(core, MSG_STAY " %d", left->count);
+    }
+    listen_again(core);
+    call_soon(core, now);
+}
+
 static void finish_bye(core_t *core, int64_t now) {
+    static app_list_t left;
     bool reset = strcmp(core->bye, BYE_MODE) != 0;
     bool forced = !strcmp(core->bye, BYE_RESET_FORCE);
-    if (core->held.count && !forced) {
-        if (core->session == SESSION_OPEN) {
-            for (int i = 0; i < core->held.count; i++)
-                say(core, MSG_HELD " %s", core->held.names[i]);
-            say(core, MSG_STAY " %d", core->held.count);
-        }
-        listen_again(core);
-        call_soon(core, now);
+    finish_recover(core);
+    if (!forced && (core->held.count || (reset && core->damaged))) {
+        stay(core, now, &core->held);
         return;
     }
-    if (reset) core->ops->forget(core->context);
+    left.count = 0;
+    if (reset && !core->ops->forget(core->context, &left)) {
+        stay(core, now, &left);
+        return;
+    }
     if (connected(core)) say(core, MSG_BYE " %s", core->bye);
     core->ops->leave(core->context, EXIT_STARTED);
 }
@@ -343,8 +367,9 @@ static void finish_return(core_t *core, int64_t now) {
     } else {
         /* Another signature may still become ours again, so only an app that is gone is forgotten.
          */
-        if (core->orphan_exit == EXIT_STARTED && !core->held.count)
-            core->ops->forget(core->context);
+        static app_list_t left;
+        if (core->orphan_exit == EXIT_STARTED && !core->held.count && !core->damaged)
+            core->ops->forget(core->context, &left);
         core->ops->leave(core->context, core->orphan_exit);
     }
 }
@@ -375,16 +400,16 @@ static void begin_return(core_t *core, int64_t now, return_reason_t reason) {
     return_step(core, now);
 }
 
+static int64_t next_sequence(core_t *core) {
+    if (core->sequence >= SEQUENCE_MAX) core->sequence = 0;
+    return ++core->sequence;
+}
+
 static void act_alone(core_t *core, int64_t now, const char *cause) {
-    if (!strcmp(cause, CAUSE_COMPUTER)) {
-        /* Lockem has not answered, so its last list is the best one there is. */
-        add_all(core, &core->held, &core->chosen);
-        add_all(core, &core->targets, &core->held);
-        core->targets_from = core->chosen_known ? LIST_COPY : LIST_NONE;
-    }
+    if (!strcmp(cause, CAUSE_COMPUTER)) recover_from_copy(core);
     core->trigger.active = false;
     core->target = LISTEN_NONE;
-    core->alone = (alone_t){.active = true, .sequence = ++core->sequence};
+    core->alone = (alone_t){.active = true, .sequence = next_sequence(core)};
     strcpy(core->alone.daemon, core->daemon);
     snprintf(core->alone.cause, sizeof core->alone.cause, "%s", cause);
     /* `alone` is a part of the greeting, so the app learns about it in a new session. */
@@ -407,10 +432,9 @@ static void begin_trigger(core_t *core, int64_t now, bool lock, const char *caus
     bool by_hand = !strcmp(cause, CAUSE_COMBO) || !strcmp(cause, CAUSE_BOOT_KEY);
     /* Before anything else: a person waits for it. */
     if (by_hand && (core->config.vibrate || !core->config.known)) core->ops->buzz(core->context);
-    if (core->sequence >= SEQUENCE_MAX) core->sequence = 0;
     core->trigger = (trigger_t){
         .active = true,
-        .sequence = ++core->sequence,
+        .sequence = next_sequence(core),
         .turn = core->turn,
         .ms = now,
         .lock = lock,
@@ -526,6 +550,9 @@ static bool config_begins(core_t *core, const message_t *message) {
 
 static void config_ends(core_t *core) {
     core->chosen_left = -1;
+    /* The screen is judged by other rules now. */
+    if (core->config.auto_lock != core->new_config.auto_lock) core->screen_known = false;
+    core->damaged = false;
     core->config = core->new_config;
     core->chosen = core->new_chosen;
     core->chosen_known = true;
@@ -595,7 +622,7 @@ static bool on_ack(core_t *core, const message_t *message) {
         /* The app goes on with what is left. */
         if (core->returning == RETURN_ALONE) {
             core->returning = RETURN_NONE;
-            if (!strcmp(core->alone.cause, CAUSE_COMPUTER)) core->ops->recovered(core->context);
+            finish_recover(core);
         }
         core->owes_arm = true;
         save(core);
@@ -610,6 +637,16 @@ static bool on_bye(core_t *core, int64_t now, const message_t *message) {
     if (!strcmp(reason, BYE_MODE) || !strcmp(reason, BYE_RESET) ||
         !strcmp(reason, BYE_RESET_FORCE)) {
         strcpy(core->bye, reason);
+        /* The return may take long, and nobody would hold the keys meanwhile. */
+        set_feed(core, FEED_IS_OFF, now);
+        /* An app that has lost its data sends everybody away and knows nothing of what is hidden.
+         */
+        if (core->mode != MODE_IS_FULL && (core->recover_waits || recovering(core))) {
+            if (!recovering(core)) core->targets = core->held;
+            core->recover_waits = false;
+            recover_from_copy(core);
+            save(core);
+        }
         core->trigger.active = false;
         begin_return(core, now, RETURN_BYE);
         return true;
@@ -776,7 +813,8 @@ void core_screen(core_t *core, int64_t now, int64_t boottime, bool on) {
     bool was_on = core->screen_on;
     core->screen_known = true;
     core->screen_on = on;
-    if (on) return;
+    /* The phone slept, and the screen went on right after: it was off all that time. */
+    if (on && (!known || was_on)) return;
     if (!known || was_on) {
         core->screen_off_at = boottime;
         /* A daemon that starts in the dark does not know when the screen went off. */
@@ -808,15 +846,19 @@ static void earlier(int64_t *next, int64_t at) {
     if (at >= 0 && (*next < 0 || at < *next)) *next = at;
 }
 
+/* A press that began in time may end later. */
+static int64_t window_check_at(const core_t *core) {
+    bool in_time = core->down_since >= 0 && core->down_since <= core->window_ends_at;
+    return in_time ? core->down_since + BOOT_KEY_HOLD_MS : core->window_ends_at;
+}
+
 static void check_window(core_t *core, int64_t now) {
     if (core->window_ends_at < 0) return;
-    int64_t held_until = core->down_since < 0 ? -1 : core->down_since + BOOT_KEY_HOLD_MS;
-    if (due(held_until, now) && held_until <= core->window_ends_at) {
-        core->window_ends_at = -1;
-        core_request(core, now, false, CAUSE_BOOT_KEY);
-    } else if (now >= core->window_ends_at) {
-        core->window_ends_at = -1;
-    }
+    int64_t at = window_check_at(core);
+    if (now < at) return;
+    bool held = core->down_since >= 0 && core->down_since <= core->window_ends_at;
+    core->window_ends_at = -1;
+    if (held) core_request(core, now, false, CAUSE_BOOT_KEY);
 }
 
 int64_t core_tick(core_t *core, int64_t now) {
@@ -841,10 +883,7 @@ int64_t core_tick(core_t *core, int64_t now) {
     if (core->feed == FEED_IS_GRAB) earlier(&next, core->grab_ends_at);
     earlier(&next, core->session_ends_at);
     if (core->trigger.active) earlier(&next, core->trigger.act_at);
-    if (core->window_ends_at >= 0) {
-        earlier(&next, core->window_ends_at);
-        if (core->down_since >= 0) earlier(&next, core->down_since + BOOT_KEY_HOLD_MS);
-    }
+    if (core->window_ends_at >= 0) earlier(&next, window_check_at(core));
     if (free) earlier(&next, core->call_at);
     return next;
 }

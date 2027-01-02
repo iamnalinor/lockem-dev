@@ -23,8 +23,6 @@ enum {
 #define STATE_LIST "list"
 /* Only in FILE_TARGETS: list_source_t. */
 #define TARGETS_FROM "from"
-#define TARGETS_NEW FILE_TARGETS ".new"
-#define STATE_NEW FILE_STATE ".new"
 #define STATE_BEFORE FILE_STATE ".old"
 
 uint32_t crc32_of(const void *data, size_t size) {
@@ -88,10 +86,14 @@ static int write_lines(const core_t *core, FILE *out) {
     return lines;
 }
 
-static bool write_file(int folder, const char *name, const char *data, size_t size) {
-    int fd = file_open(folder, name, O_WRONLY | O_CREAT);
+/* The file takes its place only when all of it is on the disk. */
+static bool replace_file(int folder, const char *name, const char *data, size_t size) {
+    char temporary[32];
+    snprintf(temporary, sizeof temporary, "%.24s.new", name);
+    unlinkat(folder, temporary, 0);
+    int fd = file_open(folder, temporary, O_WRONLY | O_CREAT | O_EXCL);
     if (fd < 0) return false;
-    bool good = ftruncate(fd, 0) == 0;
+    bool good = true;
     while (size && good) {
         ssize_t written = write(fd, data, size);
         if (written < 0 && errno == EINTR) continue;
@@ -101,7 +103,10 @@ static bool write_file(int folder, const char *name, const char *data, size_t si
         size -= (size_t)written;
     }
     good = good && fsync(fd) == 0;
-    return close(fd) == 0 && good;
+    good = close(fd) == 0 && good;
+    good = good && renameat(folder, temporary, folder, name) == 0 && fsync(folder) == 0;
+    if (!good) unlinkat(folder, temporary, 0);
+    return good;
 }
 
 /* NULL when the file cannot be read: *error is ENOENT when there is none, EPERM when it is not
@@ -128,33 +133,18 @@ static char *read_file(int folder, const char *name, size_t *size, int *error) {
 
 typedef int (*lines_t)(const core_t *core, FILE *out);
 
-/* The lines and the last one, which proves that they are all there. */
-static bool write_with_end(const core_t *core, lines_t write_these, int folder, const char *name) {
+/* The lines and the last one, which proves that they are all there. NULL without memory. */
+static char *with_end(const core_t *core, lines_t write_these, size_t *size) {
     char *data = NULL;
-    size_t size = 0;
-    FILE *out = open_memstream(&data, &size);
-    if (!out) return false;
+    FILE *out = open_memstream(&data, size);
+    if (!out) return NULL;
     int lines = write_these(core, out);
     if (fflush(out) == 0)
-        fprintf(out, STATE_END " %d %08" PRIx32 "\n", lines, crc32_of(data, size));
+        fprintf(out, STATE_END " %d %08" PRIx32 "\n", lines, crc32_of(data, *size));
     bool good = !ferror(out);
-    good = fclose(out) == 0 && good && write_file(folder, name, data, size);
+    if (fclose(out) == 0 && good) return data;
     free(data);
-    return good;
-}
-
-bool state_save(const core_t *core, int folder) {
-    bool good = write_with_end(core, write_lines, folder, STATE_NEW);
-    int error;
-    size_t before_size;
-    char *before = read_file(folder, FILE_STATE, &before_size, &error);
-    if (error == EPERM) good = false;
-    if (good && before) good = write_file(folder, STATE_BEFORE, before, before_size);
-    free(before);
-
-    good = good && renameat(folder, STATE_NEW, folder, FILE_STATE) == 0 && fsync(folder) == 0;
-    if (!good) unlinkat(folder, STATE_NEW, 0);
-    return good;
+    return NULL;
 }
 
 /* Cuts off the last line and checks the rest against it. */
@@ -248,9 +238,8 @@ static void clear(core_t *core) {
     core->boot_id[0] = '\0';
 }
 
-static bool load(core_t *core, int folder, const char *name, int *error) {
-    size_t size;
-    char *data = read_file(folder, name, &size, error);
+/* Changes the data. */
+static bool parse(core_t *core, char *data, size_t size) {
     bool good = data && check_end(data, size);
     clear(core);
     if (good) {
@@ -260,10 +249,67 @@ static bool load(core_t *core, int folder, const char *name, int *error) {
             if (*line) good = read_line(core, line, &listed);
         if (core->chosen_known && listed != core->chosen.count) good = false;
     }
-    free(data);
     if (!good) clear(core);
     return good;
 }
+
+static bool load(core_t *core, int folder, const char *name, int *error) {
+    size_t size = 0;
+    char *data = read_file(folder, name, &size, error);
+    bool good = parse(core, data, size);
+    free(data);
+    return good;
+}
+
+/* ---- writing ---- */
+
+/* True when the file called `name` is whole and is enough to return everything that `core` holds:
+   it may be the only one left. */
+static bool is_enough(const core_t *core, int folder, const char *name) {
+    static core_t other;
+    int error;
+    other.mode = core->mode;
+    if (!load(&other, folder, name, &error)) return false;
+    if (core->chosen_known && !other.chosen_known) return false;
+    for (int i = 0; i < core->held.count; i++)
+        if (!apps_have(&other.held, core->held.names[i]) &&
+            !apps_have(&other.chosen, core->held.names[i]))
+            return false;
+    return true;
+}
+
+/* Somebody has touched it, so it is not ours to write either. */
+static bool is_strange(int folder, const char *name) {
+    int fd = file_open(folder, name, O_RDONLY);
+    if (fd >= 0) close(fd);
+    return fd < 0 && errno != ENOENT;
+}
+
+/* The previous file stays as a copy. When it is damaged, or does not know an app that is not one of
+   the chosen, the copy is the new file itself. */
+static bool keep_copy(const core_t *core, int folder, const char *data, size_t size) {
+    int error;
+    size_t before_size = 0;
+    char *before = read_file(folder, FILE_STATE, &before_size, &error);
+    bool good = !is_strange(folder, FILE_STATE) && !is_strange(folder, STATE_BEFORE);
+    if (good && is_enough(core, folder, FILE_STATE))
+        good = before && replace_file(folder, STATE_BEFORE, before, before_size);
+    else if (good && !is_enough(core, folder, STATE_BEFORE))
+        good = replace_file(folder, STATE_BEFORE, data, size);
+    free(before);
+    return good;
+}
+
+bool state_save(const core_t *core, int folder) {
+    size_t size = 0;
+    char *data = with_end(core, write_lines, &size);
+    bool good =
+        data && keep_copy(core, folder, data, size) && replace_file(folder, FILE_STATE, data, size);
+    free(data);
+    return good;
+}
+
+/* ---- reading ---- */
 
 state_result_t state_load(core_t *core, int folder) {
     int error, error_before;
@@ -275,11 +321,15 @@ state_result_t state_load(core_t *core, int folder) {
         clear(core);
         return STATE_REFUSED;
     }
-    if (before) load(core, folder, STATE_BEFORE, &error_before);
+    if (before) before = load(core, folder, STATE_BEFORE, &error_before);
     if (error == ENOENT && error_before == ENOENT) return STATE_MISSING;
-    /* The copy is one step behind and nobody knows which one, so only the way back is open. */
+    /* The copy is one step behind and nobody knows which one, so only the way back is open. An app
+       that was hidden last is one of the chosen, see keep_copy. */
     core->target = LISTEN_UNLOCK;
-    return before ? STATE_OLD : STATE_DAMAGED;
+    bool whole = before && core->chosen_known;
+    for (int i = 0; i < core->chosen.count; i++)
+        whole = apps_add(&core->held, core->chosen.names[i]) && whole;
+    return whole ? STATE_OLD : STATE_DAMAGED;
 }
 
 /* ---- what the command from a computer waits for ---- */
@@ -292,8 +342,11 @@ static int write_targets(const core_t *core, FILE *out) {
 }
 
 bool targets_save(const core_t *core, int folder) {
-    return write_with_end(core, write_targets, folder, TARGETS_NEW) &&
-           renameat(folder, TARGETS_NEW, folder, FILE_TARGETS) == 0;
+    size_t size = 0;
+    char *data = with_end(core, write_targets, &size);
+    bool good = data && replace_file(folder, FILE_TARGETS, data, size);
+    free(data);
+    return good;
 }
 
 static bool read_target(char *line, app_list_t *targets, list_source_t *from) {

@@ -45,8 +45,11 @@ typedef struct {
     void (*buzz)(void *context);
     void (*run)(void *context, bool hide, const char *package); /* ends with core_ran */
     void (*grab)(void *context, bool on);
-    bool (*save)(void *context);      /* the state file, see state.h */
-    void (*forget)(void *context);    /* delete all the daemon's files */
+    bool (*save)(void *context); /* the state file, see state.h */
+    /* Deletes all the daemon's files. Full first returns what Light has left in them. When not
+       everything came back, nothing is deleted, `left` gets the apps that are known, and it is
+       false. */
+    bool (*forget)(void *context, app_list_t *left);
     void (*recovered)(void *context); /* write down the targets and delete FILE_RECOVER */
     void (*leave)(void *context, int exit_code);
 } core_ops_t;
@@ -114,6 +117,8 @@ typedef struct {
     listen_t target;
     alone_t alone;
     char boot_id[40]; /* root: the last boot that had its volume window */
+    bool damaged;     /* the file was, and somebody may be missing in `held`. Until the app sends
+                         its own list, the file is not written and not deleted */
 
     core_session_t session;
     bool app_speaks_ours;
@@ -136,6 +141,7 @@ typedef struct {
     char bye[16];
     int orphan_exit;
     bool recover_waits; /* until the return that runs already ends */
+    bool recover_runs;  /* the daemon itself returns for it, and has not answered yet */
     /* What the command from a computer has to see come back. */
     app_list_t targets;
     list_source_t targets_from;

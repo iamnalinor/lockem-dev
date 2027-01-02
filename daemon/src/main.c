@@ -31,6 +31,9 @@
 #ifndef RECOVER_WAIT_MS
 #define RECOVER_WAIT_MS 90000
 #endif
+#ifndef RECOVER_CHECK_MS
+#define RECOVER_CHECK_MS 20000
+#endif
 
 enum {
     SCREEN_CHECK_MS = 1000, /* reading a property */
@@ -116,23 +119,56 @@ static void do_screen(const void *input, job_answer_t *answer) {
 
 /* ---- returning without a daemon ---- */
 
-/* Returns what the last daemon left and the apps in `more`. True when everything is back and that
-   is on the disk. Without a folder there is no list, and nowhere to write one. */
-static bool return_left(run_mode_t mode, const app_list_t *more) {
+/* What a return without a daemon works with. */
+typedef struct {
+    FILE *more;           /* names of other apps to return, one in a line, or NULL */
+    bool forget_unknown;  /* a person has agreed to lose what the damaged file does not say */
+    app_list_t *not_back; /* gets what did not come back as far as it fits, or NULL */
+} return_t;
+
+/* Returns the apps in the list and writes down and prints those that did not come back. */
+static bool return_list(run_mode_t mode, app_list_t *apps, app_list_t *not_back) {
+    bool fits = true;
+    apps_return(mode, home.package, apps);
+    for (int i = 0; i < apps->count; i++) {
+        printf("%s\n", apps->names[i]);
+        fits = apps_add(not_back, apps->names[i]) && fits;
+    }
+    if (!fits) fprintf(stderr, "there are too many of them to remember\n");
+    return !apps->count;
+}
+
+/* The next names from the file. False at its end. */
+static bool read_names(FILE *in, app_list_t *out) {
+    char line[PROTO_PACKAGE_MAX + 2];
+    out->count = 0;
+    while (out->count < PROTO_HELD_LIMIT && fgets(line, sizeof line, in)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (pkg_valid(line)) apps_add(out, line);
+    }
+    return out->count > 0;
+}
+
+/* Returns what the last daemon left and `more`. True when everything is back and that is on the
+   disk. Needs the lock. Without a folder there is no list, and nowhere to write one. */
+static bool return_left(run_mode_t mode, return_t with) {
     static core_t left;
+    static app_list_t names;
     bool saved = home.folder >= 0;
     left.mode = mode;
     state_result_t result = saved ? state_load(&left, home.folder) : STATE_MISSING;
     bool known = result != STATE_DAMAGED && result != STATE_REFUSED;
-    for (int i = 0; more && i < more->count; i++) apps_add(&left.held, more->names[i]);
-    if (left.held.count) {
-        apps_return(mode, home.package, &left.held);
-        for (int i = 0; i < left.held.count; i++) printf("%s\n", left.held.names[i]);
-        /* A damaged file stays as it is: it may have names that we have not read. */
-        if (!known || (saved && !state_save(&left, home.folder))) return false;
-    }
+    names = left.held;
+    left.held.count = 0;
+    bool owed = names.count > 0;
+    bool all = return_list(mode, &names, &left.held);
+    while (with.more && read_names(with.more, &names))
+        all = return_list(mode, &names, &left.held) && all;
+    /* A damaged file stays as it is: it may have names that we have not read. */
+    if (known && saved && (owed || left.held.count)) all = state_save(&left, home.folder) && all;
     if (!known) fprintf(stderr, "the list of hidden apps is damaged\n");
-    return known && !left.held.count;
+    if (with.not_back) *with.not_back = left.held;
+    return all && (known || (with.forget_unknown && result == STATE_DAMAGED));
 }
 
 /* ---- what the core asks for ---- */
@@ -225,19 +261,23 @@ static bool op_save(void *context) {
     return state_save(&core, home.folder);
 }
 
-static void op_forget(void *context) {
+static bool op_forget(void *context, app_list_t *left) {
     (void)context;
     /* Light keeps its list in the same folder, and it is not ours to forget. */
     bool forced = !strcmp(core.bye, BYE_RESET_FORCE);
-    if (core.mode == MODE_IS_FULL && !forced && !return_left(MODE_IS_LIGHT, NULL)) return;
+    return_t with = {.not_back = left};
+    if (core.mode == MODE_IS_FULL && !forced && !return_left(MODE_IS_LIGHT, with)) return false;
     home_delete(&home);
+    return true;
 }
 
 static void op_recovered(void *context) {
     (void)context;
-    /* Without the answer the command from a computer says what it knows itself. */
-    if (!targets_save(&core, home.folder)) core_log(&core, 'e', LOG_STATE_NOT_SAVED, 0);
-    home_recover_done(&home);
+    /* Without the answer the command from a computer must not think that it has one. */
+    if (targets_save(&core, home.folder))
+        home_recover_done(&home);
+    else
+        core_log(&core, 'e', LOG_STATE_NOT_SAVED, 0);
 }
 
 static void op_leave(void *context, int code) {
@@ -361,25 +401,32 @@ static void read_keys(int fd) {
     }
 }
 
-static void check_screen(int64_t now, int64_t *next_look) {
+/* The time of the next look also counts while the phone sleeps: after that the screen is probably
+   on, and the sooner we look, the less anybody sees. */
+static void check_screen(int64_t now, int64_t boottime, int64_t *next_look) {
     if (!core_wants_screen(&core)) {
         *next_look = 0;
         return;
     }
-    if (now < *next_look) return;
+    if (boottime < *next_look) return;
     int screen = screen_from_property();
     if (screen >= 0)
-        core_screen(&core, now, clock_ms(CLOCK_BOOTTIME), screen == 1);
+        core_screen(&core, now, boottime, screen == 1);
     else if (!jobs[JOB_SCREEN].pid)
         job_start(&jobs[JOB_SCREEN], do_screen, NULL, -1, now + PM_TIMEOUT_MS);
-    *next_look = now + (screen >= 0 ? SCREEN_CHECK_MS : SCREEN_DUMP_MS);
+    *next_look = boottime + (screen >= 0 ? SCREEN_CHECK_MS : SCREEN_DUMP_MS);
 }
 
+/* No keys in our hands without somebody who would take them away from a daemon that hangs. */
 static void check_grab(void) {
     if (!keys.grab_wanted) return;
-    guard_feed(GRAB_WATCHDOG_S);
     bool failed_before = keys.grab_failed;
-    keys_settle(&keys);
+    if (guard_feed(GRAB_WATCHDOG_S)) {
+        keys_settle(&keys);
+    } else {
+        keys_grab(&keys, false);
+        keys.grab_wanted = keys.grab_failed = true;
+    }
     if (keys.grab_failed && !failed_before) core_log(&core, 'e', LOG_GRAB_FAILED, errno);
 }
 
@@ -414,12 +461,14 @@ static void loop(int signals) {
         if (leaving) break;
         check_grab();
         int64_t now = now_ms();
-        check_screen(now, &next_look);
+        int64_t boottime = clock_ms(CLOCK_BOOTTIME);
+        check_screen(now, boottime, &next_look);
 
-        struct pollfd polled[KEYS_DEVICES + JOBS + 3];
+        struct pollfd polled[KEYS_DEVICES + JOBS + 4];
         int count = 0;
         polled[count++] = (struct pollfd){.fd = signals, .events = POLLIN};
         polled[count++] = (struct pollfd){.fd = session, .events = POLLIN}; /* -1 is skipped */
+        polled[count++] = (struct pollfd){.fd = guard_fd()}; /* its end wakes us for check_grab */
         int keys_from = count;
         count += keys_poll(&keys, polled + count);
         int jobs_from = count;
@@ -432,7 +481,7 @@ static void loop(int signals) {
         bool unstarted = (core.running && !jobs[JOB_COMMAND].pid) ||
                          (core.session == SESSION_CALLING && !jobs[JOB_CALL].pid);
         if (unstarted) wait = 0;
-        if (core_wants_screen(&core)) wait = until(next_look, now, wait);
+        if (core_wants_screen(&core)) wait = until(next_look, boottime, wait);
         if (grab_pending()) wait = until(now + GRAB_CHECK_MS, now, wait);
 
         if (poll(polled, (nfds_t)count, wait) < 0) {
@@ -485,8 +534,9 @@ static bool load_state(void) {
     state_result_t result = state_load(&core, home.folder);
     if (result == STATE_OLD || result == STATE_DAMAGED)
         core_log(&core, 'e', LOG_STATE_DAMAGED, (int)result);
-    /* Lockem itself is the only name we know. Once in view, it sends its own list. */
-    if (result == STATE_DAMAGED) apps_add(&core.held, home.package);
+    /* Lockem itself may be hidden too. Once in view, it sends its own list. */
+    core.damaged = result == STATE_DAMAGED;
+    if (core.damaged) apps_add(&core.held, home.package);
     /* Another installation of the same Lockem starts with its own settings. What the previous one
        has hidden still has to come back. */
     if (core.mode == MODE_IS_ROOT && home.installed && core.installed != home.installed) {
@@ -555,13 +605,13 @@ static int lock_within(int64_t ms) {
 
 /* The lock, or -1 and the daemon that has it, or -1 and no daemon: then something is wrong. The
    file may still name a dead one: then a command of it still runs, or the next one has not signed
-   yet. */
+   yet. One of a later version, whose mode we do not know, is waited for and never ended. */
 static int lock_or_owner(owner_t *owner) {
     for (int64_t end = now_ms() + PM_TIMEOUT_MS;;) {
         int lock = home_lock(&home, owner);
-        if (lock >= 0 || home_is_daemon(&home, owner->pid)) return lock;
+        if (lock >= 0 || (owner->known && home_is_daemon(&home, owner->pid))) return lock;
         owner->pid = 0;
-        if (now_ms() >= end) return -1;
+        if (now_ms() >= end || home_is_deleted(&home)) return -1;
         usleep(20000);
     }
 }
@@ -586,6 +636,13 @@ static bool has_work(run_mode_t mode) {
            other.alone.active;
 }
 
+/* The lock after the daemon that has it, or -1. */
+static int take_lock(void) {
+    owner_t owner;
+    int lock = lock_or_owner(&owner);
+    return lock < 0 && owner.pid ? replace_owner(&owner) : lock;
+}
+
 /* Returns the lock, or -1 when another daemon goes on and was told to connect. -2: failed. */
 static int become_the_only_one(run_mode_t mode, const char *start, bool replace) {
     owner_t owner;
@@ -600,28 +657,31 @@ static int become_the_only_one(run_mode_t mode, const char *start, bool replace)
     return sigqueue(owner.pid, SIGNAL_WAKE, why) ? -2 : -1;
 }
 
-/* Returns what is left and lets nobody else do it at the same time. Another daemon of this mode
-   ends first. One of another mode has its own list. */
-static bool return_saved(run_mode_t mode, const app_list_t *more) {
-    owner_t owner;
-    if (home.folder < 0 && !more) return true;
-    if (mode == MODE_IS_FULL) mode = MODE_IS_LIGHT;
-    int lock = home.folder < 0 ? -1 : lock_or_owner(&owner);
-    if (lock < 0 && home.folder >= 0 && owner.pid && owner.mode == mode)
-        lock = replace_owner(&owner);
-    bool all = return_left(mode, more);
+/* Returns what is left without a daemon. Nobody else may do it at the same time, so any other one
+   ends first, also the one of full: it shares the folder of light. */
+static int return_saved(run_mode_t mode, FILE *more, bool forget) {
+    bool no_files = home.folder < 0;
+    if (no_files && !more) return EXIT_STARTED;
+    int lock = no_files ? -1 : take_lock();
+    if (!no_files && lock < 0) {
+        fprintf(stderr, "another daemon does not end\n");
+        return EXIT_FAILED;
+    }
+    bool all = return_left(mode == MODE_IS_FULL ? MODE_IS_LIGHT : mode, (return_t){.more = more});
+    if (all && forget) home_delete(&home);
     if (lock >= 0) close(lock);
-    return all;
+    return all ? EXIT_STARTED : EXIT_NOT_ALL;
 }
 
 static void close_everything(int keep) {
     int null = open("/dev/null", O_RDWR);
     for (int fd = 0; fd < 3 && null >= 0; fd++) dup2(null, fd);
     for (int fd = 3; fd < 1024; fd++)
-        if (fd != keep && fd != home.folder) close(fd);
+        if (fd != keep && fd != home.folder && fd != home.parent) close(fd);
 }
 
-static _Noreturn void run_detached(run_mode_t mode, const char *start, bool replace, int ready) {
+static _Noreturn void run_detached(run_mode_t mode, const char *start, bool replace, int ready,
+                                   const home_t *found) {
     setsid();
     signal(SIGHUP, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);
@@ -635,6 +695,7 @@ static _Noreturn void run_detached(run_mode_t mode, const char *start, bool repl
 
     int lock = signals < 0 ? -2 : become_the_only_one(mode, start, replace);
     if (lock >= 0) home_lock_sign(lock, LOCKEM_VERSION_CODE, mode);
+    if (lock >= 0 && !home_renew(&home, found)) lock = -2;
     unsigned char code = lock == -2 ? EXIT_FAILED : EXIT_STARTED;
     /* The starter waits for this byte, so the daemon is already on its own when the shell ends. */
     ssize_t told = write(ready, &code, 1);
@@ -643,13 +704,13 @@ static _Noreturn void run_detached(run_mode_t mode, const char *start, bool repl
     _exit(lock >= 0 ? serve(mode, start, signals) : code);
 }
 
-static int detach(run_mode_t mode, const char *start, bool replace) {
+static int detach(run_mode_t mode, const char *start, bool replace, const home_t *found) {
     int ready[2];
     unsigned char code = EXIT_FAILED;
     if (pipe2(ready, O_CLOEXEC)) return EXIT_FAILED;
     pid_t pid = fork();
     if (pid < 0) return EXIT_FAILED;
-    if (pid == 0) run_detached(mode, start, replace, ready[1]);
+    if (pid == 0) run_detached(mode, start, replace, ready[1], found);
     close(ready[1]);
     ssize_t got;
     do got = read(ready[0], &code, 1);
@@ -660,40 +721,40 @@ static int detach(run_mode_t mode, const char *start, bool replace) {
 
 /* *runs: false when no daemon was needed or possible. */
 static int start_daemon(run_mode_t mode, const char *start, bool replace, bool *runs) {
-    call_result_t result = home_verify(&home);
+    home_t found;
+    call_result_t result = home_verify(&home, &found);
     *runs = result != CALL_UNTRUSTED && result != CALL_GONE;
     /* No answer is not a wrong answer: the daemon asks again before every call. */
-    if (*runs) return detach(mode, start, replace);
-    bool all = return_saved(mode, NULL);
-    if (result == CALL_UNTRUSTED) return say_untrusted();
-    if (all) home_delete(&home);
-    return all ? EXIT_STARTED : EXIT_NOT_ALL;
+    if (*runs) return detach(mode, start, replace, &found);
+    int code = return_saved(mode, NULL, result == CALL_GONE);
+    return result == CALL_UNTRUSTED ? say_untrusted() : code;
 }
 
 /* ---- trust ---- */
 
-static int trust(void) {
+static int trust(bool forget_unknown) {
     home_t found;
     if (!home_identify(&home, &found)) {
         fprintf(stderr, "cannot confirm this Lockem\n");
         return EXIT_FAILED;
     }
-    int lock = -1;
-    if (home.folder >= 0) {
-        owner_t owner;
-        lock = lock_or_owner(&owner);
-        if (lock < 0 && owner.pid) lock = replace_owner(&owner);
-        if (lock < 0) return EXIT_FAILED;
-        /* The one we trusted before, by its own means. Only then the next one. */
-        if (!return_left(home.root ? MODE_IS_ROOT : MODE_IS_LIGHT, NULL)) {
-            fprintf(stderr, "these apps did not come back, so nothing has changed\n");
-            return EXIT_NOT_ALL;
-        }
+    int lock = home_make(&home) ? take_lock() : -1;
+    if (lock < 0) {
+        fprintf(stderr, "cannot write to %s\n", home.path);
+        return EXIT_FAILED;
     }
-    bool good = home_trust(&home, &found);
-    if (lock >= 0) close(lock);
-    if (!good) fprintf(stderr, "cannot copy this Lockem\n");
-    return good ? EXIT_STARTED : EXIT_FAILED;
+    /* What the one we trusted before has hidden. Only then the next one. */
+    run_mode_t mode = home.root ? MODE_IS_ROOT : MODE_IS_LIGHT;
+    int code = EXIT_STARTED;
+    if (!return_left(mode, (return_t){.forget_unknown = forget_unknown})) {
+        fprintf(stderr, "not every app came back, so nothing has changed\n");
+        code = EXIT_NOT_ALL;
+    } else if (!home_trust(&home, &found)) {
+        fprintf(stderr, "cannot copy this Lockem\n");
+        code = EXIT_FAILED;
+    }
+    close(lock);
+    return code;
 }
 
 /* ---- the command from a computer ---- */
@@ -730,27 +791,34 @@ static int recover(run_mode_t mode) {
     list_source_t from = LIST_NONE;
     if (home.folder < 0) return say_untrusted();
     bool asked = home_recover_ask(&home);
-    /* On a full disk the daemon cannot write what it returns. */
-    bool known = !asked;
-    if (!asked) read_copy(mode, &wanted, &from);
+    bool known = false;
     bool runs;
     int started = start_daemon(mode, START_COMPUTER, false, &runs);
     if (started != EXIT_STARTED || !runs) return started;
     int64_t end = now_ms() + RECOVER_WAIT_MS;
-    while (!known && now_ms() < end) {
-        known = !home_recover_wanted(&home) && targets_load(home.folder, &wanted, &from);
+    while (asked && !known && now_ms() < end) {
+        known = home_recover_read(&home, &wanted, &from);
         if (!known) usleep(300000);
     }
-    if (!known) read_copy(mode, &wanted, &from);
-    if (from == LIST_COPY)
+    if (!known) {
+        /* The old list is no proof: Lockem may have a newer one. */
+        read_copy(mode, &wanted, &from);
+        end = now_ms() + RECOVER_CHECK_MS;
+        fprintf(stderr, "Lockem has not said which apps it returns. Maybe the disk is full.\n");
+    } else if (from == LIST_COPY)
         fprintf(stderr, "Lockem did not answer. This is its last list, and it may be old.\n");
     if (from == LIST_NONE) {
-        if (!wanted.count) return EXIT_NO_LIST;
+        if (!wanted.count) {
+            fprintf(stderr,
+                    "There is no list of hidden apps. Return them in Android settings: Apps, "
+                    "then the app, then Enable.\n");
+            return EXIT_NO_LIST;
+        }
         fprintf(stderr,
                 "There is no list of apps. Only those that Lockem has hidden are checked.\n");
     }
     for (;;) {
-        if (all_in_view(&wanted)) return EXIT_STARTED;
+        if (all_in_view(&wanted)) return known ? EXIT_STARTED : EXIT_NOT_ALL;
         if (now_ms() >= end) break;
         usleep(300000);
     }
@@ -759,13 +827,7 @@ static int recover(run_mode_t mode) {
 }
 
 static int restore(run_mode_t mode) {
-    static app_list_t given;
-    char line[PROTO_PACKAGE_MAX + 2];
-    while (!isatty(STDIN_FILENO) && fgets(line, sizeof line, stdin)) {
-        line[strcspn(line, "\r\n")] = '\0';
-        if (pkg_valid(line)) apps_add(&given, line);
-    }
-    return return_saved(mode, &given) ? EXIT_STARTED : EXIT_NOT_ALL;
+    return return_saved(mode, isatty(STDIN_FILENO) ? NULL : stdin, false);
 }
 
 static int kick(void) {
@@ -779,7 +841,7 @@ static int kick(void) {
 /* ---- arguments ---- */
 
 static int usage(void) {
-    fprintf(stderr, "usage: trust <package>\n"
+    fprintf(stderr, "usage: trust <package> [forget]\n"
                     "       daemon full|light|root <package> app|boot|computer [replace]\n"
                     "       kick <package>\n"
                     "       recover light|root <package>\n"
@@ -830,7 +892,8 @@ int main(int argc, char **argv) {
         return EXIT_FAILED;
     }
 
-    if (!strcmp(command, "trust") && argc == 3) return trust();
+    if (!strcmp(command, "trust") && argc == 3) return trust(false);
+    if (!strcmp(command, "trust") && argc == 4 && !strcmp(argv[3], "forget")) return trust(true);
     if (!strcmp(command, "kick") && argc == 3) return kick();
     if (!strcmp(command, "daemon") && (argc == 5 || argc == 6)) {
         const char *start = start_read(argv[4]);

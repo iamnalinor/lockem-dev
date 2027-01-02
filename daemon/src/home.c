@@ -14,7 +14,21 @@
 #include <unistd.h>
 
 #define PROGRAM_NAME "liblockemd.so" /* in the APK */
-#define ROOT_PARENT "/data/adb/lockem"
+/* Opens the folder above ours, which belongs to Android, and in root also our own one in it. */
+static int open_parent(const home_t *home, bool make) {
+    char path[HOME_PATH_MAX];
+    snprintf(path, sizeof path, "%.*s", (int)(home->name - home->path - 1), home->path);
+    char *ours = home->root ? strrchr(path, '/') : NULL;
+    if (ours) *ours++ = '\0';
+    int above = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (above < 0 || !ours) return above;
+    if (make) mkdirat(above, ours, 0700);
+    int parent = folder_open(above, ours);
+    int error = errno;
+    close(above);
+    errno = error;
+    return parent;
+}
 
 static size_t read_small(int folder, const char *name, char *out, size_t size) {
     int fd = file_open(folder, name, O_RDONLY);
@@ -47,12 +61,10 @@ void home_open(home_t *home, const char *package) {
     home->package = package;
     snprintf(home->path, sizeof home->path, home->root ? ROOT_DIR : SHELL_DIR, package);
     snprintf(home->courier, sizeof home->courier, "%.480s/" FILE_COURIER, home->path);
-    /* Everything above it belongs to Android. */
-    int parent = home->root ? folder_open(AT_FDCWD, ROOT_PARENT) : 0;
-    home->refused = parent < 0 && errno != ENOENT;
-    home->folder = parent < 0 ? -1 : folder_open(AT_FDCWD, home->path);
-    if (parent >= 0 && home->folder < 0 && errno != ENOENT) home->refused = true;
-    if (parent > 0) close(parent);
+    home->name = strrchr(home->path, '/') + 1;
+    home->parent = open_parent(home, false);
+    home->folder = home->parent < 0 ? -1 : folder_open(home->parent, home->name);
+    home->refused = home->folder < 0 && errno != ENOENT;
     if (home->folder < 0) return;
     home->refused = !folder_clean(home->folder);
     if (!home->refused) read_signer(home);
@@ -147,15 +159,12 @@ static bool own_apk(char out[HOME_PATH_MAX]) {
     return true;
 }
 
-static bool make_folder(home_t *home) {
-    if (home->root) {
-        if (mkdir(ROOT_PARENT, 0700) && errno != EEXIST) return false;
-        int parent = folder_open(AT_FDCWD, ROOT_PARENT);
-        if (parent < 0) return false;
-        close(parent);
-    }
-    if (mkdir(home->path, 0700) && errno != EEXIST) return false;
-    home->folder = folder_open(AT_FDCWD, home->path);
+bool home_make(home_t *home) {
+    if (home->folder >= 0) return true;
+    if (home->parent < 0) home->parent = open_parent(home, true);
+    if (home->parent < 0) return false;
+    if (mkdirat(home->parent, home->name, 0700) && errno != EEXIST) return false;
+    home->folder = folder_open(home->parent, home->name);
     return home->folder >= 0;
 }
 
@@ -183,31 +192,41 @@ bool home_identify(const home_t *home, home_t *found) {
     return !strcmp(found->apk, apk);
 }
 
+static void take(home_t *home, const home_t *found) {
+    strcpy(home->certificate, found->certificate);
+    strcpy(home->apk, found->apk);
+    home->installed = found->installed;
+}
+
 bool home_trust(home_t *home, const home_t *found) {
-    if (home->folder < 0 && !make_folder(home)) return false;
-    unlinkat(home->folder, FILE_STATE, 0);
+    /* Halfway nobody is trusted, rather than the previous one with another courier. */
+    unlinkat(home->folder, FILE_SIGNER, 0);
     unlinkat(home->folder, FILE_STATE ".old", 0);
-    int folder = home->folder;
-    *home = *found;
-    home->folder = folder;
+    unlinkat(home->folder, FILE_STATE, 0);
+    take(home, found);
     return copy_all(home) && write_signer(home);
 }
 
-call_result_t home_verify(home_t *home) {
+bool home_renew(home_t *home, const home_t *found) {
+    read_signer(home);
+    if (strcmp(home->certificate, found->certificate) != 0) return false;
+    home->installed = found->installed;
+    if (!strcmp(home->apk, found->apk)) return true;
+    /* Every installation has a path of its own, so nobody can swap the file in between. The old
+       copies still work, so a full disk is not a reason to stop. */
+    if (copy_all(found) && write_signer(found)) take(home, found);
+    return true;
+}
+
+call_result_t home_verify(const home_t *home, home_t *found) {
     char answer[HOME_PATH_MAX];
+    *found = *home;
     if (home->folder < 0 || !home->certificate[0]) return CALL_UNTRUSTED;
     const char *const arguments[] = {COURIER_VERIFY, home->package, home->certificate, NULL};
     int code = courier_run(home->courier, arguments, answer, sizeof answer);
     if (code == COURIER_EXIT_UNTRUSTED) return CALL_UNTRUSTED;
     if (code == COURIER_EXIT_GONE) return CALL_GONE;
-    home_t updated = *home;
-    if (code != 0 || !read_installed(answer, &updated)) return CALL_FAILED;
-    home->installed = updated.installed;
-    if (!strcmp(updated.apk, home->apk)) return CALL_OK;
-    /* Every installation has a path of its own, so nobody can swap the file in between. The old
-       copies still work, so a full disk is not a reason to stop. */
-    if (copy_all(&updated) && write_signer(&updated)) *home = updated;
-    return CALL_OK;
+    return code == 0 && read_installed(answer, found) ? CALL_OK : CALL_FAILED;
 }
 
 /* ---- one daemon ---- */
@@ -215,25 +234,39 @@ call_result_t home_verify(home_t *home) {
 static const char *const MODES[] = {
     [MODE_IS_FULL] = MODE_FULL, [MODE_IS_LIGHT] = MODE_LIGHT, [MODE_IS_ROOT] = MODE_ROOT};
 
+bool home_is_deleted(const home_t *home) {
+    struct stat info;
+    return fstat(home->folder, &info) != 0 || info.st_nlink == 0;
+}
+
 int home_lock(const home_t *home, owner_t *owner) {
+    struct stat info;
     *owner = (owner_t){.version = -1};
     int fd = file_open(home->folder, FILE_LOCK, O_RDWR | O_CREAT);
     if (fd < 0) return -1;
-    if (flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+        /* Not the file that the previous one has just deleted. */
+        if (fstat(fd, &info) == 0 && info.st_nlink == 1) return fd;
+        close(fd);
+        return -1;
+    }
     char text[64];
     ssize_t got = pread(fd, text, sizeof text - 1, 0);
     close(fd);
     text[got > 0 ? got : 0] = '\0';
     text[strcspn(text, "\n")] = '\0';
     char *rest = text;
-    const char *pid = strsep(&rest, " "), *version = strsep(&rest, " ");
+    /* A later version may write more words. */
+    const char *pid = strsep(&rest, " "), *version = strsep(&rest, " "), *mode = strsep(&rest, " ");
     int64_t number;
-    if (!version || !rest || !number_read(pid, 2, INT32_MAX, &number))
-        return -1; /* it has just started */
+    if (!mode || !number_read(pid, 2, INT32_MAX, &number)) return -1; /* it has just started */
     owner->pid = (pid_t)number;
     if (!number_read(version, 0, INT32_MAX, &owner->version)) owner->version = -1;
-    for (int mode = MODE_IS_FULL; mode <= MODE_IS_ROOT; mode++)
-        if (!strcmp(rest, MODES[mode])) owner->mode = (run_mode_t)mode;
+    for (int i = MODE_IS_FULL; i <= MODE_IS_ROOT; i++) {
+        if (strcmp(mode, MODES[i]) != 0) continue;
+        owner->mode = (run_mode_t)i;
+        owner->known = true;
+    }
     return -1;
 }
 
@@ -277,9 +310,15 @@ bool home_recover_wanted(const home_t *home) {
 }
 
 bool home_recover_ask(const home_t *home) {
-    unlinkat(home->folder, FILE_TARGETS, 0); /* the answer to an earlier one */
+    if (unlinkat(home->folder, FILE_TARGETS, 0) && errno != ENOENT) return false;
     int fd = file_open(home->folder, FILE_RECOVER, O_WRONLY | O_CREAT);
     return fd >= 0 && close(fd) == 0;
+}
+
+bool home_recover_read(const home_t *home, app_list_t *targets, list_source_t *from) {
+    if (home_recover_wanted(home) || !targets_load(home->folder, targets, from)) return false;
+    unlinkat(home->folder, FILE_TARGETS, 0);
+    return true;
 }
 
 void home_recover_done(const home_t *home) {
@@ -287,13 +326,24 @@ void home_recover_done(const home_t *home) {
 }
 
 void home_delete(home_t *home) {
-    /* The list last: if it stops halfway, nobody who is still hidden is forgotten. */
-    static const char *const names[] = {
-        FILE_SIGNER,         FILE_SIGNER ".new", FILE_COURIER, FILE_COURIER ".new", FILE_PROGRAM,
-        FILE_PROGRAM ".new", FILE_RECOVER,       FILE_TARGETS, FILE_TARGETS ".new", FILE_LOCK,
-        FILE_STATE ".new",   FILE_STATE ".old",  FILE_STATE};
+    /* The list after the rest: if it stops halfway, nobody who is still hidden is forgotten. The
+       lock at the very end, because after that somebody else may begin. */
+    static const char *const names[] = {FILE_SIGNER,
+                                        FILE_SIGNER ".new",
+                                        FILE_COURIER,
+                                        FILE_COURIER ".new",
+                                        FILE_PROGRAM,
+                                        FILE_PROGRAM ".new",
+                                        FILE_RECOVER,
+                                        FILE_TARGETS,
+                                        FILE_TARGETS ".new",
+                                        FILE_STATE ".new",
+                                        FILE_STATE ".old.new",
+                                        FILE_STATE ".old",
+                                        FILE_STATE,
+                                        FILE_LOCK};
     if (home->folder < 0) return;
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) unlinkat(home->folder, names[i], 0);
-    rmdir(home->path);
+    unlinkat(home->parent, home->name, AT_REMOVEDIR);
     home->certificate[0] = '\0';
 }

@@ -15,9 +15,9 @@
 #ifndef SYSTEM_BIN /* the tests have a folder of their own */
 #define SYSTEM_BIN "/system/bin"
 #endif
-#define CMD SYSTEM_BIN "/cmd"
-#define DUMPSYS SYSTEM_BIN "/dumpsys"
-#define APP_PROCESS SYSTEM_BIN "/app_process"
+static const char CMD[] = SYSTEM_BIN "/cmd";
+static const char DUMPSYS[] = SYSTEM_BIN "/dumpsys";
+static const char APP_PROCESS[] = SYSTEM_BIN "/app_process";
 
 /* ---- programs ---- */
 
@@ -112,8 +112,14 @@ app_state_t app_state_read(FILE *in, const char *package) {
             !flag_read(line, "enabled", enabled, sizeof enabled))
             break;
         /* 0 is the default and 1 is enabled, the rest are kinds of disabled. */
-        bool in_view = !strcmp(hidden, "false") && (!strcmp(enabled, "0") || !strcmp(enabled, "1"));
-        state = strcmp(installed, "true") != 0 ? APP_GONE : in_view ? APP_VISIBLE : APP_HIDDEN;
+        bool is_enabled = !strcmp(enabled, "0") || !strcmp(enabled, "1");
+        bool is_hidden = strcmp(hidden, "false") != 0;
+        if (strcmp(installed, "true") != 0)
+            state = APP_GONE;
+        else if (is_hidden)
+            state = is_enabled ? APP_HIDDEN : APP_DISABLED_AND_HIDDEN;
+        else
+            state = is_enabled ? APP_VISIBLE : APP_DISABLED;
     }
     free(line);
     return state;
@@ -161,7 +167,8 @@ run_result_t app_set(run_mode_t mode, bool hide, const char *package, char text[
     app_state_t state = app_state(package);
     if (state == APP_UNKNOWN) return RAN_UNKNOWN;
     if (state == APP_GONE) return RAN_GONE;
-    if (state == (hide ? APP_HIDDEN : APP_VISIBLE)) return RAN_OK;
+    bool enough = mode == MODE_IS_ROOT ? state == APP_DISABLED_AND_HIDDEN : app_out_of_view(state);
+    if (hide ? enough : state == APP_VISIBLE) return RAN_OK;
     /* Android said yes, and yet nothing changed: somebody else may be at work. */
     return worked ? RAN_UNKNOWN : RAN_FAILED;
 }
@@ -170,9 +177,10 @@ void apps_return(run_mode_t mode, const char *lockem, app_list_t *apps) {
     char text[PROTO_TEXT_MAX];
     int left = 0;
     bool first = apps_have(apps, lockem);
-    if (first) app_set(mode, false, lockem, text);
+    run_result_t lockem_back = first ? app_set(mode, false, lockem, text) : RAN_OK;
     for (int i = 0; i < apps->count; i++) {
-        run_result_t result = app_set(mode, false, apps->names[i], text);
+        bool done = first && !strcmp(apps->names[i], lockem);
+        run_result_t result = done ? lockem_back : app_set(mode, false, apps->names[i], text);
         if (result == RAN_OK || result == RAN_GONE) continue;
         if (left != i) strcpy(apps->names[left], apps->names[i]);
         left++;
@@ -192,6 +200,8 @@ void vibrate(void) {
          NULL},
         {CMD, "vibrator", "waveform", "-f", "-a", "100", "255", "60", "0", "100", "255", NULL},
         {CMD, "vibrator", "waveform", "-a", "100", "255", "60", "0", "100", "255", NULL},
+        {CMD, "vibrator_manager", "synced", "-f", "oneshot", "200", NULL},
+        {CMD, "vibrator_manager", "synced", "oneshot", "200", NULL},
         {CMD, "vibrator", "vibrate", "-f", "200", NULL},
         {CMD, "vibrator", "vibrate", "200", NULL},
     };

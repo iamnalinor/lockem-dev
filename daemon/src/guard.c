@@ -23,22 +23,28 @@ static _Noreturn void watch(int from, pid_t whom, int seconds) {
     }
 }
 
-void guard_feed(int seconds) {
+bool guard_feed(int seconds) {
     if (alive < 0) {
         int fd[2];
         pid_t whom = getpid();
-        if (pipe2(fd, O_CLOEXEC | O_NONBLOCK)) return;
+        if (pipe2(fd, O_CLOEXEC | O_NONBLOCK)) return false;
         guard = fork();
         if (guard == 0) watch(fd[0], whom, seconds);
         close(fd[0]);
         if (guard < 0) {
             close(fd[1]);
-            return;
+            return false;
         }
         alive = fd[1];
     }
-    ssize_t written = write(alive, "", 1);
-    if (written < 0 && errno != EAGAIN) guard_stop(); /* the next call starts another one */
+    if (write(alive, "", 1) == 1) return true;
+    /* It is dead, or it does not read: somebody has stopped it. The next call starts another. */
+    guard_stop();
+    return false;
+}
+
+int guard_fd(void) {
+    return alive;
 }
 
 void guard_stop(void) {

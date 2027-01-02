@@ -1,4 +1,5 @@
 #include "file.h"
+#include "protocol.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -6,17 +7,17 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static bool ours(int fd, mode_t type) {
-    struct stat info;
-    if (fstat(fd, &info) != 0) return false;
-    bool one_name = type == S_IFDIR || info.st_nlink == 1;
-    return (info.st_mode & S_IFMT) == type && info.st_uid == getuid() &&
-           !(info.st_mode & (S_IRWXG | S_IRWXO)) && one_name;
+/* Exactly these, also the setuid, setgid and sticky bits. */
+static bool mode_fits(const char *name, mode_t mode) {
+    size_t length = strlen(name);
+    /* A copy that was cut off may have the last mode already. Nobody reads it. */
+    if (length > 4 && !strcmp(name + length - 4, ".new"))
+        return mode == 0600 || mode == 0400 || mode == 0700;
+    return mode == (!strcmp(name, FILE_COURIER) ? 0400 : !strcmp(name, FILE_PROGRAM) ? 0700 : 0600);
 }
 
-static int checked(int fd, mode_t type) {
-    if (fd < 0 || ours(fd, type)) return fd;
-    close(fd);
+static int refuse(int fd) {
+    if (fd >= 0) close(fd);
     errno = EPERM;
     return -1;
 }
@@ -24,11 +25,19 @@ static int checked(int fd, mode_t type) {
 int file_open(int folder, const char *name, int flags) {
     /* Without O_NONBLOCK a pipe in place of the file would stop us here. */
     int fd = openat(folder, name, flags | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
-    return checked(fd, S_IFREG);
+    struct stat info;
+    if (fd < 0) return fd;
+    bool ours = fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_uid == getuid() &&
+                info.st_nlink == 1 && mode_fits(name, info.st_mode & 07777);
+    return ours ? fd : refuse(fd);
 }
 
 int folder_open(int parent, const char *name) {
-    return checked(openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC), S_IFDIR);
+    int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat info;
+    if (fd < 0) return fd;
+    bool ours = fstat(fd, &info) == 0 && info.st_uid == getuid() && (info.st_mode & 07777) == 0700;
+    return ours ? fd : refuse(fd);
 }
 
 bool folder_clean(int folder) {

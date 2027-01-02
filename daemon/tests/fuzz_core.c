@@ -19,6 +19,12 @@ static void op_hang_up(void *context) {
     connected_now = false;
 }
 
+static bool op_forget(void *context, app_list_t *names) {
+    (void)context;
+    (void)names;
+    return true;
+}
+
 static void op_nothing(void *context) {
     (void)context;
 }
@@ -54,7 +60,7 @@ static const core_ops_t OPS = {
     .run = op_run,
     .grab = op_switch,
     .save = op_save,
-    .forget = op_nothing,
+    .forget = op_forget,
     .recovered = op_nothing,
     .leave = op_leave,
 };

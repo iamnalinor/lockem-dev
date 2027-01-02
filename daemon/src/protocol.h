@@ -70,7 +70,8 @@
    last `arm`, ms is CLOCK_MONOTONIC. Repeated unchanged until the app answers `ack`. */
 #define MSG_TRIGGER "trigger"
 #define MSG_RESULT "result" /* frozen: result <id> <ok|gone|failed|unknown> [text] */
-/* frozen: stay <count>: refused to leave. Comes after held for every app that is left. */
+/* frozen: stay <count>: refused to leave. Comes after held for every app that is left. 0: the file
+   with the list is damaged, and nobody knows who is left. */
 #define MSG_STAY "stay"
 #define MSG_KEY "key"   /* key <ms> <114|115|116> <1 down|0 up> */
 #define MSG_KEYS "keys" /* keys <0|1>: the phone's keys disappeared or came back */
@@ -214,7 +215,7 @@
    closed on mismatch. Never discard unresolved debts on uninstall, signer change or trust. */
 #define SHELL_DIR "/data/local/tmp/.lockem-%s"
 #define ROOT_DIR "/data/adb/lockem/%s"
-#define FILE_LOCK "lock"           /* flock, with the PID, the version and the mode */
+#define FILE_LOCK "lock"           /* flock: PID, version, mode, later ones may add words */
 #define FILE_SIGNER "signer"       /* SHA-256 of the trusted signing certificate */
 #define FILE_COURIER "courier.apk" /* the trusted copy of the courier */
 #define FILE_PROGRAM "lockemd"     /* root only: what the boot script runs */

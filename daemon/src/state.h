@@ -7,8 +7,9 @@
 typedef enum {
     STATE_MISSING,
     STATE_READ,
-    STATE_OLD,     /* the file was damaged, the copy before it was not */
-    STATE_DAMAGED, /* both are damaged */
+    STATE_OLD,     /* the file was damaged. What the copy before it holds and may have missed is in
+                      `held` */
+    STATE_DAMAGED, /* nobody knows what is missing. `held` has what could be read */
     STATE_REFUSED, /* one of them is not our file, see file.h */
 } state_result_t;
 

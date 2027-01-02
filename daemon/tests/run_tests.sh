@@ -40,7 +40,7 @@ check guard guard
 check state state file core message combo pkgname
 check core core message combo pkgname
 check android android core message combo pkgname
-check keys keys -Wl,--wrap=ioctl
+check keys keys -Wl,--wrap=ioctl '-DINPUT_FOLDER="input"'
 # The daemon itself, so its main has another name.
 program=(-include "$HERE/program_config.h" -DLOCKEM_VERSION_CODE=1)
 "$CC" "${CFLAGS[@]}" "${program[@]}" -Dmain=lockem_main -c "$SRC/main.c" -o "$BIN_DIR/main.o"

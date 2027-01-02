@@ -6,8 +6,11 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 enum { DEVICES = 2, MOST_FDS = 64 };
@@ -49,11 +52,42 @@ int __wrap_ioctl(int fd, unsigned long request, ...) {
         if (key) bits[key / 8] = (unsigned char)(1 << (key % 8));
         return 0;
     }
+    if (_IOC_NR(request) == _IOC_NR(EVIOCGBIT(EV_KEY, 0))) {
+        unsigned char *bits = argument;
+        memset(bits, 0, _IOC_SIZE(request));
+        bits[KEY_POWER / 8] = (unsigned char)(1 << (KEY_POWER % 8));
+        return 0;
+    }
     return __real_ioctl(fd, request, argument);
 }
 
 static keys_t keys;
 static int ends[DEVICES];
+
+static void make_node(const char *name) {
+    int fd = open(name, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    CHECK(fd >= 0 && close(fd) == 0);
+}
+
+/* A device that left and came back between two looks has the same name, and is not the same. */
+static void test_replaced_device_is_opened_again(void) {
+    char folder[] = "/tmp/lockem-keys-XXXXXX", before[128], after[128];
+    CHECK(mkdtemp(folder) && chdir(folder) == 0 && mkdir("input", 0700) == 0);
+    make_node("input/event3");
+    keys_open(&keys);
+    CHECK(keys.count == 1 && !keys_rescan(&keys));
+    make_node("next"); /* first, so that it gets another number */
+    CHECK(rename("next", "input/event3") == 0);
+    CHECK(keys_rescan(&keys) && keys.count == 1);
+    snprintf(before, sizeof before, "/proc/self/fd/%d", keys.devices[0].fd);
+    ssize_t size = readlink(before, after, sizeof after - 1);
+    after[size > 0 ? size : 0] = '\0';
+    CHECK(strstr(after, "/input/event3") && !strstr(after, "deleted"));
+    CHECK(unlink("input/event3") == 0);
+    CHECK(keys_rescan(&keys) && !keys.count);
+    close(keys.watch);
+    CHECK(rmdir("input") == 0 && chdir("/") == 0 && rmdir(folder) == 0);
+}
 
 static void plug(void) {
     memset(&keys, 0, sizeof keys);
@@ -180,6 +214,7 @@ int main(void) {
     RUN(test_key_pressed_during_the_grab_goes_back);
     RUN(test_device_of_another_program);
     RUN(test_nothing_is_taken_unasked);
+    RUN(test_replaced_device_is_opened_again);
     TEST_SUMMARY();
     return TEST_EXIT();
 }

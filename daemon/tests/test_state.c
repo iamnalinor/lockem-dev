@@ -117,16 +117,46 @@ static void test_any_damage_is_seen(void) {
 static void test_damaged_file_falls_back_to_the_copy_and_only_returns(void) {
     clean_folder();
     begin(MODE_IS_ROOT);
-    CHECK(apps_add(&core.held, "app.a"));
+    CHECK(apps_add(&core.chosen, "app.b"));
+    core.chosen_known = true;
+    CHECK(apps_add(&core.held, "app.a")); /* not one of the chosen */
     core.target = LISTEN_LOCK;
     CHECK(state_save(&core, folder));
+    /* app.b is missing in the previous file as held, but it is there. */
     CHECK(apps_add(&core.held, "app.b"));
     CHECK(state_save(&core, folder));
     write_raw("state", "held app.b\n");
     begin(MODE_IS_ROOT);
     CHECK(state_load(&core, folder) == STATE_OLD);
-    CHECK(core.held.count == 1 && apps_have(&core.held, "app.a"));
+    CHECK(core.held.count == 2 && apps_have(&core.held, "app.a") && apps_have(&core.held, "app.b"));
     CHECK(core.target == LISTEN_UNLOCK);
+    /* Writing over the damaged file leaves the good copy alone until there is a better one. */
+    CHECK(state_save(&core, folder));
+    write_raw("state", "");
+    CHECK(state_load(&core, folder) == STATE_OLD && core.held.count == 2);
+}
+
+/* Lockem itself or the app of the trial: the previous file cannot know it. */
+static void test_app_that_nobody_chose_is_in_both_files(void) {
+    clean_folder();
+    begin(MODE_IS_LIGHT);
+    core.chosen_known = true;
+    CHECK(state_save(&core, folder));
+    CHECK(apps_add(&core.held, "app.lockem"));
+    CHECK(state_save(&core, folder));
+    write_raw("state", "");
+    begin(MODE_IS_LIGHT);
+    CHECK(state_load(&core, folder) == STATE_OLD && apps_have(&core.held, "app.lockem"));
+}
+
+static void test_copy_without_the_chosen_apps_is_not_enough(void) {
+    clean_folder();
+    begin(MODE_IS_LIGHT);
+    CHECK(apps_add(&core.held, "app.a"));
+    CHECK(state_save(&core, folder) && state_save(&core, folder));
+    write_raw("state", "");
+    begin(MODE_IS_LIGHT);
+    CHECK(state_load(&core, folder) == STATE_DAMAGED && apps_have(&core.held, "app.a"));
 }
 
 static void test_reads_the_file_of_a_newer_daemon(void) {
@@ -224,6 +254,8 @@ int main(void) {
     RUN(test_missing_is_not_damaged);
     RUN(test_any_damage_is_seen);
     RUN(test_damaged_file_falls_back_to_the_copy_and_only_returns);
+    RUN(test_app_that_nobody_chose_is_in_both_files);
+    RUN(test_copy_without_the_chosen_apps_is_not_enough);
     RUN(test_reads_the_file_of_a_newer_daemon);
     RUN(test_failed_write_keeps_the_previous_file);
     RUN(test_two_full_lists_fit);
