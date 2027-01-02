@@ -156,8 +156,26 @@ private fun Swatch(
 private val AllIcons =
     with(LockemIcons) {
         listOf(
-            Back, Forward, Check, Search, Settings, Close, Fingerprint, Edit, Show, Hide,
-            Unlock, Lock, Volume, Delete, Apps, Computer, Buttons, Notifications, Power, Warning,
+            Back,
+            Forward,
+            Check,
+            Search,
+            Settings,
+            Close,
+            Fingerprint,
+            Edit,
+            Show,
+            Hide,
+            Unlock,
+            Lock,
+            Volume,
+            Delete,
+            Apps,
+            Computer,
+            Buttons,
+            Notifications,
+            Power,
+            Warning,
         )
     }
 

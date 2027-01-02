@@ -28,6 +28,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -40,6 +46,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import dev.nalinor.lockem.ui.theme.LockemShapes
+import dev.nalinor.lockem.ui.theme.LockemSpacing
 import dev.nalinor.lockem.ui.theme.LockemTheme
 import dev.nalinor.lockem.ui.theme.LockemType
 import dev.nalinor.lockem.ui.theme.Motion
@@ -121,8 +128,7 @@ private fun SheetFrame(
                     }.fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                     .clip(LockemShapes.sheet)
-                    .background(colors.background)
-                    .topEdge(colors.line)
+                    .drawBehind { drawSheet(colors.background, colors.line) }
                     // Taps on the panel itself must not close it.
                     .pointerInput(Unit) { detectTapGestures {} }
                     .semantics {
@@ -137,6 +143,23 @@ private fun SheetFrame(
             content = content,
         )
     }
+}
+
+/** The panel with a thin line along its top, which fades out on the round corners. */
+private fun DrawScope.drawSheet(
+    background: Color,
+    line: Color,
+) {
+    drawRect(line)
+    val width = LockemSpacing.divider.toPx()
+    val corner = LockemShapes.sheet.topStart.toPx(size, this)
+    val inner =
+        RoundRect(
+            rect = Rect(0f, width, size.width, size.height),
+            topLeft = CornerRadius(corner, corner - width),
+            topRight = CornerRadius(corner, corner - width),
+        )
+    drawPath(Path().apply { addRoundRect(inner) }, background)
 }
 
 /** The head of a sheet: an icon, a question and its explanation. */

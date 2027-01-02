@@ -130,8 +130,7 @@ private val FirstSteps =
         R.string.gallery_setup_pair,
     )
 
-private fun ScreenScope.doneSteps(steps: List<Int>) =
-    blocks(steps) { SetupStep(stringResource(it), StepState.Done) }
+private fun ScreenScope.doneSteps(steps: List<Int>) = blocks(steps) { SetupStep(stringResource(it), StepState.Done) }
 
 @Composable
 internal fun SetupPage(onBack: () -> Unit) {
@@ -232,7 +231,7 @@ internal fun AppsPage(onBack: () -> Unit) {
         topBar = { SetupBar(3, onBack) },
         header = {
             Column {
-                ScreenHeader(stringResource(R.string.gallery_apps_title), Modifier.padding(bottom = 8.dp))
+                ScreenHeader(stringResource(R.string.gallery_apps_title), Modifier.padding(bottom = 16.dp))
                 SearchField(search, stringResource(R.string.gallery_apps_search))
             }
         },

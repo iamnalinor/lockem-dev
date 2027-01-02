@@ -5,13 +5,13 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.core.graphics.createBitmap
 import dev.nalinor.lockem.gallery.GalleryPage
-import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
+import java.time.Duration
 
 /**
  * Android's "Remove animations" sets the animator scale to zero. Then a screen may need a few frames

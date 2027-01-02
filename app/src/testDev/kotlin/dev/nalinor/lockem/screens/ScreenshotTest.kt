@@ -6,12 +6,12 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.ThresholdValidator
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.nalinor.lockem.gallery.GalleryPage
-import java.io.File
-import java.time.Duration
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
+import java.io.File
+import java.time.Duration
 
 /**
  * Compares every gallery page with its accepted picture in `src/testDev/screens`, pixel by pixel.
