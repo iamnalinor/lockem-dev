@@ -40,6 +40,8 @@ def _manifest_problems(flavor, build, manifest_xml):
     found = []
     if root.get("package") != package:
         found.append(f"package is {root.get('package')}, expected {package}")
+    if build == "release" and root.find("instrumentation") is not None:
+        found.append("unexpected instrumentation in release")
     application = root.find("application")
     for flag in ("testOnly", "debuggable"):
         value = application.get(ANDROID + flag) == "true"
