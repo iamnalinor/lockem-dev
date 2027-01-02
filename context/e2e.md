@@ -28,13 +28,17 @@ from harness.scenario import PLAIN, Scenario
 class LightTest(Scenario):
     def test_combo_hides_the_app(self):
         self.install(PLAIN)
+        self.addCleanup(self.device.shell, "pm", "enable", PLAIN)
         package = self.install_lockem()
         keys = self.plug_in_keys()  # до запуска демона
-        command = start_daemon(self, package)  # вернёт командную строку процесса
+        daemon = start_daemon(self, package)  # запуск и настройка демона
+        self.addCleanup(daemon.stop)
+        eventually(checks.expect_one_process, self.device, daemon.command)
+        daemon.wait_ready()  # демон читает клавиатуру до ввода комбинации
         checks.expect_app(self.device, PLAIN, App.VISIBLE)
         keys.play(sequence(click(VOLUME_UP), click(VOLUME_UP), hold(VOLUME_DOWN)))
         eventually(checks.expect_app, self.device, PLAIN, App.DISABLED)
-        checks.expect_one_process(self.device, command)
+        checks.expect_one_process(self.device, daemon.command)
         checks.expect_no_notifications(self.device, package)
 ```
 
@@ -76,7 +80,7 @@ class LightTest(Scenario):
 | `expect_no_notifications(device, package)`, `expect_notifications(..., count)` | показанные уведомления пакета |
 | `accounts`, `device_owner`, `is_admin` | аккаунты, Device Owner, права администратора |
 | `assert_same(жест, recorder.steps())` | те же кнопки в то же время |
-| `key_is_down(device, кнопка)` | считает ли Android эту кнопку зажатой, `dumpsys input` |
+| `key_is_down(device, кнопка)`, `key_down_devices(device, кнопка)`, `key_released(device, кнопка, device_id)` | состояние кнопки по `RecentQueue` из `dumpsys input`; отпускание требует явного `UP` или `DeviceResetEvent` того же устройства |
 
 `recorder = self.record(keys)` читает устройство системной программой `getevent`. Пока демон держит устройство через `EVIOCGRAB`, `getevent` ничего не получает: это правильное поведение ядра.
 
