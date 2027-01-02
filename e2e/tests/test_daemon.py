@@ -7,8 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from harness.checks import App, app_state, eventually, expect_app
-from harness.daemon import FAILED, NO_LIST, STARTED, UNTRUSTED, USAGE, Daemon, set_up
+from harness.checks import App, app_state, eventually, expect_app, expect_no_process
+from harness.daemon import FAILED, NO_LIST, NOT_ALL, STARTED, UNTRUSTED, USAGE, Daemon, set_up
 from harness.device import wait_until
 from harness.keys import POWER, VOLUME_DOWN, VOLUME_UP, click, sequence, shift
 from harness.scenario import ACCOUNT, PLAIN, Scenario
@@ -45,6 +45,18 @@ class DaemonScenario(Scenario):
     def unhide(self, keys):
         keys.play(shift(UNLOCK_KEYS, 500))
         eventually(expect_app, self.device, PLAIN, App.VISIBLE)
+
+    def block_the_return(self):
+        """Another program with more rights hides PLAIN too, so Light cannot bring it back."""
+        self.device.shell("su", "0", "pm", "hide", "--user", "0", PLAIN)
+        self.addCleanup(self.unblock_the_return)
+
+    def unblock_the_return(self):
+        self.device.shell("su", "0", "pm", "unhide", "--user", "0", PLAIN)
+
+    def expect_a_record_of_plain(self):
+        self.assertIn(f"held {PLAIN}\n", self.device.shell("cat", f"{self.daemon.folder}/state"))
+        self.assertIn("signer", self.daemon.files())
 
 
 class StartTest(DaemonScenario):
@@ -138,6 +150,20 @@ class StartTest(DaemonScenario):
 
 
 class TrustTest(DaemonScenario):
+    def test_trust_forgets_nobody_who_did_not_come_back(self):
+        keys = self.plug_in_keys()
+        self.connect()
+        self.hide(keys)
+        self.block_the_return()
+        for options in ((), ("forget",), ()):
+            code, output = self.daemon.run("trust", self.package, *options)
+            self.assertEqual(code, NOT_ALL, output)
+            self.assertIn(PLAIN, output)
+            self.expect_a_record_of_plain()
+        self.unblock_the_return()
+        self.daemon.trust()
+        expect_app(self.device, PLAIN, App.VISIBLE)
+
     def _with_another_signature(self, folder):
         """Lockem's own APK, signed with a key made for this test."""
         store, apk = Path(folder) / "other.p12", Path(folder) / "other.apk"
@@ -164,11 +190,16 @@ class TrustTest(DaemonScenario):
         self.connect()
         keys = self.plug_in_keys()
         self.hide(keys)
+        self.block_the_return()
         with tempfile.TemporaryDirectory() as folder:
             other = self._with_another_signature(folder)
             self.daemon.kill()
             self.device.uninstall(self.package)
             self.device.install(other)
+        code, _ = self.daemon.run("daemon", "light", self.package, "app")
+        self.assertEqual(code, UNTRUSTED)
+        self.expect_a_record_of_plain()
+        self.unblock_the_return()
         code, _ = self.daemon.run("daemon", "light", self.package, "app")
         self.assertEqual(code, UNTRUSTED)
         self.daemon.expect_gone()
@@ -264,6 +295,34 @@ class SessionTest(DaemonScenario):
         eventually(self.daemon.expect_gone)
         self.assertIsNone(self.daemon.files())
 
+    def test_uninstalled_lockem_leaves_a_record_of_what_did_not_come_back(self):
+        keys = self.plug_in_keys()
+        self.connect()
+        self.hide(keys)
+        self.block_the_return()
+        self.device.uninstall(self.package)
+        self.addCleanup(self.device.install, self.config.lockem_apk)
+        keys.play(shift(UNLOCK_KEYS, 500))
+        eventually(self.daemon.expect_gone)
+        self.expect_a_record_of_plain()
+        self.unblock_the_return()
+        self.device.install(self.config.lockem_apk)
+        self.daemon.trust()
+        expect_app(self.device, PLAIN, App.VISIBLE)
+
+    def test_hidden_app_is_closed_and_not_in_recents(self):
+        keys = self.plug_in_keys()
+        self.connect()
+        self.device.open_app(PLAIN)
+
+        def expect_in_recents(wanted):
+            self.assertEqual(f"{PLAIN}/" in self.device.shell("dumpsys", "activity", "recents"), wanted)
+
+        eventually(expect_in_recents, True)
+        self.hide(keys)
+        eventually(expect_no_process, self.device, PLAIN)
+        eventually(expect_in_recents, False)
+
     def test_daemon_that_is_not_needed_cleans_up(self):
         keys = self.plug_in_keys()
         self.connect()
@@ -314,6 +373,15 @@ class RecoveryTest(DaemonScenario):
         # An empty list is an answer too.
         set_up(self.daemon, LOCK, UNLOCK, [])
         self.assertEqual(self._recover()[0], STARTED)
+
+    def test_computer_uses_the_last_list_after_lockem_lost_its_data(self):
+        self.connect()
+        self.device.shell("pm", "disable-user", "--user", "0", PLAIN)
+        self.device.shell("pm", "clear", self.package)
+        code, output = self._recover()
+        self.assertEqual(code, STARTED, output)
+        self.assertIn("its last list", output)
+        expect_app(self.device, PLAIN, App.VISIBLE)
 
     def test_computer_uses_the_last_list_when_lockem_does_not_answer(self):
         self.connect()
@@ -383,6 +451,11 @@ class KeysTest(DaemonScenario):
         self.device.shell("kill", "-STOP", str(self.daemon.pid()))
         wait_until("Android has the keys", recorder.sees_the_keys)
         eventually(self.daemon.expect_gone)
+        volume = self._volume()
+        self._change_volume(keys)
+        wait_until("the volume changed", lambda: self._volume() != volume)
+        keys.play(shift(click(POWER), 500))
+        wait_until("the power key works", lambda: not self.device.screen_is_on())
 
     def test_dead_daemon_gives_the_keys_back(self):
         keys = self.plug_in_keys()
@@ -426,6 +499,12 @@ class ModeTest(DaemonScenario):
         full.start()
         full.wait_until_connected(after=session)
         self.assertIn(" FULL FULL ", full.state())
+        # In Full the daemon only listens, and the app does the rest.
+        eventually(self._expect_a_trigger, keys)
+
+    def _expect_a_trigger(self, keys):
+        keys.play(shift(LOCK_KEYS, 3000))
+        eventually(self.daemon.expect_event, "trigger LOCK COMBO", timeout=5)
 
 
 class RootTest(DaemonScenario):
