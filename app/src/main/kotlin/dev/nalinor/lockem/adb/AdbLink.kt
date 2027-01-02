@@ -47,6 +47,9 @@ interface AdbLink {
      * [dev.nalinor.lockem.core.OriginalValues.change], so a reset can put them back. USB debugging is
      * on before [block] starts: switching it can restart adbd and kill a running daemon.
      *
+     * Calls wait for each other, so never call it while holding a lock that another caller may want from
+     * inside its [block].
+     *
      * [dev.nalinor.lockem.daemon.ShellLost] from [block] becomes an [AdbResult.Failure] with
      * [AccessProblem.CONNECTION_LOST], and its commands may have run. Any other exception from [block]
      * goes to the caller.

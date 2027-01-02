@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Only libadb. ADB on the phone shows a certificate nobody signed, and Lockem connects only to the
+         phone itself. Android checks our key, and the pairing code is checked on both sides. -->
+    <issue id="TrustAllX509TrustManager">
+        <ignore regexp="libadb-android" />
+    </issue>
+</lint>

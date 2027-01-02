@@ -56,6 +56,22 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".adb.PairingReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".adb.StartReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".adb.AccessJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- The daemon's way in. Only ADB and root have this permission, and the code checks the caller too. -->
         <provider
             android:name=".daemon.LinkProvider"

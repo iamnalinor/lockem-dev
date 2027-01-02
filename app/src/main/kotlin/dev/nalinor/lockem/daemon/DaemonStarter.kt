@@ -4,6 +4,7 @@ import java.io.IOException
 
 data class ShellResult(
     val exitCode: Int,
+    /** Everything the command printed, errors too, in the order it came. */
     val output: String,
 ) {
     /** The output may name apps. */

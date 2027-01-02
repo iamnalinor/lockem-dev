@@ -4,4 +4,16 @@
     <string name="app_name" translatable="false">Lockem</string>
     <!-- The name Android shows: in Settings, installers and system dialogs. -->
     <string name="system_name" translatable="false">Lockem</string>
+
+    <!-- The notification that takes the code from Android's window "Pair with device". -->
+    <string name="pairing_channel">Setup</string>
+    <string name="pairing_title">Wireless debugging</string>
+    <string name="pairing_enter">Enter code</string>
+    <string name="pairing_waiting">Enter the code you see on the screen</string>
+    <string name="pairing_working">Checking the code…</string>
+    <string name="pairing_done">Done. Go back to the setup</string>
+    <string name="pairing_wrong_code">This code didn\'t work. Android shows a new one each time</string>
+    <string name="pairing_no_window">Open \"Pair device with pairing code\" and keep it on the screen</string>
+    <string name="pairing_no_wifi">Connect to Wi-Fi first</string>
+    <string name="pairing_failed">The connection broke. Try again</string>
 </resources>
