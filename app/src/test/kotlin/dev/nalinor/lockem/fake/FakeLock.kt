@@ -21,11 +21,13 @@ import dev.nalinor.lockem.core.SettingsUpdate
 import dev.nalinor.lockem.core.UnlockReason
 import dev.nalinor.lockem.hide.HideResult
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
- * Follows the contract of [LockEngine] in memory, as in Light, with [apps] as the chosen ones. To draw a
- * state that is hard to reach, such as [LockState.LOCKING], set [status] directly.
+ * Follows the contract of [LockEngine] in memory, as in Light, with [apps] as the chosen ones, and plays
+ * the phone around it. To draw a state that is hard to reach, such as [LockState.LOCKING], set [status]
+ * directly.
  */
 class FakeLockEngine(
     initial: LockStatus = LockStatus(),
@@ -34,132 +36,164 @@ class FakeLockEngine(
     LockRig {
     override val status = MutableStateFlow(initial)
     override val engine get() = this
-    override val hidden = mutableSetOf<String>()
-    override val protection = mutableMapOf<String, Protection>()
-    override var diskWorks = true
-
-    /** Apps that refuse to hide or to come back. */
+    override val hidden = initial.held.toMutableSet()
     override val failures = mutableMapOf<String, HideResult>()
+    override val protection = mutableMapOf<String, Protection>()
     override var hasAccess = true
+    override var diskWorks = true
     var hideSelf = true
-    private var accepted: RequestId? = null
-    private var hidesSelf = false
+    private val queue = Mutex()
+    private var onDisk = Saved(initial, answered = null)
+    private var answered: RequestId? = null
     private var endsTrial = false
 
     override fun restart(onDisk: LockStatus?) {
-        if (onDisk != null) status.value = onDisk
-    }
-
-    override suspend fun leave(purpose: Leaving): LockReport = unlock(UnlockReason.BUTTON)
-
-    override suspend fun stay(): Boolean = true
-
-    override suspend fun giveUpRights(
-        force: Boolean,
-        step: suspend () -> Boolean,
-    ): Boolean {
-        if (status.value.mustReturn && !force) return false
-        move { LockStatus(paused = it.paused, turn = it.turn) }
-        return step()
+        if (onDisk != null) this.onDisk = Saved(onDisk, answered = null)
+        status.value = this.onDisk.status
+        answered = this.onDisk.answered
+        endsTrial = false
     }
 
     override suspend fun lock(
         reason: LockReason,
         request: Request?,
-    ): LockReport {
-        val refusal = staleness(request) ?: lockRefusal(reason)
-        if (refusal != null) return refuse(refusal, request)
-        move { it.copy(state = LockState.LOCKING, held = it.held + toHide(it)) }
-        hidesSelf = reason != LockReason.BUTTON && hideSelf
-        accept(request)
-        return finishLock()
-    }
+    ): LockReport =
+        queue.withLock {
+            val now = status.value
+            val next = now.copy(state = LockState.LOCKING, held = now.held + newcomers(now))
+            val refusal = staleness(request) ?: lockRefusal(reason, next)
+            if (refusal != null) return@withLock refuse(refusal, request)
+            if (!move(next, request)) {
+                status.value = now
+                return@withLock refuse(Refusal.NOT_SAVED, request)
+            }
+            request?.answer?.invoke()
+            hideAll(hidesSelf = reason != LockReason.BUTTON && hideSelf && now.trial == null)
+        }
 
     override suspend fun unlock(
         reason: UnlockReason,
         request: Request?,
-    ): LockReport {
-        val now = status.value
-        val refusal = staleness(request) ?: Refusal.NOT_NOW.takeIf { now.isUnlocked && now.strays.isEmpty() }
-        if (refusal != null) return refuse(refusal, request)
-        val pauses = reason == UnlockReason.BOOT_KEY || reason == UnlockReason.COMPUTER
-        move {
-            it.copy(
-                state = LockState.UNLOCKING,
-                held = it.held + it.strays,
-                strays = emptySet(),
-                paused = it.paused || pauses,
-                selfHidden = false,
-            )
+    ): LockReport =
+        queue.withLock {
+            val refusal = staleness(request) ?: Refusal.NOT_NOW.takeIf { isNothingToReturn(reason) }
+            if (refusal != null) refuse(refusal, request) else giveBack(reason, request)
         }
-        accept(request)
-        return finishUnlock()
-    }
 
     override suspend fun resumeInterrupted(): LockReport =
-        when {
-            status.value.trial != null -> endTrial()
-            status.value.state == LockState.UNLOCKING -> finishUnlock()
-            else -> LockReport.Completed
+        queue.withLock {
+            when {
+                status.value.trial != null -> finishTrial()
+                status.value.state == LockState.UNLOCKING -> showAll(saved = true)
+                status.value.state == LockState.LOCKING -> interrupted()
+                else -> LockReport.Completed
+            }
         }
 
-    override suspend fun adopt(findings: DaemonFindings): LockReport {
-        val unknown = findings.held - status.value.held
-        if (unknown.isNotEmpty()) {
-            val state = if (status.value.isUnlocked) LockState.LOCKED else status.value.state
-            move { it.copy(state = state, held = it.held + unknown) }
+    override suspend fun adopt(findings: DaemonFindings): LockReport =
+        queue.withLock {
+            val now = status.value
+            if (!now.held.containsAll(findings.held)) {
+                val state = if (now.isUnlocked) LockState.LOCKED else now.state
+                move(now.copy(state = state, held = now.held + findings.held))
+            }
+            val alone = findings.alone
+            val isNew = alone != null && !isAnswered(alone.request.id)
+            if (!isNew) alone?.request?.answer?.invoke()
+            when {
+                isNew -> giveBack(alone.reason, alone.request)
+                endsTrial -> finishTrial()
+                status.value.state == LockState.UNLOCKING -> showAll(saved = true)
+                isAllInView() -> showAll(saved = true, report = status.value.lastReport)
+                else -> LockReport.Completed
+            }
         }
-        val alone = findings.alone
-        if (alone != null && alone.request.id != accepted) return unlock(alone.reason, alone.request)
-        alone?.request?.answer?.invoke()
-        return when {
-            endsTrial -> endTrial()
-            status.value.state == LockState.LOCKING -> finishLock()
-            status.value.state == LockState.UNLOCKING -> finishUnlock()
-            else -> LockReport.Completed
+
+    override suspend fun setPaused(paused: Boolean): Boolean =
+        queue.withLock { change(status.value.copy(paused = paused)) }
+
+    override suspend fun startTrial(packageName: String): LockReport =
+        queue.withLock {
+            val now = status.value
+            when {
+                now.leaving != null -> LockReport.Refused(Refusal.LEAVING)
+                now.mustReturn -> LockReport.Refused(Refusal.NOT_NOW)
+                change(now.copy(trial = packageName)) -> LockReport.Completed
+                else -> LockReport.Refused(Refusal.NOT_SAVED)
+            }
         }
-    }
 
-    override suspend fun setPaused(paused: Boolean): Boolean {
-        status.update { it.copy(paused = paused) }
-        return true
-    }
+    override suspend fun endTrial(): LockReport = queue.withLock { finishTrial() }
 
-    override suspend fun startTrial(packageName: String): LockReport {
-        if (status.value.mustReturn) return refuse(Refusal.NOT_NOW, request = null)
-        status.update { it.copy(trial = packageName) }
-        return LockReport.Completed
-    }
+    override suspend fun leave(purpose: Leaving): LockReport =
+        queue.withLock {
+            when {
+                !change(status.value.copy(leaving = purpose)) -> LockReport.Refused(Refusal.NOT_SAVED)
+                status.value.trial != null -> finishTrial()
+                status.value.isUnlocked -> LockReport.Completed
+                else -> giveBack(UnlockReason.COMBO, request = null)
+            }
+        }
 
-    override suspend fun endTrial(): LockReport {
-        val report = if (status.value.isUnlocked) LockReport.Completed else unlock(UnlockReason.BUTTON)
-        endsTrial = report != LockReport.Completed
-        if (!endsTrial) status.update { it.copy(trial = null) }
-        return report
-    }
+    override suspend fun stay(): Boolean = queue.withLock { change(status.value.copy(leaving = null)) }
 
-    private fun lockRefusal(reason: LockReason): Refusal? {
+    override suspend fun giveUpRights(
+        force: Boolean,
+        step: suspend () -> Boolean,
+    ): Boolean =
+        queue.withLock {
+            val now = status.value
+            val forced = force && now.leaving == Leaving.RESET
+            val allowed = now.leaving != null && (forced || !now.mustReturn)
+            if (!allowed || !step()) return@withLock false
+            if (now.mustReturn) move(LockStatus(turn = now.turn, paused = now.paused, leaving = now.leaving))
+            true
+        }
+
+    private fun newcomers(now: LockStatus): Set<String> =
+        chosen(now).filterTo(mutableSetOf()) { it !in hidden && it !in protection }
+
+    private fun chosen(now: LockStatus): Set<String> = now.trial?.let { setOf(it) } ?: apps
+
+    private fun lockRefusal(
+        reason: LockReason,
+        next: LockStatus,
+    ): Refusal? {
         val now = status.value
-        val inView = now.state == LockState.LOCKED && !now.selfHidden && now.trial == null
-        val allowed = now.isUnlocked || (inView && reason == LockReason.COMBO)
         return when {
+            now.leaving != null -> Refusal.LEAVING
             now.paused && now.trial == null -> Refusal.PAUSED
-            !allowed -> Refusal.NOT_NOW
+            !canStart(now, reason) -> Refusal.NOT_NOW
             !hasAccess -> Refusal.NO_ACCESS
-            (now.held + apps).size > Settings.MAX_APPS -> Refusal.TOO_MANY
+            next.held.size > Settings.MAX_APPS -> Refusal.TOO_MANY
             else -> null
         }
     }
 
-    private fun toHide(now: LockStatus): Set<String> {
-        val trial = now.trial ?: return apps
-        return setOf(trial)
+    private fun canStart(
+        now: LockStatus,
+        reason: LockReason,
+    ): Boolean {
+        val isCombo = reason == LockReason.COMBO
+        val isSelfInView = now.state == LockState.LOCKED && !now.selfHidden
+        return if (now.trial != null) now.isUnlocked && isCombo else now.isUnlocked || (isSelfInView && isCombo)
+    }
+
+    private fun isNothingToReturn(reason: UnlockReason): Boolean {
+        val now = status.value
+        val returnsStrays = reason == UnlockReason.BUTTON && now.strays.isNotEmpty()
+        return now.isUnlocked && !returnsStrays && reason != UnlockReason.COMPUTER
+    }
+
+    private fun isAnswered(id: RequestId): Boolean {
+        val last = answered ?: return false
+        return id.daemon == last.daemon && id.sequence <= last.sequence
     }
 
     private fun staleness(request: Request?): Refusal? =
         when {
             request == null -> null
-            request.id == accepted -> Refusal.NOT_NOW
+            isAnswered(request.id) -> Refusal.NOT_NOW
             request.turn != null && request.turn != status.value.turn -> Refusal.STALE
             else -> null
         }
@@ -168,61 +202,141 @@ class FakeLockEngine(
         refusal: Refusal,
         request: Request?,
     ): LockReport {
-        request?.answer?.invoke()
+        if (request != null) {
+            if (!isAnswered(request.id)) answered = request.id
+            save()
+            request.answer()
+        }
         return LockReport.Refused(refusal)
     }
 
-    private suspend fun accept(request: Request?) {
-        if (request == null) return
-        accepted = request.id
-        request.answer()
-    }
-
-    private fun finishLock(): LockReport {
+    private fun hideAll(hidesSelf: Boolean): LockReport {
         val now = status.value
-        val gone = now.held.filterTo(mutableSetOf()) { failures[it] == HideResult.Gone }
-        val failed = failures.filterKeys { it in now.held && it !in gone }
-        hidden += now.held - failures.keys
+        val results = (now.held + chosen(now).filter { it in protection }).associateWith(::hide)
+        val gone = results.filterValues { it == HideResult.Gone }.keys
+        val failed = results.filterValues { it != HideResult.Done && it != HideResult.Gone }
         val report = if (failed.isEmpty()) LockReport.Completed else LockReport.Partial(failed)
         val trialFailed = now.trial != null && failed[now.trial].isUnchanged
-        move {
-            it.copy(
+        move(
+            now.copy(
                 state = if (trialFailed) LockState.UNLOCKED else LockState.LOCKED,
-                held = if (trialFailed) emptySet() else it.held - gone,
-                selfHidden = hidesSelf && it.trial == null,
+                held = if (trialFailed) emptySet() else now.held - gone,
+                selfHidden = hidesSelf,
                 lastReport = report,
-            )
-        }
+            ),
+        )
         return report
     }
 
-    private fun finishUnlock(): LockReport {
+    private fun hide(app: String): HideResult {
+        val result = protection[app]?.let { HideResult.Skipped(it) } ?: failures[app] ?: HideResult.Done
+        if (result == HideResult.Done) hidden += app
+        return result
+    }
+
+    /** Begins an unlock that is not refused. */
+    private suspend fun giveBack(
+        reason: UnlockReason,
+        request: Request?,
+    ): LockReport {
+        val now = status.value
+        val more =
+            when (reason) {
+                UnlockReason.BUTTON -> now.strays
+                UnlockReason.COMPUTER -> now.strays + apps
+                UnlockReason.COMBO, UnlockReason.BOOT_KEY -> emptySet()
+            }
+        val next =
+            now.copy(
+                state = LockState.UNLOCKING,
+                held = now.held + more,
+                strays = now.strays - more,
+                paused = now.paused || reason == UnlockReason.BOOT_KEY || reason == UnlockReason.COMPUTER,
+                selfHidden = false,
+            )
+        val saved = move(next, request)
+        if (saved) request?.answer?.invoke()
+        val report = showAll(saved)
+        if (!saved && report !is LockReport.Pending) request?.answer?.invoke()
+        return report
+    }
+
+    /** With [report] the apps are already in view: this only confirms it and keeps the old report. */
+    private fun showAll(
+        saved: Boolean,
+        report: LockReport? = null,
+    ): LockReport {
+        val now = status.value
         if (!hasAccess) {
-            val report = LockReport.Pending(saved = true)
-            status.update { it.copy(waitingForAccess = true, lastReport = report) }
-            return report
+            val pending = LockReport.Pending(saved)
+            change(now.copy(waitingForAccess = true, lastReport = pending))
+            return pending
         }
-        val failed = failures.filter { (app, result) -> app in status.value.held && result != HideResult.Gone }
-        hidden -= status.value.held - failed.keys
-        val report = if (failed.isEmpty()) LockReport.Completed else LockReport.Partial(failed)
-        move {
-            it.copy(
+        val failed = failures.filter { (app, result) -> app in now.held && result != HideResult.Gone }
+        hidden -= now.held - failed.keys
+        val outcome = if (failed.isEmpty()) LockReport.Completed else LockReport.Partial(failed)
+        move(
+            now.copy(
                 state = if (failed.isEmpty()) LockState.UNLOCKED else LockState.LOCKED,
                 held = failed.keys,
                 waitingForAccess = false,
-                lastReport = report,
-            )
-        }
+                lastReport = report ?: outcome,
+            ),
+        )
+        return outcome
+    }
+
+    private suspend fun finishTrial(): LockReport {
+        val now = status.value
+        val report = if (now.isUnlocked) LockReport.Completed else giveBack(UnlockReason.COMBO, request = null)
+        endsTrial = report != LockReport.Completed
+        if (!endsTrial) change(status.value.copy(trial = null))
         return report
     }
 
-    private fun move(change: (LockStatus) -> LockStatus) {
-        status.update { change(it).copy(turn = it.turn + 1) }
+    private fun interrupted(): LockReport {
+        move(status.value.copy(state = LockState.LOCKED, selfHidden = false, lastReport = LockReport.Interrupted))
+        return LockReport.Interrupted
     }
+
+    private fun isAllInView(): Boolean {
+        val now = status.value
+        return now.state == LockState.LOCKED && !now.selfHidden && now.trial == null && now.held.none { it in hidden }
+    }
+
+    /** A new [LockStatus.state]. It becomes visible even if the disk is full: then returns false. */
+    private fun move(
+        next: LockStatus,
+        request: Request? = null,
+    ): Boolean {
+        if (request != null) answered = request.id
+        status.value = next.copy(turn = next.turn + 1)
+        return save()
+    }
+
+    /** Everything except a new state. Nothing changes when it cannot be saved. */
+    private fun change(next: LockStatus): Boolean {
+        val before = status.value
+        status.value = next
+        val saved = save()
+        if (!saved && !next.waitingForAccess) status.value = before
+        return saved
+    }
+
+    private fun save(): Boolean {
+        if (diskWorks) onDisk = Saved(status.value, answered)
+        return diskWorks
+    }
+
+    private class Saved(
+        val status: LockStatus,
+        val answered: RequestId?,
+    )
 
     private val LockStatus.isUnlocked get() = state == LockState.UNLOCKED
 
-    private val HideResult?.isUnchanged get() = this is HideResult.Failed || this == HideResult.NoAccess
+    private val HideResult?.isUnchanged
+        get() = this is HideResult.Failed || this is HideResult.Skipped || this == HideResult.NoAccess
 }
 
 /** Pass the status of a [FakeLockEngine] to get the same refusals as in the app. */
@@ -236,9 +350,11 @@ class FakeSettingsStore(
     override suspend fun update(change: (Settings) -> Settings): SettingsUpdate {
         val old = settings.value
         val new = change(old)
-        val needsUnlocked = new.mode != old.mode || !new.apps.containsAll(old.apps)
+        val lock = lockStatus()
+        val switches = old.mode != null && new.mode != old.mode
         return when {
-            needsUnlocked && lockStatus().mustReturn -> SettingsUpdate.MUST_RETURN_FIRST
+            switches && (lock.mustReturn || lock.leaving != Leaving.MODE_CHANGE) -> SettingsUpdate.MUST_LEAVE_FIRST
+            lock.mustReturn && !new.apps.containsAll(old.apps) -> SettingsUpdate.MUST_RETURN_FIRST
             new.apps.size > Settings.MAX_APPS -> SettingsUpdate.TOO_MANY_APPS
             else -> save(new)
         }

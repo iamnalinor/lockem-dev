@@ -18,6 +18,7 @@ import dev.nalinor.lockem.daemon.DaemonConnection
 import dev.nalinor.lockem.daemon.DaemonEvent
 import dev.nalinor.lockem.daemon.DaemonStart
 import dev.nalinor.lockem.daemon.PrivilegedShell
+import dev.nalinor.lockem.daemon.ShellLost
 import dev.nalinor.lockem.daemon.ShellResult
 import dev.nalinor.lockem.daemon.StandaloneReturn
 import dev.nalinor.lockem.daemon.StopResult
@@ -40,11 +41,14 @@ class FakeDaemonClient :
     private val channel = Channel<DaemonEvent>(Channel.UNLIMITED)
     private var sequence = 0L
     private var turn = 0L
+    private var lastSession = 0L
+    private var armedSession = 0L
+    private var configured: DaemonConfig? = null
 
     override val connection = MutableStateFlow<DaemonConnection>(DaemonConnection.Off())
     override val events = channel.receiveAsFlow()
 
-    /** What the daemon would return without Lockem. It outlives a session, but not the daemon. */
+    /** What the daemon would return without Lockem. It is on the daemon's disk. */
     override val held = mutableSetOf<String>()
 
     /** Answers other than [HideResult.Done], by app. */
@@ -69,9 +73,11 @@ class FakeDaemonClient :
         hasKeys: Boolean,
         alone: StandaloneReturn? = null,
     ) {
+        lastSession += 1
+        if (ability == DaemonAbility.FULL) config = configured
         connection.value =
             DaemonConnection.Ready(
-                session = 1,
+                session = lastSession,
                 ability = ability,
                 versionCode = 1,
                 startedBy = DaemonStart.APP,
@@ -86,26 +92,24 @@ class FakeDaemonClient :
         connection.value = DaemonConnection.Off(problem)
     }
 
-    /** A new daemon process: its list in memory is empty. */
-    fun replaceDaemon(id: String) {
+    /** A new daemon process, which finds the list of the previous one unless [losesList]. */
+    fun replaceDaemon(
+        id: String,
+        losesList: Boolean = false,
+    ) {
         disconnect()
         daemon = id
-        held.clear()
+        if (losesList) held.clear()
         armed = ComboTarget.NONE
         sequence = 0
     }
 
-    /** The daemon recognised a combo. Returns null when it was not listening to it. */
+    /** The daemon wants something. Returns null when it was not listening to it. */
     fun trigger(
         action: TriggerAction,
         cause: TriggerCause = TriggerCause.COMBO,
     ): DaemonEvent.Trigger? {
-        val listens =
-            when (action) {
-                TriggerAction.LOCK -> armed == ComboTarget.LOCK || armed == ComboTarget.BOTH
-                TriggerAction.UNLOCK -> armed == ComboTarget.UNLOCK || armed == ComboTarget.BOTH
-            }
-        if (!listens) return null
+        if (!listensTo(action, cause)) return null
         armed = ComboTarget.NONE
         sequence += 1
         val trigger = DaemonEvent.Trigger(RequestId(daemon, sequence), turn, timeMs = sequence, action, cause)
@@ -123,14 +127,15 @@ class FakeDaemonClient :
     }
 
     override suspend fun configure(config: DaemonConfig) {
-        this.config = config
+        configured = config
+        if (ready?.ability == DaemonAbility.FULL) this.config = config
     }
 
     override suspend fun keep(
         session: Long,
         held: Set<String>,
     ) {
-        if (ready != null) this.held += held
+        if (ready?.session == session) this.held += held
     }
 
     override suspend fun arm(
@@ -138,7 +143,8 @@ class FakeDaemonClient :
         turn: Long,
         target: ComboTarget,
     ) {
-        if (ready == null) return
+        if (ready?.session != session) return
+        armedSession = session
         this.turn = turn
         armed = target
     }
@@ -152,7 +158,8 @@ class FakeDaemonClient :
     }
 
     override suspend fun hide(packageName: String): HideResult {
-        if (ready?.ability != DaemonAbility.FULL) return HideResult.NoAccess
+        val now = ready
+        if (now?.ability != DaemonAbility.FULL || now.session != armedSession) return HideResult.NoAccess
         held += packageName
         return answer(packageName, leaves = setOf(HideResult.Gone))
     }
@@ -171,6 +178,16 @@ class FakeDaemonClient :
         disconnect()
         return StopResult.Stopped
     }
+
+    private fun listensTo(
+        action: TriggerAction,
+        cause: TriggerCause,
+    ): Boolean =
+        when (cause) {
+            TriggerCause.BOOT_KEY, TriggerCause.COMPUTER -> action == TriggerAction.UNLOCK
+            TriggerCause.AUTO -> action == TriggerAction.LOCK && armed == ComboTarget.LOCK
+            TriggerCause.COMBO -> armed == ComboTarget.BOTH || armed.name == action.name
+        }
 
     private val ready get() = connection.value as? DaemonConnection.Ready
 
@@ -209,7 +226,14 @@ class FakeAdbLink : AdbLink {
     override suspend fun pair(code: String): PairResult = nextPair
 
     override suspend fun <T> connected(block: suspend (PrivilegedShell) -> T): AdbResult<T> =
-        problem?.let { AdbResult.Failure(it) } ?: AdbResult.Success(block(shell))
+        problem?.let { AdbResult.Failure(it) } ?: runBlock(block)
+
+    private suspend fun <T> runBlock(block: suspend (PrivilegedShell) -> T): AdbResult<T> =
+        try {
+            AdbResult.Success(block(shell))
+        } catch (_: ShellLost) {
+            AdbResult.Failure(AccessProblem.CONNECTION_LOST)
+        }
 }
 
 class FakeShell : PrivilegedShell {

@@ -123,9 +123,8 @@
 #define AUTO_SCREEN_OFF "screen-off"
 #define AUTO_FIVE_MINUTES_OFF "five-minutes-off"
 
-/* `trigger ... unlock computer` and, without an answer, `alone` with this cause return what is held
-   and every chosen app, whoever disabled it. Nothing else is looked for or enabled. Every other
-   cause returns only what is held. */
+/* The daemon returns only what is held. For CAUSE_COMPUTER it first adds every chosen app to what
+   is held, whoever disabled it. Nothing else is looked for or enabled. */
 
 /* ok: Android confirms the new state. gone: the app is not installed. failed: Android refused and
    confirms that nothing changed. unknown: anything else, so the app stays held. */
@@ -199,9 +198,9 @@
 #define EXIT_NOT_ALL 4   /* recover: some apps did not come back, their names are printed */
 #define EXIT_NO_LIST 5   /* recover: neither Lockem nor the daemon has a list of apps */
 
-/* Signals for a running daemon. They mean the same in every version, like frozen messages. */
-#define SIGNAL_CONNECT SIGUSR1 /* call the app now */
-#define SIGNAL_RECOVER SIGUSR2 /* the recovery command was run: trigger unlock computer */
+/* Wakes a running daemon: look at FILE_RECOVER and call the app now. Means the same in every
+   version, like frozen messages. */
+#define SIGNAL_WAKE SIGUSR1
 
 /* The daemon's files, %s is the package name. Only shell or root can open the directories. */
 #define SHELL_DIR "/data/local/tmp/.lockem-%s"
@@ -214,6 +213,11 @@
    app and before the first `show` of a return. In root also config and arm, because the boot script
    starts the daemon without the app. No combos in light, no file in full. */
 #define FILE_STATE "state"
+/* Empty. The command from a computer creates it and wakes or starts the daemon, which adds the
+   chosen apps to what is held, saves FILE_STATE and sends the trigger. It deletes this file after
+   the app's `ack` or after its own return. So the request also reaches a daemon that was running
+   already and one that starts after a crash. */
+#define FILE_RECOVER "recover"
 
 /* The last line of FILE_STATE and of the app's own state files: end <lines before it> <CRC-32 of
    the bytes before it, 8 lower-case hex digits>. */

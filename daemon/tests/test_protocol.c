@@ -128,9 +128,11 @@ static void test_frozen_lines(void) {
         CHECK_STREQ(lines[i].actual, lines[i].expected);
 }
 
-static void test_frozen_signals(void) {
-    CHECK(SIGNAL_CONNECT == SIGUSR1);
-    CHECK(SIGNAL_RECOVER == SIGUSR2);
+/* Installed daemons and the command from a computer may have different versions. */
+static void test_frozen_recovery(void) {
+    CHECK(SIGNAL_WAKE == SIGUSR1);
+    CHECK_STREQ(FILE_RECOVER, "recover");
+    CHECK_STREQ(FILE_STATE, "state");
 }
 
 int main(void) {
@@ -138,7 +140,7 @@ int main(void) {
     RUN(test_words_follow_the_grammar);
     RUN(test_package_grammar);
     RUN(test_frozen_lines);
-    RUN(test_frozen_signals);
+    RUN(test_frozen_recovery);
     TEST_SUMMARY();
     return TEST_EXIT();
 }

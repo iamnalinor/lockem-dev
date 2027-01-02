@@ -16,7 +16,7 @@ class FakeAppCatalog(
     val icons = mutableMapOf<String, Drawable>()
 
     override suspend fun protection(packageName: String): Protection =
-        apps.value?.find { it.packageName == packageName }?.protection ?: Protection.NONE
+        apps.value?.find { it.packageName == packageName }?.protection ?: Protection.UNKNOWN
 
     override suspend fun icon(packageName: String): Drawable? = icons[packageName]
 }

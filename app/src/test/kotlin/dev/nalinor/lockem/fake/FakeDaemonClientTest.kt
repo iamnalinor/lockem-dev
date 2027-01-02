@@ -70,12 +70,12 @@ class FakeDaemonClientTest : DaemonClientContract() {
         }
 
     @Test
-    fun newDaemonGetsTheListFromTheApp() =
+    fun newDaemonWithoutAListGetsItFromTheApp() =
         runBlocking {
             client.connect()
             client.arm(session, turn = 1, ComboTarget.LOCK)
             client.hide(A)
-            client.replaceDaemon("00000000000000d2")
+            client.replaceDaemon("00000000000000d2", losesList = true)
             client.connect()
             assertEquals(emptySet<String>(), client.held)
             client.keep(session, setOf(A))
