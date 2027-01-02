@@ -183,6 +183,51 @@ class FullSetupTest {
             assertNull(reopen().onOpen())
         }
 
+    @Test
+    fun lostReadDuringChecksAndAfterLastRemovalDoesNotTrustTheMarker() =
+        runBlocking<Unit> {
+            phone.types += "chat"
+            for (service in listOf("user", "device_policy", "account")) {
+                phone.disconnect = service
+                assertLost { reopen().signOut(phone) }
+                assertTrue(phone.changes.isEmpty())
+            }
+            phone.disconnect = "chat"
+            assertLost { reopen().signOut(phone) }
+            phone.disconnect = "backup"
+            assertLost { reopen().assign(phone) }
+            assertEquals(listOf("chat"), phone.changes)
+            phone.disconnect = null
+            assertEquals(FullState.CanAssign, reopen().check(phone))
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+            assertEquals(listOf(AccountReturn("chat", "app.chat", false)), reopen().accounts(phone))
+        }
+
+    @Test
+    fun deathAfterEnablingBackupDoesNotEnableItTwice() =
+        runBlocking<Unit> {
+            phone.onEnable = { throw InterruptedException() }
+            try {
+                reopen().assign(phone)
+                error("Did not reach backup")
+            } catch (_: InterruptedException) {
+                assertTrue(phone.backup)
+            }
+            assertEquals(FullState.Ready(false), reopen().onOpen())
+            assertEquals(listOf("owner", "restore"), phone.changes)
+        }
+
+    @Test
+    fun staleSuccessCannotAdvancePastAnAccountOrAnUnverifiedOwner() =
+        runBlocking<Unit> {
+            phone.types += "mail"
+            phone.stale = true
+            assertEquals(FullState.OpenSettings, reopen().signOut(phone))
+            phone.types.clear()
+            assertEquals(FullState.Refused("Success"), reopen().assign(phone))
+            assertNull(reopen().onOpen())
+        }
+
     private suspend fun assertLost(block: suspend () -> Unit) {
         try {
             block()
@@ -207,6 +252,8 @@ private class Phone :
     var refuse: String? = null
     var broken: String? = null
     var disconnect: String? = null
+    var stale = false
+    var onEnable: () -> Unit = {}
     var onOwner: () -> Unit = {}
 
     override fun authenticators() = types.associateWith { "app.$it" }
@@ -214,9 +261,13 @@ private class Phone :
     override fun enableBackup() {
         changes += "restore"
         if (refuse != "restore") backup = true
+        onEnable()
     }
 
     override suspend fun run(command: List<String>): ShellResult {
+        if (disconnect == command.last() || (command.first() == "bmgr" && disconnect == "backup")) {
+            if (command.first() != "env") throw ShellLost()
+        }
         val output =
             when (command.first()) {
                 "dumpsys" -> dump(command.last())
@@ -249,7 +300,7 @@ private class Phone :
     private fun remove(type: String): ShellResult {
         changes += type
         if (refuse == type) return ShellResult(1, "refused")
-        check(types.remove(type))
+        if (!stale) check(types.remove(type))
         if (disconnect == type) throw ShellLost()
         return ShellResult(0, "removed")
     }
@@ -259,6 +310,7 @@ private class Phone :
         if (disconnect == "before") throw ShellLost()
         changes += "owner"
         if (refuse == "owner") return ShellResult(1, "Android refused")
+        if (stale) return ShellResult(0, "Success")
         owner = true
         backup = false
         onOwner()
