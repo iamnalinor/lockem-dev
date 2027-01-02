@@ -1,0 +1,21 @@
+name: Disposable probes
+on:
+  push:
+    branches: ['probe/**']
+permissions:
+  contents: read
+jobs:
+  boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [magisk, arm]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          sudo chown "$(id -u)" /dev/kvm
+          bash probe/${{ matrix.kind }}.sh
