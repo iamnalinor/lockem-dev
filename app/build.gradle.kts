@@ -1,5 +1,5 @@
 import dev.detekt.gradle.extensions.FailOnSeverity
-import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.PathSensitivity
 
 plugins {
     alias(libs.plugins.android.application)
@@ -71,6 +71,41 @@ android {
         compose = true
     }
 
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
+    testOptions {
+        unitTests.all { task ->
+            task.useJUnitPlatform()
+            task.inputs
+                .file(rootProject.file("daemon/tests/combo_cases.txt"))
+                .withPropertyName("comboCases")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            task.inputs
+                .file(rootProject.file("daemon/src/combo.c"))
+                .withPropertyName("comboSource")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            task.inputs
+                .file(rootProject.file("daemon/src/combo.h"))
+                .withPropertyName("comboHeader")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            task.inputs
+                .file(file("src/main/cpp/combo_jni.c"))
+                .withPropertyName("comboJniSource")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            System.getProperty("lockem.nativeLibDir")?.let { dir ->
+                task.systemProperty("java.library.path", dir)
+                task.inputs
+                    .file(file(dir).resolve("liblockem_combo.so"))
+                    .withPropertyName("nativeComboLib")
+                    .withPathSensitivity(PathSensitivity.NAME_ONLY)
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -117,8 +152,4 @@ dependencies {
 
     detektPlugins(libs.compose.rules.detekt)
     detektPlugins(project(":lint-rules"))
-}
-
-tasks.withType<Test>().configureEach {
-    useJUnitPlatform()
 }
