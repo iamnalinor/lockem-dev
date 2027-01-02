@@ -228,6 +228,29 @@ class FullSetupTest {
             assertNull(reopen().onOpen())
         }
 
+    @Test
+    fun aSecondSignOutMustNotDiscardTheEarlierReturnList() =
+        runBlocking<Unit> {
+            phone.types += listOf("chat", "mail")
+            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            phone.types += "chat"
+            assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
+            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            val expected = listOf(AccountReturn("chat", "app.chat", false), AccountReturn("mail", "app.mail", false))
+            assertEquals(expected, reopen().accounts(phone))
+        }
+
+    @Test
+    fun reassignmentAfterDevRevocationMustRestoreBackupAgain() =
+        runBlocking<Unit> {
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+            phone.owner = false
+            assertNull(reopen().onOpen())
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+            assertTrue(phone.backup)
+            assertEquals(listOf("owner", "restore", "owner", "restore"), phone.changes)
+        }
+
     private suspend fun assertLost(block: suspend () -> Unit) {
         try {
             block()
