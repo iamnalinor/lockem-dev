@@ -10,9 +10,14 @@ TOOL = "/data/local/tmp/lockem-e2e-keys"
 # Codes from linux/input-event-codes.h.
 VOLUME_DOWN, VOLUME_UP, POWER = 114, 115, 116
 NAMES = {VOLUME_DOWN: "volume down", VOLUME_UP: "volume up", POWER: "power"}
-# How far any interval of a gesture may be from its plan. The recognizer splits intervals at 80, 300 and
-# 500 ms, and the gestures below stay at least 80 ms away from that, so 40 cannot change what they mean.
+# How far any interval may be from the plan when a test compares times.
 TOLERANCE_MS = 40
+# What the recognizer tells apart, from daemon/src/combo.h: two keys pressed and released together, a hold,
+# and a pause that ends the combo.
+TOGETHER_DOWN_MS, TOGETHER_UP_MS, HOLD_MS, PAUSE_MS = 80, 300, 500, 4000
+# A busy emulator delays a step now and then, mostly while the screen turns on. That is fine as long as the
+# gesture means the same. Further off than this it is not the planned gesture any more.
+LATE_MS = 300
 
 
 @dataclass(frozen=True)
@@ -93,6 +98,37 @@ def assert_same(gesture, steps, tolerance=TOLERANCE_MS):
         )
 
 
+def _presses(steps):
+    """Pairs of times, in the order of pressing."""
+    found, open_keys = [], {}
+    for step in steps:
+        if step.down:
+            open_keys[step.key] = len(found)
+            found.append([step.at, None])
+        else:
+            found[open_keys.pop(step.key)][1] = step.at
+    return found
+
+
+def meaning(steps):
+    """Everything the recognizer looks at, so equal meanings are the same combo for it."""
+    presses = _presses(steps)
+    facts = [("hold", up - down >= HOLD_MS) for down, up in presses]
+    for (down, up), (next_down, next_up) in zip(presses, presses[1:]):
+        if next_down < up:
+            facts.append(("together", next_down - down <= TOGETHER_DOWN_MS, abs(next_up - up) <= TOGETHER_UP_MS))
+        else:
+            facts.append(("pause", next_down - up > PAUSE_MS))
+    return facts
+
+
+def check_timing(gesture, steps):
+    """Raises BadTiming when what was pressed is not the planned gesture."""
+    off = deviations(gesture, steps)
+    if meaning(gesture) != meaning(steps) or max(off) - min(off) > LATE_MS:
+        raise BadTiming(f"planned {[str(s) for s in gesture]}, pressed {[str(s) for s in steps]}")
+
+
 class Playing:
     """A gesture that is being played."""
 
@@ -106,10 +142,7 @@ class Playing:
         steps = [
             Step(int(time) / 1000, step.key, step.down) for time, step in zip(times, self._gesture, strict=True)
         ]
-        try:
-            assert_same(self._gesture, steps)
-        except AssertionError as error:
-            raise BadTiming(str(error)) from None
+        check_timing(self._gesture, steps)
         return steps
 
 
@@ -162,7 +195,8 @@ class Keys:
 class Recorder:
     """Reads the keys with Android's own getevent, as any other program would.
 
-    Sees nothing while another program holds the device with EVIOCGRAB.
+    Sees nothing while another program holds the device with EVIOCGRAB, and may miss what happens at the
+    very moment the keyboard is unplugged: then ask Android with checks.key_is_down.
     """
 
     _LINE = re.compile(r"\[\s*(\d+)\.(\d{6})\]\s+(?:\S+:\s+)?([0-9a-f]{4}) ([0-9a-f]{4}) ([0-9a-f]{8})")
