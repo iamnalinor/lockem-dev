@@ -13,6 +13,9 @@ sys.path.insert(0, str(ROOT))
 from harness import keys, scenario  # noqa: E402
 from harness.device import Device  # noqa: E402
 
+# A file name holds 255 bytes. The rest is for the suffix that makes it unique.
+NAME_BYTES = 200
+
 
 class Result(unittest.TextTestResult):
     """Saves the state of the emulator at the moment of a failure, before the test cleans up."""
@@ -26,6 +29,7 @@ class Result(unittest.TextTestResult):
 
     def _unique_folder(self, test):
         base = re.sub(r"[^\w.-]+", "_", test.id()).strip("_") or "failure"
+        base = base.encode()[:NAME_BYTES].decode(errors="ignore")
         name = base
         index = 2
         while name in self._saved or (self.folder / name).exists():
@@ -62,12 +66,19 @@ def run_once(folder, pattern):
     return result.wasSuccessful() and result.testsRun > 0 and not result.skipped
 
 
+def positive(text):
+    number = int(text)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, not {number}")
+    return number
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", default="emulator-5554")
     parser.add_argument("--tools", type=Path, required=True, help="folder with the test apps and the keys program")
     parser.add_argument("--lockem", nargs=2, metavar=("APK", "PACKAGE"), required=True)
-    parser.add_argument("--repeat", type=int, default=1, help="run everything this many times, stop at a failure")
+    parser.add_argument("--repeat", type=positive, default=1, help="run everything this many times, stop at a failure")
     parser.add_argument("--only", default="", help="part of a test name")
     options = parser.parse_args()
 
