@@ -128,7 +128,8 @@
 
 /* For CAUSE_COMPUTER ask the app before adding anything to held. Use its current list, even
    when empty. Without a reply or after data loss, use the last complete list, which may be
-   stale. Always return existing debts. Never scan for other disabled apps. */
+   stale. Always return existing debts. Never scan for other disabled apps. Without a list the app
+   sends no ack for the trigger, only for the alone that follows. */
 
 /* ok: Android confirms the new state. gone: the app is not installed. failed: Android refused and
    confirms that nothing changed. unknown: anything else, so the app stays held. */
@@ -180,7 +181,9 @@
 #define TERM_TIMEOUT_MS 20000
 #define GRAB_RENEW_MS 2000 /* how often the app repeats `feed grab` */
 #define GRAB_LEASE_MS 5000 /* without a repeat the keys go back to Android */
-#define GRAB_WATCHDOG_S 10 /* alarm(2), not a bound while stopped by SIGSTOP */
+/* Silence after which another process kills the daemon, also one stopped by SIGSTOP. Without that
+   process there is no grab. Nothing is promised while it is stopped too. */
+#define GRAB_WATCHDOG_S 10
 #define COURIER_TIMEOUT_MS 5000
 #define COURIER_HOLD_MS 60000 /* how long a courier keeps the app awake, at most */
 #define BOOT_KEY_WINDOW_MS 6000
@@ -211,18 +214,22 @@
    closed on mismatch. Never discard unresolved debts on uninstall, signer change or trust. */
 #define SHELL_DIR "/data/local/tmp/.lockem-%s"
 #define ROOT_DIR "/data/adb/lockem/%s"
-#define FILE_LOCK "lock"           /* flock, with the PID and the version */
+#define FILE_LOCK "lock"           /* flock, with the PID, the version and the mode */
 #define FILE_SIGNER "signer"       /* SHA-256 of the trusted signing certificate */
 #define FILE_COURIER "courier.apk" /* the trusted copy of the courier */
 #define FILE_PROGRAM "lockemd"     /* root only: what the boot script runs */
 /* In light and root: held, alone, chosen as protocol lines, written before the first `hide` of an
    app and before the first `show` of a return. In root also config and arm, because the boot script
-   starts the daemon without the app. No combos in light, no file in full. */
+   starts the daemon without the app. No combos in light, no file in full. When it is damaged,
+   return held and chosen of the previous copy: that one may miss the last hidden app. */
 #define FILE_STATE "state"
 /* Empty. The command creates it and wakes or starts the daemon, which sends the trigger first.
    Delete after ack or standalone return. Neither deletion nor ack proves that the apps are back.
    See CAUSE_COMPUTER for the list and the fallback if the app does not answer. */
 #define FILE_RECOVER "recover"
+/* The answer to that command: where the list came from and every app that has to be in view.
+   Written before FILE_RECOVER is deleted, and deleted by the command that has read it. */
+#define FILE_TARGETS "targets"
 
 /* The last line of FILE_STATE and of the app's own state files: end <lines before it> <CRC-32 of
    the bytes before it, 8 lower-case hex digits>. */
