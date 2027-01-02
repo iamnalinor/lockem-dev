@@ -133,7 +133,7 @@
 ## 4. Устройство проекта
 
 ```
-app/src/main/kotlin/com/quickgestures/
+app/src/main/kotlin/dev/nalinor/lockem/
   core/     состояние, LockEngine, настройки
   apps/     список приложений, защищённые, значки
   hide/     кто прячет: Device Owner или демон
