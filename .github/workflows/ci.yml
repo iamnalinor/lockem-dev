@@ -1,15 +1,18 @@
 name: ci
+run-name: "${{ github.event_name == 'pull_request' && format('ci pr {0} base {1}', github.event.pull_request.number, github.event.pull_request.base.sha) || 'ci' }}"
 
 on:
   push:
     branches: [main]
   pull_request:
+    # `labeled` so that adding full-ci starts a full run at once.
+    types: [opened, synchronize, reopened, labeled]
   schedule:
     - cron: '0 4 * * 1'
   workflow_dispatch:
     inputs:
       full_matrix:
-        description: Run all four Android emulator configurations
+        description: Run every Android emulator configuration
         type: boolean
         default: true
 
@@ -20,186 +23,255 @@ concurrency:
 permissions:
   contents: read
 
+# ci-ok collects every job. The rules for what runs are in .github/scripts/plan.py.
 jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Validate Magisk update metadata
-        shell: python
-        run: |
-          import json
-          from pathlib import Path
-
-          props = dict(line.split("=", 1) for line in Path("module.prop").read_text().splitlines()
-                       if "=" in line and not line.startswith("#"))
-          raw = "https://raw.githubusercontent.com/iamnalinor/lockem-dev/main"
-          version = props["version"]
-          update = json.loads(Path("update.json").read_text())
-          if props.get("updateJson") != f"{raw}/update.json":
-              raise SystemExit("Incorrect module.prop updateJson")
-          if type(update.get("versionCode")) is not int or update["versionCode"] != int(props["versionCode"]):
-              raise SystemExit("Expected an integer versionCode matching module.prop")
-          if update.get("version") != version or update.get("zipUrl") != (
-              f"https://github.com/iamnalinor/lockem-dev/releases/download/{version}/lockem-{version}.zip"
-          ):
-              raise SystemExit("Incorrect update.json version or release URL")
-          if update.get("changelog") != f"{raw}/CHANGELOG.md":
-              raise SystemExit("Missing or incorrect Magisk changelog URL")
-          if not Path("CHANGELOG.md").read_text().startswith(f"## {version}\n"):
-              raise SystemExit("Add the current version to the top of CHANGELOG.md")
-      - name: Install linters
-        run: sudo apt-get update && sudo apt-get install -y cppcheck shellcheck clang-format
-      - name: clang-format
-        run: clang-format --dry-run --Werror src/*.c src/*.h tests/*.c tests/*.h
-      - name: cppcheck
-        run: >
-          cppcheck --enable=warning,portability --std=c11 --error-exitcode=1
-          --inline-suppr --suppress=missingIncludeSystem -I src src/*.c tests/*.c
-      - name: shellcheck (sh)
-        run: shellcheck -s sh customize.sh service.sh uninstall.sh action.sh system/bin/lockem
-      - name: shellcheck (bash)
-        run: >
-          shellcheck -s bash build.sh pack.sh tests/run_tests.sh tests/test_scripts.sh
-          tests/verify_elf.sh tests/android_*.sh
-
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        cc: [gcc, clang]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Host unit tests (ASan + UBSan)
-        env:
-          CC: ${{ matrix.cc }}
-        run: bash tests/run_tests.sh
-      - name: Test shipped scripts with BusyBox ash
-        if: matrix.cc == 'gcc'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y busybox
-          TEST_SH="busybox sh" bash tests/test_scripts.sh
-
-  webui-browser:
+  plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - name: Test WebUI with the runner's Chrome
-        run: |
-          npm install --prefix "$RUNNER_TEMP/webui" --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
-          NODE_PATH="$RUNNER_TEMP/webui/node_modules" node tests/test_webui_browser.mjs
-
-  build:
-    runs-on: ubuntu-latest
-    needs: [lint, test]
+    permissions:
+      contents: read
+      actions: read # find the last green run of this branch
     outputs:
-      run_android: ${{ steps.changes.outputs.run_android }}
-      android_matrix: ${{ steps.changes.outputs.android_matrix }}
+      app: ${{ steps.select.outputs.app }}
+      daemon: ${{ steps.select.outputs.daemon }}
+      combo: ${{ steps.select.outputs.combo }}
+      codeql: ${{ steps.select.outputs.codeql }}
+      checksums: ${{ steps.select.outputs.checksums }}
+      fuzz_seconds: ${{ steps.select.outputs.fuzz_seconds }}
+      e2e_matrix: ${{ steps.select.outputs.e2e_matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Select Android coverage
-        id: changes
-        shell: python
+          persist-credentials: false
+      - name: Find the last green commit
+        if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          FULL_MATRIX: ${{ inputs.full_matrix }}
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+        # Without an answer everything runs.
         run: |
-          import json
-          import os
-          import subprocess
+          gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f event=pull_request -f status=success -f branch="$BRANCH" -F per_page=20 \
+            > "$RUNNER_TEMP/runs.json" || echo '{}' > "$RUNNER_TEMP/runs.json"
+      - name: Select the jobs
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          GREEN_RUNS_FILE: ${{ runner.temp }}/runs.json
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          FULL_MATRIX: ${{ inputs.full_matrix }}
+        run: python3 -B .github/scripts/plan.py
 
-          def changed(*paths):
-              revs = f"{os.environ['BASE']}...{os.environ['HEAD_SHA']}"
-              diff = subprocess.run(["git", "diff", "--quiet", "--no-renames", revs, "--", *paths])
-              if diff.returncode == 1:
-                  return True
-              diff.check_returncode()
-              return False
-
-          event = os.environ["GITHUB_EVENT_NAME"]
-          run = True
-          full = event != "workflow_dispatch" or os.environ["FULL_MATRIX"] == "true"
-          if event == "pull_request":
-              full = changed(".github/workflows/ci.yml", "tests/android_*.sh", "tests/RemoveSentinel.java",
-                             "tests/verify_elf.sh", "build.sh", "pack.sh", "src/jni/")
-              run = full or changed("src/", "system/", ":(top,glob)*.sh", "default-config", "sepolicy.rule", "module.prop")
-
-          images = [
-              {"api": 29, "target": "default", "pagesize": 4096},
-              {"api": 34, "target": "default", "pagesize": 4096},
-              {"api": 35, "target": "default", "pagesize": 4096},
-              {"api": 35, "target": "google_apis_ps16k", "pagesize": 16384},
-          ]
-          if not full:
-              images = [i for i in images if i["target"] == "default" and i["api"] in (29, 35)]
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print("run_android=" + json.dumps(run), file=out)
-              print("android_matrix=" + json.dumps({"include": images}), file=out)
-      - name: Build daemon (arm64-v8a + x86_64) and DEX helper
-        run: bash build.sh
-      - name: Package module zip
-        run: bash pack.sh
-      - name: Verify module zip
+  # Every check is its own step and runs even after another one failed.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the secret scan reads the history
+          persist-credentials: false
+      - name: Install linters
         run: |
           set -eu
-          test -s bin/labeldump.dex
-          set -- dist/lockem-*.zip
-          [ "$#" -eq 1 ] && [ -f "$1" ]
-          zip_file="$1"
-          bash tests/verify_elf.sh --zip "$zip_file"
-          for entry in \
-            module.prop \
-            customize.sh \
-            service.sh \
-            uninstall.sh \
-            action.sh \
-            sepolicy.rule \
-            default-config \
-            bin/lockemd-arm64 \
-            bin/lockemd-x86_64 \
-            bin/labeldump.dex \
-            system/bin/lockem \
-            webroot/*; do
-            unzip -Z1 "$zip_file" | grep -Fxq "$entry" || {
-              echo "::error::missing $entry in $zip_file"
-              exit 1
-            }
-          done
-      - name: Upload module artifact
-        uses: actions/upload-artifact@v4
+          sudo apt-get update
+          sudo apt-get install -y cppcheck clang-format
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/download"
+          cd "$RUNNER_TEMP/download"
+          fetch() {
+            curl -fsSL --retry 3 "$1" -o "$2"
+            echo "$3  $2" | sha256sum -c
+          }
+          gh=https://github.com
+          fetch $gh/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz \
+            shellcheck.tar.xz 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+          fetch $gh/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64 \
+            shfmt f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41
+          fetch $gh/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            actionlint.tar.gz 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          fetch $gh/zizmorcore/zizmor/releases/download/v1.34.0/zizmor-x86_64-unknown-linux-gnu.tar.gz \
+            zizmor.tar.gz 00033f081cb32597a3b65c1eb127d463fa2ea3a568ff3f0c0a0b7eeb4c0fed50
+          fetch $gh/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            gitleaks.tar.gz 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          # The jar: the native binary of 2.0.0 crashes on start.
+          fetch $gh/ktlint/ktlint/releases/download/2.0.0/ktlint \
+            ktlint.jar 863fb449dff3d682a28eef9d00efec86e7da80228a413a11d235eda7472478e5
+          bin=$RUNNER_TEMP/bin
+          tar -xJf shellcheck.tar.xz --strip-components=1 -C "$bin" shellcheck-v0.12.0/shellcheck
+          tar -xzf actionlint.tar.gz -C "$bin" actionlint
+          tar -xzf zizmor.tar.gz -C "$bin"
+          tar -xzf gitleaks.tar.gz -C "$bin" gitleaks
+          install -m 755 shfmt "$bin"
+          install -m 644 ktlint.jar "$bin"
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Validate the Gradle wrapper
+        if: ${{ !cancelled() }}
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Secret scan
+        if: ${{ !cancelled() }}
+        run: gitleaks git --redact --no-banner .
+      - name: actionlint
+        if: ${{ !cancelled() }}
+        run: actionlint
+      - name: zizmor
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: zizmor .github/workflows
+      - name: ktlint
+        if: ${{ !cancelled() }}
+        run: |
+          "$JAVA_HOME_21_X64/bin/java" -jar "$RUNNER_TEMP/bin/ktlint.jar" --relative
+      - name: The app code does not name its disguise
+        if: ${{ !cancelled() }}
+        run: |
+          if git grep -niIE 'quick[ _.-]?gestures' -- app/src lint-rules e2e daemon ':!app/src/github/res'; then
+            echo "::error::Only app/src/github/res may say Quick Gestures"
+            exit 1
+          fi
+      - name: Tests of the CI scripts
+        if: ${{ !cancelled() }}
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+      - name: shellcheck
+        if: ${{ !cancelled() }}
+        run: shellcheck e2e/*.sh daemon/tests/*.sh
+      - name: shfmt
+        if: ${{ !cancelled() }}
+        run: shfmt -d e2e daemon/tests
+      - name: clang-format
+        if: ${{ !cancelled() }}
+        run: clang-format --dry-run --Werror daemon/src/*.c daemon/src/*.h daemon/tests/*.c daemon/tests/*.h
+      - name: cppcheck
+        if: ${{ !cancelled() }}
+        run: >
+          cppcheck --enable=warning,portability --std=c11 --error-exitcode=1
+          --inline-suppr --suppress=missingIncludeSystem -I daemon/src daemon/src/*.c daemon/tests/*.c
+
+  # Analysis compiles with warnings allowed, so that one warning does not hide the linters.
+  # The build job compiles with them as errors.
+  kotlin:
+    needs: plan
+    if: needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: lockem-module
-          path: dist/lockem-*.zip
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: gradle-kotlin-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
+          restore-keys: gradle-kotlin-
+      - name: Tests of Lockem's lint rules
+        run: ./gradlew :lint-rules:test
+      - name: App unit tests
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/jni"
+          cc -std=c11 -shared -fPIC -Wall -Wextra -Wshadow -Wconversion -Werror \
+            -I daemon/src -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux" \
+            daemon/src/combo.c app/src/main/cpp/combo_jni.c \
+            -o "$RUNNER_TEMP/jni/liblockem_combo.so"
+          ./gradlew :app:testGithubDevUnitTest :app:testPlayDevUnitTest "-Dlockem.nativeLibDir=$RUNNER_TEMP/jni"
+      - name: detekt
+        if: ${{ !cancelled() }}
+        run: >
+          ./gradlew -Plockem.warningsAsErrors=false --continue
+          detektGithubDev detektPlayDev detektGithubRelease detektPlayRelease
+          :lint-rules:detektMain :lint-rules:detektTest
+      - name: Android Lint
+        if: ${{ !cancelled() }}
+        run: >
+          ./gradlew -Plockem.warningsAsErrors=false --continue
+          :app:lintGithubDev :app:lintPlayDev :app:lintGithubRelease :app:lintPlayRelease
+      - name: Dependency licences
+        if: ${{ !cancelled() }}
+        run: ./gradlew :app:licensee --continue
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: kotlin-reports
+          path: '*/build/reports/'
+
+  # Built once; every later job takes these APKs.
+  build:
+    needs: plan
+    if: needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: gradle-build-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
+          restore-keys: gradle-build-
+      - name: Build every variant, warnings as errors
+        run: ./gradlew assemble --continue
+      - name: Check what the APKs declare and ship
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          for flavor in github play; do
+            for build in dev release; do
+              apk=$(find "app/build/outputs/apk/$flavor/$build" -name '*.apk')
+              python3 -B .github/scripts/check_apk.py "$flavor" "$build" "$apk" || status=1
+            done
+          done
+          exit $status
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: apks
+          path: app/build/outputs/apk/*/*/*.apk
           if-no-files-found: error
 
-  android-emulator:
-    needs: [build]
-    if: needs.build.outputs.run_android == 'true'
+  e2e:
+    needs: [plan, build]
+    if: needs.plan.outputs.app == 'true'
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.build.outputs.android_matrix) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.e2e_matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: lockem-module
-          path: dist
-      - name: Extract packaged module and enable KVM
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apks
+          path: apk
+      - name: Enable KVM
         run: |
-          unzip -q dist/lockem-*.zip -d module
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
-          EXPECT_SDK: ${{ matrix.api }}
           EXPECT_PAGESIZE: ${{ matrix.pagesize }}
         with:
           api-level: ${{ matrix.api }}
@@ -207,131 +279,250 @@ jobs:
           target: ${{ matrix.target }}
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
           disable-animations: true
-          script: bash tests/android_smoke.sh
-
-  android-arm64:
-    needs: build
-    if: needs.build.outputs.run_android == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+          script: bash e2e/smoke.sh apk/github/dev/app-github-dev.apk com.quickgestures apk/play/dev/app-play-dev.apk dev.nalinor.lockem
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
         with:
-          name: lockem-module
-          path: dist
-      - name: Run packaged ARM64 daemon with Android Bionic
-        run: |
-          test "$(uname -m)" = aarch64
-          curl -fsSL --retry 3 https://dl.google.com/android/repository/sys-img/android/arm64-v8a-28_r02.zip -o arm.zip
-          echo '86844d2edf6ba7c7f11261f6be3fb37788c985cfcf3b8924cfe9f57a1ccbc0a9  arm.zip' | sha256sum -c
-          unzip -p arm.zip arm64-v8a/system.img > system.img
-          bash tests/android_arm64.sh dist/lockem-*.zip system.img
+          name: e2e-${{ matrix.api }}-${{ matrix.target }}
+          path: e2e/out/
 
-  magisk-upgrade:
-    needs: build
-    if: needs.build.outputs.run_android == 'true'
+  # Runs only while gradle/verification-metadata.xml is absent: delete the file to regenerate it.
+  # Gradle writes the file even when a task fails, possibly without what later tasks need,
+  # so it is published only after every task passed.
+  checksums:
+    needs: plan
+    if: needs.plan.outputs.checksums == 'false'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: lockem-module
-          path: dist
-      - name: Download the last published Lockem ZIP
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/iamnalinor/lockem-dev/releases/latest" > release.json
-          version=$(jq -er .tag_name release.json)
-          echo "Testing upgrade from $version"
-          asset=$(jq -ce '.tag_name as $v | .assets[] | select(.name == "lockem-" + $v + ".zip")' release.json)
-          curl -fsSL --retry 3 "$(jq -er .browser_download_url <<< "$asset")" -o previous.zip
-          digest=$(jq -er '.digest | capture("^sha256:(?<hash>[0-9a-f]{64})$").hash' <<< "$asset")
-          echo "$digest  previous.zip" | sha256sum -c
-      - name: Prepare disposable Android 14 emulator
-        run: |
-          sudo chown "$(id -u)" /dev/kvm
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
-      - name: Install through Magisk and reboot across the upgrade
-        run: bash tests/android_magisk.sh previous.zip dist/lockem-*.zip
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Record the checksum of everything the other jobs resolve
+        run: >
+          ./gradlew --write-verification-metadata sha256 -Plockem.warningsAsErrors=false --continue
+          assemble :lint-rules:test :app:testGithubDevUnitTest :app:testPlayDevUnitTest
+          detektGithubDev detektPlayDev detektGithubRelease detektPlayRelease
+          :lint-rules:detektMain :lint-rules:detektTest
+          :app:lintGithubDev :app:lintPlayDev :app:lintGithubRelease :app:lintPlayRelease :app:licensee
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-checksums
+          path: gradle/verification-metadata.xml
+          if-no-files-found: error
 
-  # A push to main that changes update.json's version publishes a release for it:
-  # the tag (= that version) is created by `gh release create` on the pushed commit.
-  release-check:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  # Rare and slow: full-ci, main, the schedule and manual runs.
+  codeql:
+    needs: plan
+    if: needs.plan.outputs.codeql == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: java-kotlin
+            build-mode: manual
+          - language: c-cpp
+            build-mode: manual
+          - language: actions
+            build-mode: none
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.check.outputs.version }}
-      release: ${{ steps.check.outputs.release }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # upload the results
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-      - name: Detect version bump in update.json
-        id: check
-        env:
-          BEFORE: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.language == 'java-kotlin' || matrix.language == 'c-cpp'
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - name: Compile the Kotlin
+        if: matrix.language == 'java-kotlin'
+        run: >
+          ./gradlew :app:compileGithubDevKotlin :app:compilePlayDevKotlin
+          :app:compileGithubReleaseKotlin :app:compilePlayReleaseKotlin
+          --no-build-cache --no-daemon -Pkotlin.compiler.execution.strategy=in-process
+      - name: Compile the C
+        if: matrix.language == 'c-cpp'
         run: |
           set -eu
-          version="$(jq -r .version update.json)"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          old=""
-          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            old="$(git show "$BEFORE:update.json" 2>/dev/null | jq -r .version || true)"
-          fi
-          if [ "$version" = "$old" ]; then
-            echo "update.json version unchanged ($version); no release"
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release $version already exists; no release"
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # update.json, module.prop and the zip URL must all agree before publishing
-          code="$(jq -r .versionCode update.json)"
-          url="$(jq -r .zipUrl update.json)"
-          prop_version="$(sed -n 's/^version=//p' module.prop)"
-          prop_code="$(sed -n 's/^versionCode=//p' module.prop)"
-          want_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${version}/lockem-${version}.zip"
-          [ "$prop_version" = "$version" ] || { echo "::error::module.prop version=$prop_version != update.json $version"; exit 1; }
-          [ "$prop_code" = "$code" ] || { echo "::error::module.prop versionCode=$prop_code != update.json $code"; exit 1; }
-          [ "$url" = "$want_url" ] || { echo "::error::update.json zipUrl=$url, expected $want_url"; exit 1; }
-          echo "releasing $version (was ${old:-none})"
-          echo "release=true" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/c-obj"
+          for src in daemon/src/*.c; do
+            cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -I daemon/src -c "$src" \
+              -o "$RUNNER_TEMP/c-obj/$(basename "$src" .c).o"
+          done
+          cc -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror \
+            -I daemon/src -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux" \
+            -c app/src/main/cpp/combo_jni.c -o "$RUNNER_TEMP/c-obj/combo_jni.o"
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+          output: sarif
+      - name: Fail on any finding
+        run: python3 -B .github/scripts/fail_on_sarif.py sarif
 
-  release:
-    if: needs.release-check.outputs.release == 'true'
-    needs: [build, release-check, webui-browser, android-emulator, android-arm64, magisk-upgrade]
+  daemon-test:
+    needs: plan
+    if: needs.plan.outputs.daemon == 'true'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write        # create the release
-      id-token: write        # attestation OIDC
-      attestations: write    # write provenance
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        cc: [gcc, clang]
     steps:
-      - uses: actions/checkout@v4
-      - name: Download module artifact
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: lockem-module
-          path: dist
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+          persist-credentials: false
+      - name: Host C unit tests (ASan + UBSan)
+        env:
+          CC: ${{ matrix.cc }}
+        run: bash daemon/tests/run_tests.sh
+
+  combo:
+    needs: plan
+    if: needs.plan.outputs.combo == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          subject-path: dist/lockem-*.zip
-      - name: Create GitHub release
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: gradle-combo-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
+          restore-keys: gradle-combo-
+      - name: Install C analysis and compiler tools
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y clang clang-format clang-tidy cppcheck
+      - name: clang-format (combo JNI)
+        if: ${{ !cancelled() }}
+        run: clang-format --dry-run --Werror app/src/main/cpp/combo_jni.c
+      - name: cppcheck (combo JNI)
+        if: ${{ !cancelled() }}
+        run: >
+          cppcheck --enable=warning,portability --std=c11 --error-exitcode=1
+          --inline-suppr --suppress=missingIncludeSystem
+          -I daemon/src -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux"
+          app/src/main/cpp/combo_jni.c
+      - name: clang-tidy (combo)
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          checks='-*,bugprone-*,cert-*,clang-analyzer-*'
+          clang-tidy --warnings-as-errors='*' -checks="$checks" daemon/src/combo.c -- \
+            -std=c11 -I daemon/src
+          clang-tidy --warnings-as-errors='*' -checks="$checks" app/src/main/cpp/combo_jni.c -- \
+            -std=c11 -I daemon/src -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux"
+      - name: C combo tests (GCC, ASan + UBSan)
+        if: ${{ !cancelled() }}
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -eu
+          gcc -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror \
+            -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -O1 -g \
+            -I daemon/src daemon/src/combo.c daemon/tests/test_combo.c \
+            -o "$RUNNER_TEMP/test_combo_gcc"
+          "$RUNNER_TEMP/test_combo_gcc" daemon/tests/combo_cases.txt
+      - name: C combo tests (Clang, ASan + UBSan)
+        if: ${{ !cancelled() }}
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -eu
+          clang -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror \
+            -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -O1 -g \
+            -I daemon/src daemon/src/combo.c daemon/tests/test_combo.c \
+            -o "$RUNNER_TEMP/test_combo_clang"
+          "$RUNNER_TEMP/test_combo_clang" daemon/tests/combo_cases.txt
+      - name: Fuzz text parser and feed (libFuzzer, ASan + UBSan)
+        if: ${{ !cancelled() }}
+        env:
+          FUZZ_SECONDS: ${{ needs.plan.outputs.fuzz_seconds }}
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fuzz-crashes"
+          clang -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -O1 -g \
+            -I daemon/src daemon/src/combo.c daemon/tests/fuzz_combo_parse.c \
+            -o "$RUNNER_TEMP/fuzz_combo_parse"
+          "$RUNNER_TEMP/fuzz_combo_parse" "-max_total_time=$FUZZ_SECONDS" \
+            "-artifact_prefix=$RUNNER_TEMP/fuzz-crashes/parse-"
+          clang -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -O1 -g \
+            -I daemon/src daemon/src/combo.c daemon/tests/fuzz_combo_feed.c \
+            -o "$RUNNER_TEMP/fuzz_combo_feed"
+          "$RUNNER_TEMP/fuzz_combo_feed" "-max_total_time=$FUZZ_SECONDS" \
+            "-artifact_prefix=$RUNNER_TEMP/fuzz-crashes/feed-"
+      - name: Upload fuzz crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: combo-fuzz-crashes
+          path: ${{ runner.temp }}/fuzz-crashes/
+          if-no-files-found: ignore
+      - name: JNI combo tests (Kotlin -> JNI -> C)
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/jni"
+          clang -std=c11 -shared -fPIC -Wall -Wextra -Wshadow -Wconversion -Werror \
+            -I daemon/src -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux" \
+            daemon/src/combo.c app/src/main/cpp/combo_jni.c \
+            -o "$RUNNER_TEMP/jni/liblockem_combo.so"
+          ./gradlew :app:testGithubDevUnitTest "-Dlockem.nativeLibDir=$RUNNER_TEMP/jni"
+
+  ci-ok:
+    # always(): a skipped required check would count as passed.
+    if: always()
+    needs:
+      - plan
+      - lint
+      - daemon-test
+      - kotlin
+      - build
+      - combo
+      - e2e
+      - codeql
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # job durations
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the job times
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.release-check.outputs.version }}
-        run: >
-          gh release create "${VERSION}"
-          dist/lockem-*.zip
-          --repo "${GITHUB_REPOSITORY}"
-          --target "${GITHUB_SHA}"
-          --title "lockem ${VERSION}"
-          --generate-notes
+        run: |
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            > "$RUNNER_TEMP/jobs.json"
+      - name: Judge the run and list job times
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -B .github/scripts/gate.py "$RUNNER_TEMP/jobs.json"

@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="probe.t" android:versionCode="1">
+<uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/>
+<application android:label="probe" android:extractNativeLibs="true">
+<service android:name=".K" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+ <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+ <meta-data android:name="android.accessibilityservice" android:resource="@xml/k"/></service>
+<activity android:name=".O" android:exported="true"/><activity android:name=".W" android:exported="true"/>
+<receiver android:name=".D" android:exported="true" android:permission="android.permission.BIND_DEVICE_ADMIN">
+ <meta-data android:name="android.app.device_admin" android:resource="@xml/d"/>
+ <intent-filter><action android:name="android.app.action.DEVICE_ADMIN_ENABLED"/></intent-filter></receiver>
+</application></manifest>
