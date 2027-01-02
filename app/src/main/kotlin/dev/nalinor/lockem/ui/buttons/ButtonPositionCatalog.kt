@@ -1,7 +1,17 @@
 package dev.nalinor.lockem.ui.buttons
 
+import java.util.Locale
+
 private const val MIN_RATIO = 0.0
 private const val MAX_RATIO = 1.0
+
+// Verified Pixel 9a hardware measurements (1080x2424 px); see context/spec.md#L337.
+internal const val PIXEL_9A_POWER_Y_PX = 730
+internal const val PIXEL_9A_VOLUME_UP_Y_PX = 1038
+internal const val PIXEL_9A_VOLUME_DOWN_Y_PX = 1204
+internal const val PIXEL_9A_SCREEN_HEIGHT_PX = 2424
+
+private val PIXEL_SERIES_REGEX = Regex("""\bpixel\s+(\d+)\b""")
 
 /** Identifies a phone model and its series for exact and sibling lookup. */
 data class ModelIdentity(
@@ -102,13 +112,79 @@ interface ButtonCatalog {
     fun resolveManufacturerRule(deviceInfo: DeviceInfo): ManufacturerRule?
 }
 
-/** Default catalog stub until implementation is added. */
+/**
+ * Default catalog containing verified hardware button measurements and documented OEM layouts.
+ *
+ * Only real, verifiable measurements belong in [verifiedModels]; never add fabricated pixel rows.
+ */
 object DefaultButtonCatalog : ButtonCatalog {
-    override val verifiedModels: List<VerifiedButtonModel> = emptyList()
+    override val verifiedModels: List<VerifiedButtonModel> =
+        listOf(
+            VerifiedButtonModel(
+                identity =
+                    ModelIdentity(
+                        manufacturer = "google",
+                        series = "pixel-9",
+                        models = setOf("Pixel 9a"),
+                        devices = setOf("tegu"),
+                    ),
+                coordinates =
+                    ButtonCoordinates(
+                        powerYPx = PIXEL_9A_POWER_Y_PX,
+                        volumeUpYPx = PIXEL_9A_VOLUME_UP_Y_PX,
+                        volumeDownYPx = PIXEL_9A_VOLUME_DOWN_Y_PX,
+                        screenHeightPx = PIXEL_9A_SCREEN_HEIGHT_PX,
+                    ),
+                sides = ButtonSides(power = ButtonSide.RIGHT, volume = ButtonSide.RIGHT),
+                source = "Measured on real Pixel 9a hardware (1080x2424 px); context/spec.md#L337",
+            ),
+        )
 
-    override fun findExactModel(deviceInfo: DeviceInfo): VerifiedButtonModel? = null
+    override fun findExactModel(deviceInfo: DeviceInfo): VerifiedButtonModel? {
+        if (ManufacturerButtonRules.isEmulator(deviceInfo)) return null
+        val manufacturer = deviceInfo.manufacturer.normalizedToken()
+        val brand = deviceInfo.brand.normalizedToken()
+        val model = deviceInfo.model.normalizedToken()
+        val device = deviceInfo.device.normalizedToken()
+        return verifiedModels.firstOrNull { entry ->
+            val entryVendor = entry.identity.manufacturer.normalizedToken()
+            val vendorMatches = entryVendor == manufacturer || entryVendor == brand
+            val deviceMatches = device.isNotEmpty() && entry.identity.devices.any { it.normalizedToken() == device }
+            val modelMatches = model.isNotEmpty() && entry.identity.models.any { it.normalizedToken() == model }
+            vendorMatches && (deviceMatches || modelMatches)
+        }
+    }
 
-    override fun findSiblingModel(deviceInfo: DeviceInfo): VerifiedButtonModel? = null
+    override fun findSiblingModel(deviceInfo: DeviceInfo): VerifiedButtonModel? {
+        val series = extractSeries(deviceInfo) ?: return null
+        val manufacturer = deviceInfo.manufacturer.normalizedToken()
+        val brand = deviceInfo.brand.normalizedToken()
+        return verifiedModels.firstOrNull { entry ->
+            val entryVendor = entry.identity.manufacturer.normalizedToken()
+            val vendorMatches = entryVendor == manufacturer || entryVendor == brand
+            vendorMatches && entry.identity.series.normalizedToken() == series
+        }
+    }
 
-    override fun resolveManufacturerRule(deviceInfo: DeviceInfo): ManufacturerRule? = null
+    override fun resolveManufacturerRule(deviceInfo: DeviceInfo): ManufacturerRule? =
+        ManufacturerButtonRules.resolve(deviceInfo)
+
+    private fun extractSeries(deviceInfo: DeviceInfo): String? {
+        val isGoogle =
+            !ManufacturerButtonRules.isEmulator(deviceInfo) &&
+                ManufacturerButtonRules.matchesVendor(
+                    deviceInfo.manufacturer.normalizedToken(),
+                    deviceInfo.brand.normalizedToken(),
+                    "google",
+                )
+        return if (isGoogle) {
+            PIXEL_SERIES_REGEX.find(deviceInfo.model.normalizedToken())?.let { match ->
+                "pixel-${match.groupValues[1]}"
+            }
+        } else {
+            null
+        }
+    }
 }
+
+internal fun String.normalizedToken(): String = trim().lowercase(Locale.US)

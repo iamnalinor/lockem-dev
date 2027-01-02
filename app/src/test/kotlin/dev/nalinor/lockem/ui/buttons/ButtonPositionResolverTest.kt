@@ -517,4 +517,100 @@ class ButtonPositionResolverTest {
 
         assertEquals(ButtonLayout.Neutral(NeutralReason.INVALID_SCREEN_HEIGHT), resolver.resolve(pixel9a))
     }
+
+    @Test
+    fun tier3ManufacturerLayoutSupportsXiaomiMotorolaAndSony() {
+        val devices =
+            listOf(
+                DeviceInfo("Xiaomi", "Xiaomi", "24031PN0DC", "aurora", 3200),
+                DeviceInfo("motorola", "motorola", "motorola edge 50 pro", "eqs", 2712),
+                DeviceInfo("Sony", "Sony", "XQ-EC54", "pdx245", 2340),
+            )
+        devices.forEach { device ->
+            val result = resolver.resolve(device)
+            val anchored = assertInstanceOf(ButtonLayout.Anchored::class.java, result)
+            assertEquals(LayoutConfidence.APPROXIMATE, anchored.confidence)
+            assertEquals(ButtonLayoutSource.MANUFACTURER_LAYOUT, anchored.source)
+            assertEquals(ButtonSide.RIGHT, anchored.power.side)
+            assertEquals(ButtonSide.RIGHT, anchored.volumeUp.side)
+            assertTrue(anchored.volumeUp.yPx < anchored.volumeDown.yPx)
+            assertTrue(anchored.volumeDown.yPx < anchored.power.yPx)
+        }
+    }
+
+    @Test
+    fun seriesOverridesHandleSamsungS10OnePlus10OnePlus12AndNothing3a() {
+        val s10 = resolver.resolve(DeviceInfo("samsung", "samsung", "SM-G973F", "beyond1", 3040))
+        val s10Anchored = assertInstanceOf(ButtonLayout.Anchored::class.java, s10)
+        assertEquals(ButtonSide.RIGHT, s10Anchored.power.side)
+        assertEquals(ButtonSide.LEFT, s10Anchored.volumeUp.side)
+
+        val onePlus10 = resolver.resolve(DeviceInfo("OnePlus", "OnePlus", "OnePlus 10 Pro", "OP515BL1", 3216))
+        val op10Anchored = assertInstanceOf(ButtonLayout.Anchored::class.java, onePlus10)
+        assertEquals(ButtonSide.RIGHT, op10Anchored.power.side)
+        assertEquals(ButtonSide.LEFT, op10Anchored.volumeUp.side)
+
+        val onePlus12 = resolver.resolve(DeviceInfo("OnePlus", "OnePlus", "OnePlus 12", "OP5929L1", 3168))
+        val op12Anchored = assertInstanceOf(ButtonLayout.Anchored::class.java, onePlus12)
+        assertEquals(ButtonSide.RIGHT, op12Anchored.power.side)
+        assertEquals(ButtonSide.RIGHT, op12Anchored.volumeUp.side)
+        assertTrue(op12Anchored.volumeDown.yPx < op12Anchored.power.yPx)
+
+        val nothing3a = resolver.resolve(DeviceInfo("Nothing", "Nothing", "Phone (3a)", "Asteroids", 2392))
+        val n3aAnchored = assertInstanceOf(ButtonLayout.Anchored::class.java, nothing3a)
+        assertEquals(ButtonSide.RIGHT, n3aAnchored.power.side)
+        assertEquals(ButtonSide.RIGHT, n3aAnchored.volumeUp.side)
+        assertTrue(n3aAnchored.volumeDown.yPx < n3aAnchored.power.yPx)
+    }
+
+    @Test
+    fun contradictoryPartialSystemPowerAndVolumeReturnsNeutral() {
+        val pixel7 =
+            DeviceInfo(
+                manufacturer = "Google",
+                brand = "google",
+                model = "Pixel 7",
+                device = "panther",
+                screenHeightPx = 2400,
+            )
+        // Pixel has power ABOVE volume; partial system power below volumeUp contradicts that order.
+        val result = resolver.resolve(pixel7, SystemButtonReadings(powerYPx = 1400, volumeUpYPx = 900))
+
+        assertEquals(ButtonLayout.Neutral(NeutralReason.INCONSISTENT_SYSTEM_VALUES), result)
+    }
+
+    @Test
+    fun powerAtBottomEdgeOfPowerAboveVolumePhoneReturnsNeutral() {
+        val pixel7 =
+            DeviceInfo(
+                manufacturer = "Google",
+                brand = "google",
+                model = "Pixel 7",
+                device = "panther",
+                screenHeightPx = 2400,
+            )
+        val result = resolver.resolve(pixel7, SystemButtonReadings(powerYPx = 2398))
+
+        assertEquals(ButtonLayout.Neutral(NeutralReason.INCONSISTENT_SYSTEM_VALUES), result)
+    }
+
+    @Test
+    fun partialSystemVolumeReadingsAnchorPowerInTier3() {
+        val pixel7 =
+            DeviceInfo(
+                manufacturer = "Google",
+                brand = "google",
+                model = "Pixel 7",
+                device = "panther",
+                screenHeightPx = 2400,
+            )
+        val result = resolver.resolve(pixel7, SystemButtonReadings(volumeUpYPx = 1050, volumeDownYPx = 1220))
+
+        val anchored = assertInstanceOf(ButtonLayout.Anchored::class.java, result)
+        assertEquals(LayoutConfidence.APPROXIMATE, anchored.confidence)
+        assertEquals(ButtonLayoutSource.MANUFACTURER_LAYOUT, anchored.source)
+        assertEquals(1050, anchored.volumeUp.yPx)
+        assertEquals(1220, anchored.volumeDown.yPx)
+        assertTrue(anchored.power.yPx < anchored.volumeUp.yPx)
+    }
 }
