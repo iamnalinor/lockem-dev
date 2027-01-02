@@ -1,5 +1,6 @@
 package dev.nalinor.lockem.screens
 
+import android.graphics.Canvas
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
@@ -10,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
+import androidx.core.graphics.createBitmap
 import androidx.core.view.allViews
 import dev.nalinor.lockem.gallery.GalleryActivity
 import dev.nalinor.lockem.gallery.GalleryPage
@@ -77,7 +79,15 @@ private const val FRAMES_TO_CLOSE = 5
 /** One frame of a 60 Hz screen, in whole milliseconds like Robolectric's clock. */
 private val Frame = Duration.ofMillis(16)
 
-fun nextFrame() = shadowOf(Looper.getMainLooper()).idleFor(Frame)
+/**
+ * Lets one frame pass and draws it. Robolectric does not draw by itself, and Compose measures a changed
+ * screen only when it is drawn: without this, a screen that was just opened would stay empty.
+ */
+fun nextFrame() {
+    shadowOf(Looper.getMainLooper()).idleFor(Frame)
+    // Nobody looks at this picture, so one pixel is enough.
+    windows().forEach { it.draw(Canvas(createBitmap(1, 1))) }
+}
 
 fun passSecond() = repeat((Duration.ofSeconds(1).toMillis() / Frame.toMillis()).toInt() + 1) { nextFrame() }
 
