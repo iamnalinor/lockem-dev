@@ -67,6 +67,10 @@ class VolumeInputTest : LogOwner {
             VolumeInput(rig.engine) { buzzes++ }.use { input ->
                 input.setFeed(KeyFeed.GRAB, mute = true)
                 assertNull(rig.daemon.trigger(TriggerAction.UNLOCK))
+                rig.daemon.disconnect()
+                rig.daemon.connect()
+                rig.engine.connected(rig.daemon.connection.value as DaemonConnection.Ready)
+                assertNull(rig.daemon.trigger(TriggerAction.UNLOCK))
                 input.setFeed(KeyFeed.OFF, mute = false)
                 assertEquals(TriggerAction.UNLOCK, rig.daemon.trigger(TriggerAction.UNLOCK)?.action)
             }
