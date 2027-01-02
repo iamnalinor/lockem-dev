@@ -34,6 +34,7 @@ public class A extends android.app.Activity {
    int port=server.getLocalPort();
    new Thread(()->{try{while(!server.isClosed())try(Socket s=server.accept()){s.getOutputStream().write(42);}}catch(Exception e){log("accept "+e.getClass());}}).start();
    connect("loopback",InetAddress.getLoopbackAddress(),port);
+   try(ServerSocket closed=new ServerSocket(0)){int unused=closed.getLocalPort();closed.close();connect("closed",InetAddress.getLoopbackAddress(),unused);}
    for(NetworkInterface net:java.util.Collections.list(NetworkInterface.getNetworkInterfaces()))
     for(InetAddress addr:java.util.Collections.list(net.getInetAddresses()))
      if(addr instanceof Inet4Address && !addr.isLoopbackAddress())connect(net.getName(),addr,port);
