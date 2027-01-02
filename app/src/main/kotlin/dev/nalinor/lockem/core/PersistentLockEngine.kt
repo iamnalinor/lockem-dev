@@ -27,6 +27,7 @@ class PersistentLockEngine private constructor(
     internal val android get() = catalog as? AndroidAppCatalog
     internal val pending = mutableMapOf<RequestId, Request>()
     internal var endingTrial = false
+    internal var reconciledSession: Long? = null
 
     override suspend fun lock(
         reason: LockReason,
@@ -92,10 +93,11 @@ class PersistentLockEngine private constructor(
         step: suspend () -> Boolean,
     ): Boolean =
         disk.operation(false) {
-            if (!mayRelease(force)) return@operation false
+            if (!mayRelease(force) || !debtsChecked(force)) return@operation false
             val release = now.release?.copy(verified = false) ?: RightsRelease(settings.mode)
             if (release.from == settings.mode) {
-                if (!disk.save(record.copy(status = now.copy(release = release))) || !step()) return@operation false
+                if (!disk.save(record.copy(status = now.copy(release = release)))) return@operation false
+                if (unseenGreeting() || !step()) return@operation false
             }
             val result =
                 if (force) {
@@ -124,7 +126,20 @@ class PersistentLockEngine private constructor(
     }
 }
 
-internal fun validName(name: String): Boolean = name.isNotEmpty() && name.all { it.isLetterOrDigit() || it in "._" }
+// Same package grammar as protocol.h. Never accept another line as part of a name.
+private val PACKAGE = Regex("[A-Za-z][A-Za-z0-9._]{0,254}")
+
+internal fun validName(name: String): Boolean = PACKAGE.matches(name)
+
+private fun PersistentLockEngine.unseenGreeting(): Boolean {
+    val session = ready ?: return false
+    return session.session != reconciledSession && (session.held.isNotEmpty() || session.alone != null)
+}
+
+private suspend fun PersistentLockEngine.debtsChecked(force: Boolean): Boolean {
+    if (unseenGreeting()) return false
+    return force || android?.isOwner != true || findOwnerDebts()?.isEmpty() == true
+}
 
 private fun PersistentLockEngine.mayRelease(force: Boolean): Boolean =
     when {

@@ -134,13 +134,16 @@ private class LockBatch(
         val next = held.transition(state).copy(lastReport = outcome)
         val notice = outcome as? LockReport.Partial ?: engine.record.failure
         val end = engine.record.copy(status = next, failure = notice)
-        val saved = engine.disk.save(end, keepOnFailure = true)
-        if (failures.isEmpty()) {
+        val incomplete = next.copy(lastReport = LockReport.Interrupted)
+        val interrupted = end.copy(status = incomplete, failure = LockReport.Interrupted)
+        val fallback = if (failures.isEmpty()) interrupted else end
+        val saved = engine.disk.save(end, keepOnFailure = true, fallback = fallback)
+        if (saved && failures.isEmpty()) {
             engine.disk.log.write(LogLevel.INFO, LogPart.LOCK, LogEvent.LOCKED)
         } else {
             engine.disk.log.write(LogLevel.WARNING, LogPart.LOCK, LogEvent.HIDE_FAILED, failures.size)
         }
-        return if (!saved && failures.isEmpty()) LockReport.Interrupted else outcome
+        return if (saved) outcome else requireNotNull(fallback.status.lastReport)
     }
 }
 

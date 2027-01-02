@@ -17,6 +17,7 @@ suspend fun PersistentLockEngine.connected(session: DaemonConnection.Ready): Loc
                 AloneUnlock(it.cause.reason(), Request(it.id, null) { daemon.acknowledge(it.id) })
             }
         val report = accept(DaemonFindings(session.mode, session.held, alone))
+        reconciledSession = session.session
         syncReturn(session)
         report
     }
@@ -63,5 +64,11 @@ internal suspend fun PersistentLockEngine.sendTargets(session: DaemonConnection.
             ),
         )
     }
-    if (session.mode != Mode.FULL) daemon.keep(session.session, now.heldByMode[session.mode].orEmpty())
+    if (session.mode != Mode.FULL) daemon.keep(session.session, debts(session.mode))
+}
+
+/** SocketDaemonClient calls this under its session mutex. Never wait for files/operation here. */
+fun LockEngine.debts(mode: Mode): Set<String> {
+    val held = status.value.heldByMode[mode]
+    return held.orEmpty().toSet()
 }

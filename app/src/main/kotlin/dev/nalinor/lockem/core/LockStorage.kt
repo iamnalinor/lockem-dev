@@ -133,16 +133,6 @@ internal class LockStorage(
             }
         }
 
-    private fun canSwitch(
-        old: Settings,
-        now: LockStatus,
-    ): Boolean =
-        now.leaving == Leaving.MODE_CHANGE &&
-            now.release?.verified == true &&
-            now.release.from == old.mode &&
-            !now.mustReturn &&
-            !record.damaged
-
     override suspend fun forgetGone(packageName: String): SettingsUpdate =
         files.exclusive {
             val old = choices.value
@@ -174,3 +164,13 @@ internal fun LockStatus.withHeld(
 
 private fun LockRecord.durable(): LockRecord =
     copy(status = status.copy(strays = emptySet(), release = status.release?.copy(verified = false)))
+
+private fun LockStorage.canSwitch(
+    old: Settings,
+    now: LockStatus,
+): Boolean =
+    now.leaving == Leaving.MODE_CHANGE &&
+        now.release?.verified == true &&
+        now.release.from == old.mode &&
+        !now.mustReturn &&
+        !record.damaged
