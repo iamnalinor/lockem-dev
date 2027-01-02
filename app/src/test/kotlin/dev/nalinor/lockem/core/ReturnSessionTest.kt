@@ -120,7 +120,15 @@ class ReturnSessionTest : LogOwner {
     private fun event(
         action: TriggerAction = TriggerAction.UNLOCK,
         cause: TriggerCause = TriggerCause.COMBO,
-    ) = DaemonEvent.Trigger(session.session, session.mode, RequestId("00000000000000d1", 1), engine.now.turn, 1, action, cause)
+    ) = DaemonEvent.Trigger(
+        session.session,
+        session.mode,
+        RequestId("00000000000000d1", 1),
+        engine.now.turn,
+        1,
+        action,
+        cause,
+    )
 
     @Test
     fun computerWithoutSettingsLeavesTheListToTheDaemonThenAcceptsAlone() =
@@ -200,6 +208,17 @@ class ReturnSessionTest : LogOwner {
             daemon.connect()
             assertEquals(LockReport.Refused(Refusal.STALE), engine.returnRequested(session, trigger))
             assertEquals(setOf(A), rig.hidden)
+        }
+
+    @Test
+    fun replacementSessionMustBeReconciledBeforeAnyLock() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            daemon.connect()
+            assertEquals(LockReport.Refused(Refusal.NO_ACCESS), engine.lock(LockReason.BUTTON))
+            assertTrue(rig.phone.commands.isEmpty())
+            engine.connected(session)
+            assertEquals(LockReport.Completed, engine.lock(LockReason.BUTTON))
         }
 
     private companion object {

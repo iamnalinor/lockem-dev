@@ -28,10 +28,11 @@ class RecoveryBoundaryTest : LogOwner {
             rig.loseSettings()
             rig.restart()
             var steps = 0
-            val result = rig.engine.giveUpRights(true) {
-                steps++
-                false
-            }
+            val result =
+                rig.engine.giveUpRights(true) {
+                    steps++
+                    false
+                }
             assertEquals(1, steps)
             assertFalse(result)
             rig.restart()
@@ -166,7 +167,10 @@ class RecoveryBoundaryTest : LogOwner {
             val engine = FileRig(files).engine
             engine.setPaused(true)
 
-            suspend fun refuse(number: Int, sequence: Long) {
+            suspend fun refuse(
+                number: Int,
+                sequence: Long,
+            ) {
                 val id = RequestId(number.toString().padStart(16, '0'), sequence)
                 engine.lock(LockReason.BUTTON, Request(id, null) {})
             }
@@ -177,6 +181,35 @@ class RecoveryBoundaryTest : LogOwner {
             assertEquals(16, answers.size)
             assertEquals(2L, answers["0000000000000001"])
             assertNull(answers["0000000000000002"])
+        }
+
+    @Test
+    fun unreadableContentRetainsThePreviousDebtsAndAllowsReturn() =
+        runBlocking<Unit> {
+            val rig = FileRig(files)
+            rig.apps = setOf(A)
+            rig.engine.lock(LockReason.BUTTON)
+            val path = files.resolve("lock")
+            check(path.setReadable(false))
+            try {
+                rig.restart()
+                assertTrue(rig.engine.status.value.damaged)
+                assertEquals(setOf(A), rig.engine.status.value.held)
+                assertEquals(LockReport.Completed, rig.engine.unlock(UnlockReason.BUTTON))
+                assertTrue(rig.hidden.isEmpty())
+            } finally {
+                check(path.setReadable(true))
+            }
+        }
+
+    @Test
+    fun fullOwnerCannotBeReplacedAfterSettingsLoss() =
+        runBlocking<Unit> {
+            val rig = FileRig(files, Mode.FULL)
+            rig.owner = true
+            rig.loseSettings()
+            val change = rig.engine.store.update { it.copy(mode = Mode.LIGHT) }
+            assertEquals(SettingsUpdate.MUST_LEAVE_FIRST, change)
         }
 
     private companion object {

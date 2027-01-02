@@ -76,9 +76,10 @@ class FileRig(
         sameCombos: Boolean,
     ) {
         runBlocking {
-            val result = engine.store.update {
-                it.copy(hideSelf = hideSelf, unlockCombo = if (sameCombos) it.lockCombo else it.unlockCombo)
-            }
+            val result =
+                engine.store.update {
+                    it.copy(hideSelf = hideSelf, unlockCombo = if (sameCombos) it.lockCombo else it.unlockCombo)
+                }
             check(result == SettingsUpdate.SAVED)
         }
     }
