@@ -115,7 +115,7 @@ class FakeLockEngine(
             if (alone != null) {
                 val request = alone.request
                 if (request.id in pending) return@withLock resumeReturn(request)
-                if (!isAnswered(request.id)) return@withLock giveBack(alone.reason, request)
+                if (!isAnswered(request.id) || alone.reason == UnlockReason.COMPUTER) return@withLock giveBack(alone.reason, request)
                 request.answer()
             }
             when {
@@ -393,7 +393,10 @@ class FakeLockEngine(
 
     private fun save(): Boolean {
         val now = status.value
-        if (diskWorks) onDisk = Saved(now.copy(release = now.release?.copy(verified = false)), answered)
+        val merged = if (now.held.isEmpty()) emptyMap() else mapOf(mode to now.held)
+        if (diskWorks) {
+            onDisk = Saved(now.copy(release = now.release?.copy(verified = false), heldByMode = merged), answered)
+        }
         return diskWorks
     }
 
