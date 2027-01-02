@@ -78,7 +78,7 @@ class LightTest(Scenario):
 | `expect_no_notifications(device, package)`, `expect_notifications(..., count)` | показанные уведомления пакета |
 | `accounts`, `device_owner`, `is_admin` | аккаунты, Device Owner, права администратора |
 | `assert_same(жест, recorder.steps())` | те же кнопки в то же время |
-| `key_is_down(device, кнопка)` | считает ли Android эту кнопку зажатой, `dumpsys input` |
+| `key_is_down(device, кнопка)`, `key_down_devices(device, кнопка)`, `key_released(device, кнопка, device_id)` | состояние кнопки по `RecentQueue` из `dumpsys input`; отпускание требует явного `UP` или `DeviceResetEvent` того же устройства |
 
 `recorder = self.record(keys)` читает устройство системной программой `getevent`. Пока демон держит устройство через `EVIOCGRAB`, `getevent` ничего не получает: это правильное поведение ядра.
 

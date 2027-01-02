@@ -1,3 +1,9 @@
+import io
+import tempfile
+import unittest
+from pathlib import Path
+
+import run
 from harness import checks
 from harness.checks import App, eventually
 from harness.device import CommandFailed, TimedOut
@@ -84,3 +90,42 @@ class FailureReportTest(Scenario):
         with self.assertRaisesRegex(CommandFailed, "did not finish"):
             self.device.shell("sleep", "30", timeout=1)
         self.assertEqual(self.device.shell("echo", "two  words", "$HOME", "'"), "two  words $HOME '\n")
+
+
+class ResultTest(unittest.TestCase):
+    """Checks that Result captures state for failing subTests without colliding. Needs no emulator."""
+
+    def test_subtest_failures_save_separate_folders(self):
+        saved = []
+
+        class FakeDevice:
+            def save_state(self, folder):
+                path = Path(folder)
+                path.mkdir(parents=True, exist_ok=True)
+                saved.append(path)
+
+        class SampleTest(unittest.TestCase):
+            def test_several(self):
+                with self.subTest("passing"):
+                    self.assertTrue(True)
+                with self.subTest("first failure"):
+                    self.fail("boom")
+                with self.subTest("first error"):
+                    raise RuntimeError("kaboom")
+                with self.subTest("same/label"):
+                    self.fail("collide 1")
+                with self.subTest("same label"):
+                    self.fail("collide 2")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = FakeDevice()
+
+            class LocalResult(run.Result):
+                folder = Path(tmp)
+                device = fake
+
+            suite = unittest.defaultTestLoader.loadTestsFromTestCase(SampleTest)
+            result = unittest.TextTestRunner(stream=io.StringIO(), resultclass=LocalResult).run(suite)
+            self.assertFalse(result.wasSuccessful())
+            self.assertEqual(len(saved), 4, f"expected 4 saved subTest failures, got {saved}")
+            self.assertEqual(len(set(saved)), 4, f"subTest failure folders collided: {saved}")

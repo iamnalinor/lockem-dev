@@ -161,22 +161,44 @@ def is_admin(device, component):
     return f"{component}:" in device.shell("dumpsys", "device_policy").split()
 
 
-def key_is_down(device, key):
-    """Whether Android thinks this key of a keyboard is pressed. key: a code from harness.keys.
-
-    Reads the last events of Android's input queue: unplugging a keyboard releases its keys there.
-    """
-    queue = device.shell("dumpsys", "input").partition("RecentQueue:")[2]
-    if not queue:
+def _recent_key_states(device, key):
+    """Latest state of key per input deviceId in Android's RecentQueue ('down', 'up', or 'reset')."""
+    before, marker, after = device.shell("dumpsys", "input").partition("RecentQueue:")
+    if not marker:
         raise AssertionError("Android no longer lists recent input events in dumpsys input")
-    down_on = None
-    for line in queue.splitlines():
+    queue_indent = len(before.rsplit("\n", 1)[-1])
+    states = {}
+    for line in after.splitlines()[1:]:
+        if line.strip() and len(line) - len(line.lstrip(" ")) <= queue_indent:
+            break
         event = re.match(r" +(KeyEvent|DeviceResetEvent)\(deviceId=(-?\d+)", line)
         if not event:
             continue
-        kind, keyboard = event.groups()
+        kind, keyboard_text = event.groups()
+        keyboard = int(keyboard_text)
         if kind == "DeviceResetEvent":
-            down_on = None if keyboard == down_on else down_on
+            states[keyboard] = "reset"
         elif f" scanCode={key}," in line:
-            down_on = keyboard if " action=DOWN," in line else None
-    return down_on is not None
+            if " action=DOWN," in line:
+                states[keyboard] = "down"
+            elif " action=UP," in line:
+                states[keyboard] = "up"
+    return states
+
+
+def key_down_devices(device, key):
+    """Input deviceIds on which Android currently sees key pressed in RecentQueue."""
+    return {keyboard for keyboard, state in _recent_key_states(device, key).items() if state == "down"}
+
+
+def key_is_down(device, key):
+    """Whether Android thinks this key of a keyboard is pressed. key: a code from harness.keys."""
+    return bool(key_down_devices(device, key))
+
+
+def key_released(device, key, device_id):
+    """Whether Android recorded UP for key or DeviceResetEvent on device_id after any DOWN.
+
+    Requires positive evidence in RecentQueue, so evicting DOWN from the bounded queue never looks like UP.
+    """
+    return _recent_key_states(device, key).get(device_id) in ("up", "reset")
