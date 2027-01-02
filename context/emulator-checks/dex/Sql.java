@@ -41,7 +41,7 @@ public class Sql {
 
   public static void main(String[] args) {
     if (args.length < 3) {
-      System.err.println("usage: Sql <db> <ro|rw|exec> <sql|@file> [...]");
+      System.err.println("usage: Sql <db> <ro|rw|exec|tx> <sql|@file> [...]");
       System.exit(2);
     }
     String path = args[0];
@@ -50,7 +50,25 @@ public class Sql {
     SQLiteDatabase db = null;
     try {
       db = SQLiteDatabase.openDatabase(path, null, flags);
-      if ("exec".equals(mode)) {
+      if ("tx".equals(mode)) {
+        // Each non-empty line in @file (or each arg) is executed in one atomic SQLite transaction.
+        db.beginTransaction();
+        try {
+          for (int i = 2; i < args.length; i++) {
+            String block = resolveSql(args[i]);
+            for (String line : block.split("\n")) {
+              String stmt = line.trim();
+              if (!stmt.isEmpty()) {
+                db.execSQL(stmt);
+              }
+            }
+          }
+          db.setTransactionSuccessful();
+        } finally {
+          db.endTransaction();
+        }
+        System.out.println("OK");
+      } else if ("exec".equals(mode)) {
         for (int i = 2; i < args.length; i++) {
           String sql = resolveSql(args[i]);
           if (!sql.isEmpty()) {

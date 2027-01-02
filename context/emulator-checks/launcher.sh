@@ -177,24 +177,80 @@ print(f"INSERT INTO favorites ({', '.join(cols)}) VALUES ({', '.join(vlist)});")
 PY
 }
 
+build_insert_with_id_sql() {
+  local id=$1 title=$2 intent=$3 container=$4 screen=$5 cx=$6 cy=$7 sx=$8 sy=$9 itype=${10} rank=${11}
+  python3 - "$TMPDIR/schema.tsv" "$id" "$title" "$intent" "$container" "$screen" "$cx" "$cy" "$sx" "$sy" "$itype" "$rank" <<'PY'
+import sys
+schema_path, rid, title, intent, container, screen, cx, cy, sx, sy, itype, rank = sys.argv[1:]
+have = set()
+with open(schema_path) as f:
+    for line in f.read().splitlines()[1:]:
+        parts = line.split("|")
+        if len(parts) >= 2:
+            have.add(parts[1])
+
+def qstr(s):
+    if s == "NULL":
+        return "NULL"
+    return "'" + s.replace("'", "''") + "'"
+
+vals = {
+    "_id": rid,
+    "title": qstr(title),
+    "intent": qstr(intent),
+    "container": container,
+    "screen": screen,
+    "cellX": cx,
+    "cellY": cy,
+    "spanX": sx,
+    "spanY": sy,
+    "itemType": itype,
+    "appWidgetId": "-1",
+    "profileId": "0",
+    "rank": rank,
+    "restored": "0",
+    "options": "0",
+}
+cols = [k for k in vals if k in have]
+vlist = [vals[k] for k in cols]
+print(f"INSERT INTO favorites ({', '.join(cols)}) VALUES ({', '.join(vlist)});")
+PY
+}
+
+app_intent() {
+  local pkg=$1
+  echo "#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;package=${pkg};component=${pkg}/.Main;end"
+}
+
 # Canonical Launcher3 Intent.toUri(0) format observed in favorites:
 # #Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;package=<pkg>;component=<pkg>/.Main;end
 insert_app() {
   local db=$1 title=$2 pkg=$3 container=$4 screen=$5 cx=$6 cy=$7 rank=${8:-0}
-  local intent="#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;package=${pkg};component=${pkg}/.Main;end"
-  local sql
+  local intent sql
+  intent=$(app_intent "$pkg")
   sql=$(build_insert_sql "$title" "$intent" "$container" "$screen" "$cx" "$cy" 1 1 0 "$rank")
   echo "SQL: $sql"
   sql_q "$db" exec "$sql"
 }
 
-insert_folder() {
+# Atomically create a folder + its children in a single SQLite transaction so Quickstep respawn
+# can never observe an empty or 1-item folder mid-write.
+create_folder_tx() {
   local db=$1 title=$2 screen=$3 cx=$4 cy=$5
-  local sql
-  sql=$(build_insert_sql "$title" "NULL" -100 "$screen" "$cx" "$cy" 1 1 2 0)
-  echo "SQL: $sql" >&2
-  sql_q "$db" exec "$sql" >/dev/null
-  sql_q "$db" ro "SELECT MAX(_id) FROM favorites WHERE itemType=2 AND title='$title';" | tail -1
+  shift 5
+  # Remaining args: "Title:pkg" pairs
+  local max_id fid sql_block rank=0 entry t p
+  max_id=$(sql_q "$db" ro "SELECT COALESCE(MAX(_id), 0) FROM favorites;" | tail -1)
+  fid=$((max_id + 1))
+  sql_block=$(build_insert_with_id_sql "$fid" "$title" "NULL" -100 "$screen" "$cx" "$cy" 1 1 2 0)
+  for entry in "$@"; do
+    t=${entry%%:*}
+    p=${entry#*:}
+    sql_block+=$'\n'$(build_insert_sql "$t" "$(app_intent "$p")" "$fid" 0 "$rank" 0 1 1 0 "$rank")
+    rank=$((rank + 1))
+  done
+  sql_q "$db" tx "$sql_block" >&2
+  echo "$fid"
 }
 
 compute_nearest_free() {
@@ -302,7 +358,7 @@ run "dumpsys package $LAUNCHER_PKG | grep -E 'versionCode=|versionName=|userId=|
 echo "--- Launcher3 declared ContentProviders & permissions ---"
 run "dumpsys package $LAUNCHER_PKG | grep -A 5 -E 'Provider\\{.*(LauncherProvider|GridOptions|LauncherCustomization)|authority=.*launcher3|ACCESS_LAUNCHER_DATA|READ_SETTINGS|WRITE_SETTINGS|GRID_CONTROL' | head -60"
 echo "--- Permission protection levels ---"
-run "dumpsys package permission android.permission.ACCESS_LAUNCHER_DATA com.android.launcher3.permission.READ_SETTINGS com.android.launcher3.permission.WRITE_SETTINGS com.android.launcher3.permission.GRID_CONTROL 2>&1 | grep -E 'Permission \\[|protectionLevel=|packageName=' | head -30"
+run "dumpsys package permission android.permission.ACCESS_LAUNCHER_DATA com.android.launcher3.permission.READ_SETTINGS com.android.launcher3.permission.WRITE_SETTINGS com.android.launcher3.permission.GRID_CONTROL 2>&1 | grep -E 'Permission \\[|prot=|sourcePackage=' | head -30"
 
 run "ls -laZ '$DATA_DIR'"
 run "ls -laZ '$DB_DIR'"
@@ -621,11 +677,8 @@ ui_check "q6b_after_restore" 1
 echo "--- Q6c-1: Inside a 3-item folder (LOne, LTwo, LThree) ---"
 stop_launcher
 sql_q "$ACTIVE_DB" exec "DELETE FROM favorites WHERE intent LIKE '%probe.l%' OR title IN ('ProbeFolder','ProbeFolder2');"
-F_ID=$(insert_folder "$ACTIVE_DB" "ProbeFolder" "$C1_SCR" "$C1_X" "$C1_Y")
-echo "Created 3-item ProbeFolder _id=$F_ID at ($C1_SCR,$C1_X,$C1_Y)"
-insert_app "$ACTIVE_DB" "LOne" "probe.l1" "$F_ID" 0 0 0 0
-insert_app "$ACTIVE_DB" "LTwo" "probe.l2" "$F_ID" 0 1 0 1
-insert_app "$ACTIVE_DB" "LThree" "probe.l3" "$F_ID" 0 2 0 2
+F_ID=$(create_folder_tx "$ACTIVE_DB" "ProbeFolder" "$C1_SCR" "$C1_X" "$C1_Y" "LOne:probe.l1" "LTwo:probe.l2" "LThree:probe.l3")
+echo "Created 3-item ProbeFolder _id=$F_ID at ($C1_SCR,$C1_X,$C1_Y) in single SQLite tx"
 reload_launcher
 echo "Before hiding LOne from 3-item folder:"
 dump_favs_probes "$ACTIVE_DB"
@@ -653,10 +706,8 @@ ui_check "q6c_3item_restored" 1
 echo "--- Q6c-2: Inside a 2-item folder (LOne + LTwo) - does Launcher3 dissolve 1-item folder? ---"
 stop_launcher
 sql_q "$ACTIVE_DB" exec "DELETE FROM favorites WHERE intent LIKE '%probe.l%' OR title IN ('ProbeFolder','ProbeFolder2');"
-F2_ID=$(insert_folder "$ACTIVE_DB" "ProbeFolder2" "$C1_SCR" "$C1_X" "$C1_Y")
-echo "Created 2-item ProbeFolder2 _id=$F2_ID at ($C1_SCR,$C1_X,$C1_Y)"
-insert_app "$ACTIVE_DB" "LOne" "probe.l1" "$F2_ID" 0 0 0 0
-insert_app "$ACTIVE_DB" "LTwo" "probe.l2" "$F2_ID" 0 1 0 1
+F2_ID=$(create_folder_tx "$ACTIVE_DB" "ProbeFolder2" "$C1_SCR" "$C1_X" "$C1_Y" "LOne:probe.l1" "LTwo:probe.l2")
+echo "Created 2-item ProbeFolder2 _id=$F2_ID at ($C1_SCR,$C1_X,$C1_Y) in single SQLite tx"
 reload_launcher
 echo "Before hiding LOne from 2-item folder:"
 dump_favs_probes "$ACTIVE_DB"
@@ -757,10 +808,8 @@ section "Q8: PERSISTENCE ACROSS APP UPDATE (v2) AND FULL REBOOT"
 stop_launcher
 sql_q "$ACTIVE_DB" exec "DELETE FROM favorites WHERE intent LIKE '%probe.l%' OR title IN ('ProbeFolder','ProbeFolder2');"
 insert_app "$ACTIVE_DB" "LOne" "probe.l1" -100 "$C1_SCR" "$C1_X" "$C1_Y" 0
-F_PERSIST=$(insert_folder "$ACTIVE_DB" "ProbeFolder" "$C2_SCR" "$C2_X" "$C2_Y")
-echo "Created persist ProbeFolder _id=$F_PERSIST at ($C2_SCR,$C2_X,$C2_Y)"
-insert_app "$ACTIVE_DB" "LTwo" "probe.l2" "$F_PERSIST" 0 0 0 0
-insert_app "$ACTIVE_DB" "LThree" "probe.l3" "$F_PERSIST" 0 1 0 1
+F_PERSIST=$(create_folder_tx "$ACTIVE_DB" "ProbeFolder" "$C2_SCR" "$C2_X" "$C2_Y" "LTwo:probe.l2" "LThree:probe.l3")
+echo "Created persist ProbeFolder _id=$F_PERSIST at ($C2_SCR,$C2_X,$C2_Y) in single SQLite tx"
 reload_launcher
 echo "--- Q8 baseline before update & reboot ---"
 dump_favs_probes "$ACTIVE_DB"
