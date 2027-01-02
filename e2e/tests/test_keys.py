@@ -1,6 +1,7 @@
 import json
+import unittest
 
-from harness.checks import processes
+from harness.checks import key_is_down, processes
 from harness.device import wait_until
 from harness.keys import (
     POWER,
@@ -10,11 +11,13 @@ from harness.keys import (
     BadTiming,
     Step,
     assert_same,
+    check_timing,
     click,
     deviations,
     hold,
     nested,
     sequence,
+    shift,
     together,
 )
 from harness.scenario import Scenario
@@ -126,17 +129,43 @@ class AndroidReactsTest(Scenario):
         self.assertTrue(self.device.screen_is_on())
         # Android is busiest here, so this is the hardest place to press on time.
         for reached, target in (("off", False), ("on", True)):
-            keys.play(click(POWER))
+            # Two presses within 300 ms would open the camera instead.
+            keys.play(shift(click(POWER), 500))
             report_accuracy(self.device, f"power, screen {reached}", click(POWER), recorder.steps())
             wait_until(f"the screen is {reached}", lambda wanted=target: self.device.screen_is_on() == wanted)
 
     def test_unplugging_releases_a_key(self):
         keys = self.plug_in_keys()
-        recorder = self.record(keys)
         keys.start(hold(VOLUME_UP, ms=60_000))
-        wait_until("the key is down", lambda: len(recorder.pressed_so_far()) == 1)
+        wait_until("the key is down", lambda: key_is_down(self.device, VOLUME_UP))
+        self.assertFalse(key_is_down(self.device, VOLUME_DOWN))
         keys.close()
-        wait_until("the key is up", lambda: [step.down for step in recorder.pressed_so_far()] == [True, False])
+        wait_until("the key is up", lambda: not key_is_down(self.device, VOLUME_UP))
+
+
+class TimingTest(unittest.TestCase):
+    """When a delay makes another gesture of it. Needs no emulator."""
+
+    def _check(self, gesture, *times):
+        check_timing(gesture, [Step(at, step.key, step.down) for at, step in zip(times, gesture, strict=True)])
+
+    def test_delays_that_change_nothing(self):
+        self._check(click(POWER), 5000, 5185)
+        self._check(hold(VOLUME_UP), 0, 950)
+        self._check(sequence(click(VOLUME_UP), click(VOLUME_UP)), 0, 150, 400, 480)
+        self._check(together(click(VOLUME_UP), click(VOLUME_DOWN)), 0, 70, 100, 250)
+
+    def test_delays_that_make_another_gesture(self):
+        for name, gesture, times in (
+            ("a click became a hold", click(POWER, ms=450), (0, 500)),
+            ("a hold became a click", hold(POWER, ms=550), (0, 499)),
+            ("not together", together(click(VOLUME_UP), click(VOLUME_DOWN)), (0, 90, 100, 190)),
+            ("not released together", together(hold(VOLUME_UP), hold(VOLUME_DOWN)), (0, 0, 800, 1101)),
+            ("the combo ended", sequence(click(VOLUME_UP), click(VOLUME_UP), gap=3900), (0, 100, 4101, 4201)),
+            ("much too late", hold(VOLUME_UP), (0, 1101)),
+        ):
+            with self.subTest(name), self.assertRaises(BadTiming):
+                self._check(gesture, *times)
 
 
 class ImpossibleGesturesTest(Scenario):

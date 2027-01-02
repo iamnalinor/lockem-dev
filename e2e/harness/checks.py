@@ -158,3 +158,24 @@ def device_owner(device):
 def is_admin(device, component):
     """Whether this component has active device admin rights."""
     return f"{component}:" in device.shell("dumpsys", "device_policy").split()
+
+
+def key_is_down(device, key):
+    """Whether Android thinks this key of a keyboard is pressed. key: a code from harness.keys.
+
+    Reads the last events of Android's input queue: unplugging a keyboard releases its keys there.
+    """
+    queue = device.shell("dumpsys", "input").partition("RecentQueue:")[2]
+    if not queue:
+        raise AssertionError("Android no longer lists recent input events in dumpsys input")
+    down_on = None
+    for line in queue.splitlines():
+        event = re.match(r" +(KeyEvent|DeviceResetEvent)\(deviceId=(-?\d+)", line)
+        if not event:
+            continue
+        kind, keyboard = event.groups()
+        if kind == "DeviceResetEvent":
+            down_on = None if keyboard == down_on else down_on
+        elif f" scanCode={key}," in line:
+            down_on = keyboard if " action=DOWN," in line else None
+    return down_on is not None
