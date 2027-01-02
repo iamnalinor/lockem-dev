@@ -3,11 +3,15 @@ package dev.nalinor.lockem.daemon
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
 
 class ComboRecognizerTest {
     @TestFactory
@@ -18,6 +22,87 @@ class ComboRecognizerTest {
             DynamicTest.dynamicTest(testCase.name) {
                 runCase(testCase)
             }
+        }
+    }
+
+    @Test
+    fun repeatedCloseAndUseAfterClose() {
+        val recognizer = ComboRecognizer()
+        recognizer.close()
+        recognizer.close()
+        assertThrows(IllegalStateException::class.java) { recognizer.reset() }
+        assertThrows(IllegalStateException::class.java) { recognizer.setTarget(null) }
+        assertThrows(IllegalStateException::class.java) { recognizer.startRecording() }
+        assertThrows(IllegalStateException::class.java) {
+            recognizer.feed(0L, Combo.KEY_VOLUME_UP, true)
+        }
+        assertThrows(IllegalStateException::class.java) { recognizer.recordedCombo() }
+    }
+
+    @Test
+    fun concurrentCloseDoesNotCrashOrCorrupt() {
+        val target = checkNotNull(Combo.parse("115c,114c,115c"))
+        val unexpected = AtomicReference<Throwable?>(null)
+        repeat(CONCURRENT_ROUNDS) { round ->
+            val recognizer = ComboRecognizer()
+            val start = CountDownLatch(1)
+            val threads =
+                listOf(
+                    Thread {
+                        start.await()
+                        runCatchingRace(unexpected) {
+                            repeat(CONCURRENT_OPS) { step ->
+                                recognizer.feed(step * 10L, Combo.KEY_VOLUME_UP, step % 2 == 0)
+                            }
+                        }
+                    },
+                    Thread {
+                        start.await()
+                        runCatchingRace(unexpected) {
+                            repeat(CONCURRENT_OPS) { step ->
+                                if (step % 2 == 0) {
+                                    recognizer.setTarget(target)
+                                } else {
+                                    recognizer.reset()
+                                }
+                            }
+                        }
+                    },
+                    Thread {
+                        start.await()
+                        runCatchingRace(unexpected) {
+                            if (round % 2 == 0) {
+                                Thread.yield()
+                            }
+                            recognizer.close()
+                            recognizer.close()
+                        }
+                    },
+                )
+            threads.forEach(Thread::start)
+            start.countDown()
+            threads.forEach(Thread::join)
+            recognizer.close()
+        }
+        unexpected.get()?.let { throw it }
+    }
+
+    @Test
+    fun parseRejectsHugeString() {
+        val huge = "115c,".repeat(HUGE_REPEAT_COUNT)
+        assertNull(Combo.parse(huge))
+    }
+
+    private fun runCatchingRace(
+        unexpected: AtomicReference<Throwable?>,
+        block: () -> Unit,
+    ) {
+        try {
+            block()
+        } catch (_: IllegalStateException) {
+            // Expected once another thread closes the recognizer.
+        } catch (error: Throwable) {
+            unexpected.compareAndSet(null, error)
         }
     }
 
@@ -97,6 +182,7 @@ class ComboRecognizerTest {
             line == "mode record" -> recognizer.startRecording()
             line == "reset" -> recognizer.reset()
             line.startsWith("target ") -> handleTarget(loc, line.removePrefix("target "), recognizer)
+            line.startsWith("target_presses ") -> handleTargetPresses(line, recognizer)
             line.startsWith("down ") -> handleFeed(loc, line.removePrefix("down "), true, recognizer)
             line.startsWith("up ") -> handleFeed(loc, line.removePrefix("up "), false, recognizer)
             line.startsWith("recorded ") -> handleRecorded(loc, line.removePrefix("recorded "), recognizer)
@@ -105,6 +191,7 @@ class ComboRecognizerTest {
             line.startsWith("parse_ok ") -> handleParseOk(loc, line.removePrefix("parse_ok "))
             line.startsWith("validate_parsed ") -> handleValidateParsed(loc, line.removePrefix("validate_parsed "))
             line.startsWith("validate_presses ") -> handleValidatePresses(loc, line.removePrefix("validate_presses "))
+            line.startsWith("format_err ") -> handleFormatErr(loc, line.removePrefix("format_err "))
             else -> fail<Unit>("$loc: unknown directive '$line'")
         }
     }
@@ -128,6 +215,13 @@ class ComboRecognizerTest {
         } else {
             recognizer.setTarget(parseOrFail(loc, arg))
         }
+    }
+
+    private fun handleTargetPresses(
+        line: String,
+        recognizer: ComboRecognizer,
+    ) {
+        recognizer.setTarget(Combo(parsePressList(line.removePrefix("target_presses "))))
     }
 
     private fun handleFeed(
@@ -208,6 +302,14 @@ class ComboRecognizerTest {
         assertEquals(parseValidation(parts[1]), combo.validate(), "$loc: validate_presses")
     }
 
+    private fun handleFormatErr(
+        loc: String,
+        spec: String,
+    ) {
+        val combo = Combo(parsePressList(spec))
+        assertThrows(IllegalArgumentException::class.java, { combo.format() }, "$loc: expected format_err")
+    }
+
     private fun parsePressList(spec: String): List<ComboPress> {
         if (spec == "empty") {
             return emptyList()
@@ -240,6 +342,7 @@ class ComboRecognizerTest {
             when (token) {
                 "TOO_SHORT" -> errors.add(ComboValidationError.TOO_SHORT)
                 "TOO_LONG" -> errors.add(ComboValidationError.TOO_LONG)
+                "INVALID" -> errors.add(ComboValidationError.INVALID)
                 "SAME_KEY_CLICKS" -> warnings.add(ComboValidationWarning.SAME_KEY_CLICKS)
                 "SCREENSHOT" -> warnings.add(ComboValidationWarning.SCREENSHOT)
                 else -> error("Unknown validation flag: $token")
@@ -252,6 +355,9 @@ class ComboRecognizerTest {
         const val PARSE_ERR_PREFIX_LEN = 11
         const val PARSE_ERR_MIN_LEN = 12
         const val PRESS_FIELD_COUNT = 4
+        const val CONCURRENT_ROUNDS = 100
+        const val CONCURRENT_OPS = 40
+        const val HUGE_REPEAT_COUNT = 50_000
         val WHITESPACE = Regex("\\s+")
     }
 }

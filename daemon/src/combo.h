@@ -61,6 +61,7 @@ enum {
     COMBO_ERR_TOO_LONG = 1u << 1,
     COMBO_WARN_SAME_KEY_CLICKS = 1u << 2,
     COMBO_WARN_SCREENSHOT = 1u << 3,
+    COMBO_ERR_INVALID = 1u << 4,
 };
 
 typedef enum {

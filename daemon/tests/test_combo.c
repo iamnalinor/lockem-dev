@@ -76,6 +76,8 @@ static bool parse_flags(const char *s, uint32_t *out) {
             *out |= COMBO_WARN_SAME_KEY_CLICKS;
         } else if (strcmp(p, "SCREENSHOT") == 0) {
             *out |= COMBO_WARN_SCREENSHOT;
+        } else if (strcmp(p, "INVALID") == 0) {
+            *out |= COMBO_ERR_INVALID;
         } else {
             return false;
         }
@@ -149,6 +151,57 @@ static void trim_right(char *line) {
     while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r' || line[n - 1] == ' ' ||
                      line[n - 1] == '\t')) {
         line[--n] = '\0';
+    }
+}
+
+static void run_format_buffer_tests(void) {
+    combo_t valid;
+    const char *sample = "115c,114c,115c";
+    size_t sample_len = strlen(sample);
+    if (!combo_parse(sample, sample_len, &valid)) {
+        fail_line("format_buffer_tests", 0, "failed to parse sample combo");
+        return;
+    }
+
+    /* Exact-fit buffer (cap == len + 1) succeeds without touching trailing sentinel. */
+    char exact[32];
+    memset(exact, 0x5A, sizeof(exact));
+    int rc = combo_format(&valid, exact, sample_len + 1u);
+    if (rc != (int)sample_len || strcmp(exact, sample) != 0 || exact[sample_len + 1u] != 0x5A) {
+        fail_line("format_buffer_tests", 0, "exact-fit buffer failed (rc=%d)", rc);
+    }
+
+    /* Too-small buffers return -1, write NUL at index 0 when cap > 0, and preserve sentinels. */
+    const size_t small_caps[] = {sample_len, 5u, 1u, 0u};
+    for (size_t i = 0; i < sizeof(small_caps) / sizeof(small_caps[0]); i++) {
+        size_t cap = small_caps[i];
+        char small[32];
+        memset(small, 0x5A, sizeof(small));
+        rc = combo_format(&valid, small, cap);
+        if (rc != -1) {
+            fail_line("format_buffer_tests", 0, "cap=%zu expected rc=-1, got %d", cap, rc);
+        }
+        if (cap > 0u && small[0] != '\0') {
+            fail_line("format_buffer_tests", 0, "cap=%zu did not NUL-terminate buf[0]", cap);
+        }
+        if (small[cap] != 0x5A) {
+            fail_line("format_buffer_tests", 0, "cap=%zu overwrote sentinel at index %zu", cap,
+                      cap);
+        }
+    }
+
+    /* Invalid combo returns -1 and writes NUL at buf[0]. */
+    combo_t invalid = {0};
+    invalid.len = 3;
+    invalid.presses[0] = (combo_press_t){115, COMBO_HOLD, 0, false};
+    invalid.presses[1] = (combo_press_t){115, COMBO_CLICK, 1, false};
+    invalid.presses[2] = (combo_press_t){114, COMBO_CLICK, 0, false};
+    char buf[32];
+    memset(buf, 'X', sizeof(buf));
+    rc = combo_format(&invalid, buf, sizeof(buf));
+    if (rc != -1 || buf[0] != '\0') {
+        fail_line("format_buffer_tests", 0, "invalid combo format rc=%d buf[0]=0x%02x", rc,
+                  (unsigned char)buf[0]);
     }
 }
 
@@ -364,6 +417,40 @@ int main(int argc, char **argv) {
                 fail_line(case_name, line_no, "validate_presses = 0x%x, expected 0x%x", actual,
                           expected);
             }
+        } else if (strncmp(p, "format_err ", 11) == 0) {
+            combo_press_t presses[32];
+            size_t press_len = 0;
+            if (!parse_press_list(p + 11, presses, 32, &press_len) ||
+                press_len > COMBO_MAX_PRESSES) {
+                fail_line(case_name, line_no, "invalid format_err syntax");
+                continue;
+            }
+            combo_t combo = {0};
+            combo.len = (uint8_t)press_len;
+            for (size_t i = 0; i < press_len; i++) {
+                combo.presses[i] = presses[i];
+            }
+            char buf[COMBO_TEXT_MAX];
+            memset(buf, 'X', sizeof(buf));
+            int rc = combo_format(&combo, buf, sizeof(buf));
+            if (rc >= 0 || buf[0] != '\0') {
+                fail_line(case_name, line_no, "expected format_err, got rc=%d buf[0]=0x%02x", rc,
+                          (unsigned char)buf[0]);
+            }
+        } else if (strncmp(p, "target_presses ", 15) == 0) {
+            combo_press_t presses[32];
+            size_t press_len = 0;
+            if (!parse_press_list(p + 15, presses, 32, &press_len) ||
+                press_len > COMBO_MAX_PRESSES) {
+                fail_line(case_name, line_no, "invalid target_presses syntax");
+                continue;
+            }
+            combo_t target = {0};
+            target.len = (uint8_t)press_len;
+            for (size_t i = 0; i < press_len; i++) {
+                target.presses[i] = presses[i];
+            }
+            combo_recognizer_set_target(&rec, &target);
         } else {
             fail_line(case_name, line_no, "unknown directive: %s", p);
         }
@@ -373,6 +460,8 @@ int main(int argc, char **argv) {
     if (in_case) {
         fail_line(case_name, line_no, "unterminated case at EOF");
     }
+
+    run_format_buffer_tests();
 
     if (g_failures > 0) {
         fprintf(stderr, "FAILED: %d failure(s) across %d cases\n", g_failures, g_cases);

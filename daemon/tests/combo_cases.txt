@@ -11,8 +11,10 @@
 #     validate_recorded <OK|comma-separated flags>
 #     parse_ok <text>
 #     parse_err |<raw_text>|
-#     validate_parsed <text> <OK|comma-separated flags>
-#     validate_presses <empty|key:c|h:depth:0|1,...> <OK|comma-separated flags>
+#   validate_parsed <text> <OK|comma-separated flags>
+#   validate_presses <empty|key:c|h:depth:0|1,...> <OK|comma-separated flags>
+#   format_err <key:c|h:depth:0|1,...>
+#   target_presses <key:c|h:depth:0|1,...>
 #   end
 
 # ============================================================================
@@ -54,6 +56,16 @@ end
 # 2. Together down boundary: 80 ms (together) vs 81 ms (not together)
 # ============================================================================
 
+case together_down_79ms_is_pair
+mode record
+down 0 115
+down 79 114
+up 200 115
+up 200 114 expect RECORDED
+recorded 114c+115c
+recorded_presses 114:c:0:0,115:c:0:1
+end
+
 case together_down_80ms_is_pair
 mode record
 down 0 115
@@ -87,6 +99,26 @@ end
 # ============================================================================
 # 3. Together up boundary: 300 ms (together) vs 301 ms (not together)
 # ============================================================================
+
+case together_up_299ms_second_later_is_pair
+mode record
+down 0 115
+down 50 114
+up 200 115
+up 499 114 expect RECORDED
+recorded 114c+115c
+recorded_presses 114:c:0:0,115:c:0:1
+end
+
+case together_up_299ms_first_later_is_pair
+mode record
+down 0 115
+down 50 114
+up 200 114
+up 499 115 expect RECORDED
+recorded 114c+115c
+recorded_presses 114:c:0:0,115:c:0:1
+end
 
 case together_up_300ms_second_later_is_pair
 mode record
@@ -197,6 +229,24 @@ end
 # ============================================================================
 # 5. Reset gap boundary: 4000 ms (kept) vs 4001 ms (reset)
 # ============================================================================
+
+case reset_gap_3999ms_kept_in_recording_and_matching
+mode record
+down 0 115
+up 100 115 expect RECORDED
+down 4099 114
+up 4199 114 expect RECORDED
+down 8198 116
+up 8298 116 expect RECORDED
+recorded 115c,114c,116c
+target 115c,114c,116c
+down 10000 115
+up 10100 115
+down 14099 114
+up 14199 114
+down 18198 116
+up 18298 116 expect MATCH
+end
 
 case reset_gap_4000ms_kept_in_recording
 mode record
@@ -477,6 +527,21 @@ up 300 114
 up 400 115 expect RECORDED
 recorded 114h+115h(114c)
 recorded_presses 114:h:0:0,115:h:0:1,114:c:1:0
+end
+
+case pair_with_re_pressed_member_having_child_is_forced_hold
+mode record
+# Re-pressed 114 has duration 150ms (<500ms) but encloses 116 -> forced HOLD -> 114h+115h(114h(116c)).
+down 0 114
+down 40 115
+up 150 114
+down 200 114
+down 281 116
+up 320 116
+up 350 114
+up 400 115 expect RECORDED
+recorded 114h+115h(114h(116c))
+recorded_presses 114:h:0:0,115:h:0:1,114:h:1:0,116:c:2:0
 end
 
 case same_ms_sequential_inside_hold_not_nested
@@ -802,6 +867,7 @@ parse_ok 115c,114c,115c
 parse_ok 115h(114c),114c+115c
 parse_ok 114h+115h(116c)
 parse_ok 114h+115h(114c)
+parse_ok 114h+115h(114h(116c))
 parse_ok 115h(114h(115c))
 parse_ok 116h(115h(114c))
 parse_ok 116h(114c+115c)
@@ -825,8 +891,13 @@ parse_err |114h+115c,116c|
 parse_err |115c(114c),116c|
 parse_err |114c+115c(116c)|
 parse_err |114h(116c)+115h|
-# Direct single-parent self-nesting (physically impossible)
+# Direct single-parent self-nesting and impossible pair-child cases
 parse_err |115h(115c),114c|
+parse_err |115h(114c+115c)|
+parse_err |114h+115h(114h)|
+parse_err |114h+115h(115h)|
+parse_err |114h+115h(114h+116h)|
+parse_err |114h+115h(114c+115c)|
 # Bad key syntax / range / kind case
 parse_err |0c,114c,115c|
 parse_err |0115c,114c,115c|
@@ -849,4 +920,221 @@ parse_err |115c+116c+|
 parse_err |(115c,114c,116c)|
 # Bounded length (> 127 bytes)
 parse_err |115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c|
+end
+
+# ============================================================================
+# 15. Unified structural validation across validate, format, parse, setTarget
+# ============================================================================
+
+case structural_validity_consistent_across_apis
+# Direct single-parent self-nesting rejected by validate, format, and setTarget
+validate_presses 115:h:0:0,115:c:1:0,114:c:0:0 INVALID
+format_err 115:h:0:0,115:c:1:0,114:c:0:0
+# Impossible childless HOLD on re-pressed pair member rejected everywhere
+validate_presses 114:h:0:0,115:h:0:1,114:h:1:0 INVALID
+format_err 114:h:0:0,115:h:0:1,114:h:1:0
+validate_presses 114:h:0:0,115:h:0:1,114:h:1:0,116:h:1:1 INVALID
+format_err 114:h:0:0,115:h:0:1,114:h:1:0,116:h:1:1
+validate_presses 114:h:0:0,115:h:0:1,114:c:1:0,115:c:1:1 INVALID
+format_err 114:h:0:0,115:h:0:1,114:c:1:0,115:c:1:1
+# Click with children, unsorted pair, triple, bad depth, bad key
+validate_presses 115:c:0:0,114:c:1:0,116:c:0:0 INVALID
+format_err 115:c:0:0,114:c:1:0,116:c:0:0
+validate_presses 115:c:0:0,114:c:0:1,116:c:0:0 INVALID
+format_err 115:c:0:0,114:c:0:1,116:c:0:0
+validate_presses 114:c:0:0,115:c:0:1,116:c:0:1 INVALID
+format_err 114:c:0:0,115:c:0:1,116:c:0:1
+validate_presses 0:c:0:0,114:c:0:0,115:c:0:0 INVALID
+format_err 0:c:0:0,114:c:0:0,115:c:0:0
+# Re-pressed pair member CLICK and re-pressed pair member with child HOLD are structurally valid
+validate_presses 114:h:0:0,115:h:0:1,114:c:1:0 OK
+validate_presses 114:h:0:0,115:h:0:1,114:h:1:0,116:c:2:0 SCREENSHOT
+validate_presses 114:h:0:0,115:h:0:1,114:h:1:0,117:c:2:0 OK
+# setTarget with invalid struct clears target (never matches even if previously valid target was set)
+target 115c,114c,115c
+target_presses 115:h:0:0,115:c:1:0,114:c:0:0
+down 0 115
+up 100 115 expect NONE
+down 200 114
+up 300 114 expect NONE
+down 400 115
+up 500 115 expect NONE
+end
+
+# ============================================================================
+# 16. Non-monotonic, negative, and extreme int64 timestamps
+# ============================================================================
+
+case non_monotonic_timestamps_clamped_cleanly
+mode record
+down 500 115
+# Backward up timestamp is clamped to 500 -> duration 0 -> click, key released cleanly
+up 200 115 expect RECORDED
+down 300 114
+up 900 114 expect RECORDED
+recorded 115c,114c
+end
+
+case negative_timestamps_work_in_recording_and_matching
+mode record
+down -5000 115
+up -4500 115 expect RECORDED
+down -4400 114
+up -4300 114 expect RECORDED
+down -4200 115
+up -4100 115 expect RECORDED
+recorded 115h,114c,115c
+target 115h,114c,115c
+down -1000 115
+up -500 115
+down -400 114
+up -300 114
+down -200 115
+up -100 115 expect MATCH
+end
+
+case extreme_int64_timestamps_no_overflow
+mode record
+down -9223372036854775808 115
+up -9223372036854775308 115 expect RECORDED
+recorded 115h
+# Jump across full int64 range to INT64_MAX -> gap > 4000 ms resets cleanly without UB
+down 9223372036854775707 114
+up 9223372036854775807 114 expect RECORDED
+recorded 114c
+end
+
+# ============================================================================
+# 17. Single-cluster 13-press overflow and 16-active-key limit + recovery
+# ============================================================================
+
+case single_cluster_13_presses_overflow_and_recovery_recording
+mode record
+down 0 115
+up 50 115 expect RECORDED
+# Now hold 116 while tapping 115 twelve times -> 13 raw presses in one cluster
+down 100 116
+down 120 115
+up 130 115
+down 140 115
+up 150 115
+down 160 115
+up 170 115
+down 180 115
+up 190 115
+down 200 115
+up 210 115
+down 220 115
+up 230 115
+down 240 115
+up 250 115
+down 260 115
+up 270 115
+down 280 115
+up 290 115
+down 300 115
+up 310 115
+down 320 115
+up 330 115
+down 340 115
+up 350 115
+up 400 116 expect TOO_LONG
+# Previously recorded valid press stays intact and next press appends cleanly
+recorded 115c
+down 500 114
+up 550 114 expect RECORDED
+recorded 115c,114c
+end
+
+case single_cluster_13_presses_overflow_clears_matching_and_recovers
+target 115c,114c,116c
+down 0 115
+up 50 115
+# Single 13-press cluster must clear prior partial buffer
+down 100 116
+down 120 115
+up 130 115
+down 140 115
+up 150 115
+down 160 115
+up 170 115
+down 180 115
+up 190 115
+down 200 115
+up 210 115
+down 220 115
+up 230 115
+down 240 115
+up 250 115
+down 260 115
+up 270 115
+down 280 115
+up 290 115
+down 300 115
+up 310 115
+down 320 115
+up 330 115
+down 340 115
+up 350 115
+up 400 116 expect NONE
+# Next cluster cannot combine with pre-overflow 115c
+down 500 114
+up 550 114 expect NONE
+down 600 116
+up 650 116 expect NONE
+# Full fresh target matches cleanly
+down 700 115
+up 750 115
+down 800 114
+up 850 114
+down 900 116
+up 950 116 expect MATCH
+end
+
+case active_16_keys_limit_and_recovery
+mode record
+down 0 101
+down 10 102
+down 20 103
+down 30 104
+down 40 105
+down 50 106
+down 60 107
+down 70 108
+down 80 109
+down 90 110
+down 100 111
+down 110 112
+down 120 113
+down 130 114
+down 140 115
+down 150 116
+# 17th simultaneous key exceeds active capacity and is ignored
+down 160 117 expect NONE
+up 170 117 expect NONE
+# Release all 16 held keys -> cluster closes with TOO_LONG
+up 200 101
+up 210 102
+up 220 103
+up 230 104
+up 240 105
+up 250 106
+up 260 107
+up 270 108
+up 280 109
+up 290 110
+up 300 111
+up 310 112
+up 320 113
+up 330 114
+up 340 115
+up 350 116 expect TOO_LONG
+# Clean recovery: subsequent clicks record normally
+down 500 115
+up 550 115 expect RECORDED
+down 600 114
+up 650 114 expect RECORDED
+down 700 116
+up 750 116 expect RECORDED
+recorded 115c,114c,116c
 end

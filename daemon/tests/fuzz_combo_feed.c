@@ -6,6 +6,39 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int64_t next_time(int64_t cur, uint8_t op, uint8_t dt_byte) {
+    uint8_t mode = (op >> 5) & 0x07u;
+    if (mode == 6u) {
+        return INT64_MIN + (int64_t)dt_byte * 50;
+    }
+    if (mode == 7u) {
+        return INT64_MAX - (int64_t)dt_byte * 50;
+    }
+    int64_t scale = (mode == 4u) ? 500 : ((mode == 5u) ? 1000000 : 20);
+    int64_t delta = (int64_t)dt_byte * scale;
+    if ((op & 0x10u) != 0u) {
+        delta = -delta;
+    }
+    if ((delta > 0 && cur > INT64_MAX - delta) || (delta < 0 && cur < INT64_MIN - delta)) {
+        return (delta > 0) ? INT64_MAX : INT64_MIN;
+    }
+    return cur + delta;
+}
+
+static int32_t decode_key(uint8_t key_byte) {
+    if (key_byte == 255u) {
+        return 0;
+    }
+    if (key_byte == 254u) {
+        return -1;
+    }
+    if (key_byte == 253u) {
+        return 70000;
+    }
+    /* 24 distinct keys (100..123) exercise the 16-active-key capacity and evdev codes 114..116. */
+    return 100 + (int32_t)(key_byte % 24u);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     combo_recognizer_t rec;
     combo_recognizer_init(&rec);
@@ -24,25 +57,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         uint8_t dt_byte = data[i + 2];
         i += 3;
 
-        /* Allow both small monotonic deltas, large gaps, and occasional backward jumps. */
-        int64_t delta = (int64_t)dt_byte * 20;
-        if ((op & 0x80u) != 0u) {
-            delta = -delta;
-        }
-        if ((delta > 0 && t > INT64_MAX - delta) || (delta < 0 && t < INT64_MIN - delta)) {
-            t = 0;
-        } else {
-            t += delta;
-        }
+        t = next_time(t, op, dt_byte);
 
         uint8_t cmd = op & 0x07u;
         if (cmd <= 3u) {
-            int32_t key = 113 + (int32_t)(key_byte % 8u);
-            if (key_byte == 255u) {
-                key = 0;
-            } else if (key_byte == 254u) {
-                key = 70000;
-            }
+            int32_t key = decode_key(key_byte);
             bool is_down = (cmd & 1u) != 0u;
             combo_event_t ev = combo_recognizer_feed(&rec, t, key, is_down);
             if (ev == COMBO_EVENT_RECORDED) {
@@ -56,6 +75,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 if (written < 0) {
                     abort();
                 }
+                uint32_t v = combo_validate(&recorded);
+                if ((v & (COMBO_ERR_INVALID | COMBO_ERR_TOO_LONG)) != 0u) {
+                    abort();
+                }
                 if (recorded.len >= COMBO_MIN_PRESSES) {
                     combo_t reparsed;
                     if (!combo_parse(buf, (size_t)written, &reparsed) ||
@@ -63,7 +86,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                         abort();
                     }
                 }
-                (void)combo_validate(&recorded);
             }
         } else if (cmd == 4u) {
             combo_recognizer_start_recording(&rec);

@@ -50,6 +50,7 @@ internal object ComboCodec {
     private const val ERR_TOO_LONG = 1 shl 1
     private const val WARN_SAME_KEY_CLICKS = 1 shl 2
     private const val WARN_SCREENSHOT = 1 shl 3
+    private const val ERR_INVALID = 1 shl 4
 
     fun pack(combo: Combo): IntArray {
         val out = IntArray(combo.presses.size * PRESS_STRIDE)
@@ -99,6 +100,7 @@ internal object ComboCodec {
             buildSet {
                 if ((mask and ERR_TOO_SHORT) != 0) add(ComboValidationError.TOO_SHORT)
                 if ((mask and ERR_TOO_LONG) != 0) add(ComboValidationError.TOO_LONG)
+                if ((mask and ERR_INVALID) != 0) add(ComboValidationError.INVALID)
             }
         val warnings =
             buildSet {

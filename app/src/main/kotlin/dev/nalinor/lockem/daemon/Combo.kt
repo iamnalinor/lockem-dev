@@ -37,6 +37,7 @@ data class ComboPress(
 enum class ComboValidationError {
     TOO_SHORT,
     TOO_LONG,
+    INVALID,
 }
 
 enum class ComboValidationWarning {
