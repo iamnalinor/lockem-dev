@@ -101,6 +101,7 @@ abstract class DaemonClientContract {
             rig.connect()
             val trigger = client.events.filterIsInstance<DaemonEvent.Trigger>().first()
             assertEquals(previous, trigger.session)
+            assertEquals(Mode.LIGHT, trigger.mode)
             assertNotEquals(session, trigger.session)
         }
 

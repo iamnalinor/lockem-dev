@@ -95,7 +95,8 @@ sealed interface LockReport {
 
     /**
      * Some apps did not hide or did not come back. They stay in [LockStatus.held] and the state is
-     * [LockState.LOCKED]. A trial whose app did not hide is the exception: it ends unlocked.
+     * [LockState.LOCKED]. A trial is the exception: it ends unlocked when Android confirms that the app
+     * is in view after any result but [HideResult.Unknown].
      *
      * After locking, [failed] also names chosen apps that were [HideResult.Skipped]. Such an app is in
      * [LockStatus.held] only if it was there before.

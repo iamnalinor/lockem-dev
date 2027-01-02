@@ -119,6 +119,7 @@ class FakeDaemonClient :
         val trigger =
             DaemonEvent.Trigger(
                 session = lastSession,
+                mode = Mode.FULL,
                 id = RequestId(daemon, sequence),
                 turn = turn,
                 timeMs = sequence,

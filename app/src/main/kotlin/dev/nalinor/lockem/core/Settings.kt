@@ -58,8 +58,8 @@ enum class SettingsUpdate {
 
     /**
      * Switching requires a verified [LockEngine.giveUpRights] for a mode change and no outstanding
-     * return. The first choice of a mode is free, unless [LockStatus.leaving] is set: then the mode was
-     * lost, not missing.
+     * return. The first choice of a mode is free, unless the mode was lost and not missing:
+     * [LockStatus.leaving] is set, or Lockem is still Device Owner, which counts as [Mode.FULL].
      */
     MUST_LEAVE_FIRST,
 
