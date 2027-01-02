@@ -7,6 +7,7 @@ from harness.keys import (
     POWER,
     TOGETHER_DOWN_MS,
     TOGETHER_UP_MS,
+    TOLERANCE_MS,
     TOOL,
     VOLUME_DOWN,
     VOLUME_UP,
@@ -87,6 +88,12 @@ class GesturesArriveTest(Scenario):
             with self.subTest(name):
                 self.keys.play(gesture)
                 assert_same(expected, self.recorder.steps())
+
+    def test_played_and_read_times_are_on_one_clock(self):
+        # Both go to meaning(), which drops fractions of absolute times, as the daemon does with CLOCK_MONOTONIC.
+        played = self.keys.play(click(VOLUME_UP))
+        for sent, read in zip(played, self.recorder.steps(), strict=True):
+            self.assertLess(abs(read.at - sent.at), TOLERANCE_MS, f"played {sent}, read {read}")
 
     def test_comparison_notices_every_difference(self):
         self.keys.play(hold(VOLUME_UP, ms=560))
@@ -277,6 +284,48 @@ class TimingTest(unittest.TestCase):
         ):
             with self.subTest(name), self.assertRaises(BadTiming):
                 self._check(gesture, *times)
+
+
+class WholeMillisecondsTest(unittest.TestCase):
+    """The daemon drops the fraction of every event time before it subtracts two of them. Needs no emulator."""
+
+    def _same_meaning(self, times, whole, gesture):
+        steps = [Step(at, step.key, step.down) for at, step in zip(times, gesture, strict=True)]
+        plan = [Step(at, step.key, step.down) for at, step in zip(whole, gesture, strict=True)]
+        self.assertEqual(meaning(steps), meaning(plan), f"{times} must read as {whole}")
+
+    def test_both_sides_of_every_threshold(self):
+        press = click(POWER)
+        pair = (
+            Step(0, VOLUME_UP, True),
+            Step(0, VOLUME_DOWN, True),
+            Step(0, VOLUME_UP, False),
+            Step(0, VOLUME_DOWN, False),
+        )
+        two = (*press, *press)
+        for name, gesture, times, whole in (
+            # 499.3 ms apart, but 500 in whole milliseconds.
+            ("499.3 ms is a hold", press, (1000.8, 1500.1), (1000, 1500)),
+            ("499.9 ms is a click", press, (1000.0, 1499.9), (1000, 1499)),
+            ("80.2 ms down stays apart", pair, (1000.9, 1081.1, 1200.0, 1210.0), (1000, 1081, 1200, 1210)),
+            ("80.8 ms down is a pair", pair, (1000.1, 1080.9, 1200.0, 1210.0), (1000, 1080, 1200, 1210)),
+            ("300.2 ms up stays apart", pair, (1000.0, 1010.0, 1100.9, 1401.1), (1000, 1010, 1100, 1401)),
+            ("300.8 ms up is a pair", pair, (1000.0, 1010.0, 1100.1, 1400.9), (1000, 1010, 1100, 1400)),
+            ("4000.2 ms ends the combo", two, (1000.0, 1100.9, 5101.1, 5200.0), (1000, 1100, 5101, 5200)),
+            ("4000.8 ms keeps the combo", two, (1000.0, 1100.1, 5100.9, 5200.0), (1000, 1100, 5100, 5200)),
+        ):
+            with self.subTest(name):
+                self._same_meaning(times, whole, gesture)
+
+    def test_a_planned_click_that_the_daemon_sees_as_a_hold(self):
+        steps = [Step(1000.8, POWER, True), Step(1500.1, POWER, False)]
+        self.assertEqual(meaning(steps), meaning(hold(POWER, ms=500)))
+        with self.assertRaises(BadTiming):
+            check_timing(click(POWER, ms=499), steps)
+
+    def test_accuracy_keeps_the_fraction(self):
+        steps = [Step(1000.8, POWER, True), Step(1500.1, POWER, False)]
+        self.assertAlmostEqual(deviations(click(POWER, ms=500), steps)[1], -0.7)
 
 
 class ImpossibleGesturesTest(Scenario):

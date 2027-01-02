@@ -1,4 +1,6 @@
 import io
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -129,3 +131,49 @@ class ResultTest(unittest.TestCase):
             self.assertFalse(result.wasSuccessful())
             self.assertEqual(len(saved), 4, f"expected 4 saved subTest failures, got {saved}")
             self.assertEqual(len(set(saved)), 4, f"subTest failure folders collided: {saved}")
+
+    def test_long_names_are_cut_by_bytes(self):
+        saved = []
+
+        class FakeDevice:
+            def save_state(self, folder):
+                folder.mkdir(parents=True)
+                saved.append(folder)
+
+        class SampleTest(unittest.TestCase):
+            def test_long(self):
+                # Two bytes a letter, and the difference is past any cut.
+                for end in "ab":
+                    with self.subTest(gesture="щ" * 300 + end):
+                        self.fail("boom")
+
+        with tempfile.TemporaryDirectory() as tmp:
+
+            class LocalResult(run.Result):
+                folder = Path(tmp)
+                device = FakeDevice()
+
+            suite = unittest.defaultTestLoader.loadTestsFromTestCase(SampleTest)
+            result = unittest.TextTestRunner(stream=io.StringIO(), resultclass=LocalResult).run(suite)
+        self.assertEqual(len(set(saved)), 2, f"expected two folders, got {saved}, errors {result.errors}")
+        for folder in saved:
+            self.assertLessEqual(len(folder.name.encode()), 255)
+
+
+class ArgumentsTest(unittest.TestCase):
+    """What run.py accepts. It stops before the emulator: the tools folder does not exist."""
+
+    def _run(self, repeat):
+        command = [sys.executable, "-B", run.__file__, "--repeat", repeat, "--tools", "/nonexistent"]
+        return subprocess.run([*command, "--lockem", "none.apk", "none"], capture_output=True, text=True, check=False)
+
+    def test_repeat_must_be_a_positive_integer(self):
+        for repeat in ("0", "-1", "1.5", "often"):
+            with self.subTest(repeat):
+                done = self._run(repeat)
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                self.assertIn("--repeat", done.stderr.splitlines()[-1])
+                self.assertNotIn("PASS", done.stdout)
+
+    def test_repeat_accepts_a_positive_integer(self):
+        self.assertNotIn("argument --repeat", self._run("20").stderr)
