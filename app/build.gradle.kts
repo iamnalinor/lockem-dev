@@ -106,7 +106,7 @@ kotlin {
 detekt {
     buildUponDefaultConfig = true
     failOnSeverity = FailOnSeverity.Info
-    config.setFrom(rootProject.file("config/detekt.yml"))
+    config.setFrom(rootProject.file("config/detekt.yml"), rootProject.file("config/detekt-compose.yml"))
 }
 
 licensee {
