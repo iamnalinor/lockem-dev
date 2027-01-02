@@ -32,3 +32,4 @@ build/
 local.properties
 e2e/out/
 __pycache__/
+node_modules/

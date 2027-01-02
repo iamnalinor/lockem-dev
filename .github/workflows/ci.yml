@@ -96,14 +96,16 @@ jobs:
             zizmor.tar.gz 00033f081cb32597a3b65c1eb127d463fa2ea3a568ff3f0c0a0b7eeb4c0fed50
           fetch $gh/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
             gitleaks.tar.gz 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-          fetch $gh/ktlint/ktlint/releases/download/2.0.0/ktlint_linux-x86-64 \
-            ktlint 78c02e7af9127883b76fe691ff6607d140b4d6fcb09f3d19847fa111fe96c4f0
+          # The jar: the native binary of 2.0.0 crashes on start.
+          fetch $gh/ktlint/ktlint/releases/download/2.0.0/ktlint \
+            ktlint.jar 863fb449dff3d682a28eef9d00efec86e7da80228a413a11d235eda7472478e5
           bin=$RUNNER_TEMP/bin
           tar -xJf shellcheck.tar.xz --strip-components=1 -C "$bin" shellcheck-v0.12.0/shellcheck
           tar -xzf actionlint.tar.gz -C "$bin" actionlint
           tar -xzf zizmor.tar.gz -C "$bin"
           tar -xzf gitleaks.tar.gz -C "$bin" gitleaks
-          install -m 755 shfmt ktlint "$bin"
+          install -m 755 shfmt "$bin"
+          install -m 644 ktlint.jar "$bin"
           echo "$bin" >> "$GITHUB_PATH"
       - name: Validate the Gradle wrapper
         if: ${{ !cancelled() }}
@@ -121,7 +123,8 @@ jobs:
         run: zizmor .github/workflows
       - name: ktlint
         if: ${{ !cancelled() }}
-        run: ktlint --relative
+        run: |
+          "$JAVA_HOME_21_X64/bin/java" -jar "$RUNNER_TEMP/bin/ktlint.jar" --relative
       - name: The app code does not name its disguise
         if: ${{ !cancelled() }}
         run: |
@@ -331,6 +334,8 @@ jobs:
           API: ${{ matrix.api }}
 
   # Runs only while gradle/verification-metadata.xml is absent: delete the file to regenerate it.
+  # Gradle writes the file even when a task fails, possibly without what later tasks need,
+  # so it is published only after every task passed.
   checksums:
     needs: plan
     if: needs.plan.outputs.checksums == 'false'
@@ -350,7 +355,6 @@ jobs:
           assemble :lint-rules:test detektGithubDev detektPlayDev :lint-rules:detektMain :lint-rules:detektTest
           :app:lintGithubDev :app:lintPlayDev :app:lintGithubRelease :app:lintPlayRelease :app:licensee
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
         with:
           name: dependency-checksums
           path: gradle/verification-metadata.xml
@@ -438,8 +442,8 @@ jobs:
           persist-credentials: false
       - name: Test WebUI with the runner's Chrome
         run: |
-          npm install --prefix "$RUNNER_TEMP/webui" --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
-          NODE_PATH="$RUNNER_TEMP/webui/node_modules" node tests/test_webui_browser.mjs
+          npm ci --prefix tests/webui --no-audit --no-fund --ignore-scripts
+          NODE_PATH="$PWD/tests/webui/node_modules" node tests/test_webui_browser.mjs
 
   module-build:
     needs: [plan, lint, module-test]
@@ -462,6 +466,7 @@ jobs:
           [ "$#" -eq 1 ] && [ -f "$1" ]
           zip_file="$1"
           bash tests/verify_elf.sh --zip "$zip_file"
+          entries=$(unzip -Z1 "$zip_file")
           for entry in \
             module.prop \
             customize.sh \
@@ -475,7 +480,7 @@ jobs:
             bin/labeldump.dex \
             system/bin/lockem \
             webroot/*; do
-            unzip -Z1 "$zip_file" | grep -Fxq "$entry" || {
+            grep -Fxq "$entry" <<<"$entries" || {
               echo "::error::missing $entry in $zip_file"
               exit 1
             }

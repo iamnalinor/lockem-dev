@@ -110,7 +110,7 @@ install_and_boot() {
   unzip -p "$zip" bin/lockemd-x86_64 > expected
   adb exec-out cat "$daemon" | cmp expected -
   wait_daemon_ready "$offset"
-  device "cat /proc/$daemon_pid/attr/current" | grep -aqF 'u:r:magisk:s0'
+  grep -aqF 'u:r:magisk:s0' < <(device "cat /proc/$daemon_pid/attr/current")
   device lockem status | grep -Fx 'daemon: running'
 }
 
