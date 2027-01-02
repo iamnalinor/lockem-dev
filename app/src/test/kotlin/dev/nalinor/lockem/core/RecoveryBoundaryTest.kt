@@ -105,10 +105,13 @@ class RecoveryBoundaryTest : LogOwner {
             rig.diskWorks = false
             assertEquals(LockReport.Completed, rig.engine.unlock(UnlockReason.BUTTON))
             assertEquals(LockReport.Refused(Refusal.NOT_SAVED), rig.engine.lock(LockReason.BUTTON))
+            val spare = files.resolve("lock.spare")
+            spare.delete()
+            assertFalse(spare.exists())
             rig.diskWorks = true
             assertEquals(LockReport.Completed, rig.engine.lock(LockReason.BUTTON))
             assertEquals(setOf(A), rig.hidden)
-            assertTrue(files.resolve("lock.spare").isFile)
+            assertTrue(spare.isFile)
         }
 
     @Test
@@ -119,7 +122,7 @@ class RecoveryBoundaryTest : LogOwner {
             rig.engine.lock(LockReason.BUTTON)
             rig.apps = setOf(A, B)
             rig.hidden += B
-            assertTrue(rig.engine.now.strays.isEmpty())
+            assertEquals(emptySet<String>(), rig.engine.now.strays)
             rig.engine.unlock(UnlockReason.BUTTON)
             assertEquals(setOf(B), rig.engine.status.value.strays)
             assertEquals(setOf(B), rig.hidden)
