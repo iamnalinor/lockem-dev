@@ -201,18 +201,17 @@ static void test_strange_files_are_not_an_empty_list(void) {
 static void test_targets(void) {
     clean_folder();
     begin(MODE_IS_LIGHT);
-    app_list_t *targets = calloc(1, sizeof *targets);
+    static app_list_t targets;
     list_source_t from = LIST_NONE;
-    CHECK(!targets_load(folder, targets, &from));
+    CHECK(!targets_load(folder, &targets, &from));
     core.targets_from = LIST_COPY;
     CHECK(apps_add(&core.targets, "app.a") && apps_add(&core.targets, "app.b"));
     CHECK(targets_save(&core, folder));
-    CHECK(targets_load(folder, targets, &from));
-    CHECK(from == LIST_COPY && targets->count == 2 && apps_have(targets, "app.b"));
+    CHECK(targets_load(folder, &targets, &from));
+    CHECK(from == LIST_COPY && targets.count == 2 && apps_have(&targets, "app.b"));
     write_raw("targets", "from 1\nheld app.a\n");
-    CHECK(!targets_load(folder, targets, &from));
+    CHECK(!targets_load(folder, &targets, &from));
     CHECK(unlinkat(folder, "targets", 0) == 0);
-    free(targets);
 }
 
 int main(void) {

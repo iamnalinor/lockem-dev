@@ -4,7 +4,6 @@ import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
-import android.system.StructTimeval
 import java.io.Closeable
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -17,21 +16,15 @@ interface DaemonSocket : Closeable {
     val output: OutputStream
 }
 
+/**
+ * The daemon has limited how long a write may take, so a frozen one does not stop the app: the write
+ * fails, and the session ends. Android does not let an app set it on a socket made by ADB.
+ */
 internal class DescriptorSocket(
     private val descriptor: ParcelFileDescriptor,
 ) : DaemonSocket {
     override val input = FileInputStream(descriptor.fileDescriptor)
     override val output = FileOutputStream(descriptor.fileDescriptor)
-
-    init {
-        // A frozen daemon must not stop the app: the write fails, and the session ends.
-        Os.setsockoptTimeval(
-            descriptor.fileDescriptor,
-            OsConstants.SOL_SOCKET,
-            OsConstants.SO_SNDTIMEO,
-            StructTimeval.fromMillis(WRITE_TIMEOUT_MS),
-        )
-    }
 
     override fun close() {
         try {
@@ -40,9 +33,5 @@ internal class DescriptorSocket(
             // The daemon has closed its end already.
         }
         descriptor.close()
-    }
-
-    private companion object {
-        const val WRITE_TIMEOUT_MS = 1_000L
     }
 }

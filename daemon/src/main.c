@@ -167,6 +167,11 @@ static void op_call(void *context) {
     int pair[2];
     bool started = socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) == 0;
     if (started) {
+        /* A frozen app must not stop the daemon, nor the other way round. Both ends are set here,
+           because Android does not let the app do it. */
+        struct timeval limit = {.tv_sec = WRITE_TIMEOUT_MS / 1000};
+        for (int i = 0; i < 2; i++)
+            setsockopt(pair[i], SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
         call_input_t input = {&home, pair[1]};
         started =
             job_start(&jobs[JOB_CALL], do_call, &input, pair[1], now_ms() + COURIER_TIMEOUT_MS);
@@ -252,8 +257,6 @@ static const core_ops_t OPS = {
 
 static void call_ended(call_result_t result) {
     if (result == CALL_OK) {
-        struct timeval limit = {.tv_sec = WRITE_TIMEOUT_MS / 1000};
-        setsockopt(offered, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
         session = offered;
         received_size = 0;
     } else if (offered >= 0) {

@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.Process
-import android.system.ErrnoException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -79,12 +78,7 @@ class LinkProvider : ContentProvider() {
                 @Suppress("DEPRECATION")
                 getParcelable(EXTRA_SOCKET)
             }
-        return try {
-            descriptor?.let(::DescriptorSocket)
-        } catch (_: ErrnoException) {
-            descriptor?.close()
-            null
-        }
+        return descriptor?.let(::DescriptorSocket)
     }
 
     override fun query(
