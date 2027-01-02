@@ -12,4 +12,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Android ARM64 userspace on the runner kernel
+        run: timeout 240 bash probe/redroid.sh
+        continue-on-error: true
       - run: bash probe/arm-host.sh cortex-a76

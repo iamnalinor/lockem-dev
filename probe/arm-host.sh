@@ -1,7 +1,7 @@
 # Does ARM64 Android boot on a hosted ARM runner? $1 is the QEMU CPU model for the run without KVM.
 set -euo pipefail
 cpu=$1
-limit=1460 # seconds for the boot itself; the job has 30 minutes
+limit=1230 # seconds for the boot itself; the job has 30 minutes
 w=$RUNNER_TEMP/cf
 if [[ ${2:-} != boot ]]; then
 script=$(realpath "$0")
@@ -19,7 +19,7 @@ echo "== packages"
 w=$RUNNER_TEMP/cf; mkdir -p "$w/qemu" "$w/img"; cd "$w"
 curl -fsSLo cf.deb https://us-apt.pkg.dev/projects/android-cuttlefish-artifacts/pool/android-cuttlefish/cuttlefish-base_1.60.2_arm64_2a31b6eccaf8dd93ca672468b95159cd.deb
 echo '1f3ad04e18f95370ba70afec32896d929c1a7b046e997f2eb41d73587a9116c5  cf.deb' | sha256sum -c
-sudo apt-get update -qq
+# Package indexes were updated in the container step.
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -yqq ./cf.deb qemu-system-arm adb >apt.log 2>&1 || { tail -40 apt.log; exit 1; }
 qemu-system-aarch64 --version | head -1
 for g in kvm cvdnetwork render; do sudo groupadd -rf "$g"; sudo usermod -aG "$g" "$USER"; done
@@ -52,10 +52,10 @@ ls img | head -40
 echo "== boot, cpu=$cpu"
 start=$SECONDS
 cvd create --host_path="$w/img" --product_path="$w/img" --vm_manager=qemu_cli --qemu_binary_dir="$w/qemu" \
-  --gpu_mode=guest_swiftshader --start_webrtc=false --enable_wifi=false --enable_modem_simulator=false \
-  --enable_audio=false --enable_host_bluetooth=false --netsim_bt=false --enable_host_nfc=false \
+  --gpu_mode=guest_swiftshader --start_webrtc=false --enable_tap_devices=false --enable_wifi=false --enable_modem_simulator=false \
+  --enable_audio=false --enable_host_bluetooth=false --netsim=false --enable_host_nfc=false \
   --enable_host_uwb=false --netsim_uwb=false --enable_bootanimation=false --cpus=4 --memory_mb=6144 \
-  --boot_timeout_secs=$limit --report_anonymous_usage_stats=n --daemon >create.log 2>&1 &
+  --boot_timeout_secs=$limit --report_anonymous_usage_stats=n --daemon=true >create.log 2>&1 &
 pid=$!
 adb=$(command -v adb); ok=; next=60
 logfile() { find "$w" /tmp /var/tmp /home/runner -name "$1" -size +0 -print -quit 2>/dev/null || true; }
