@@ -4,16 +4,41 @@ enum class LogLevel { INFO, WARNING, ERROR }
 
 enum class LogPart { LOCK, DAEMON, ADB, OWNER, ROOT, ACCESSIBILITY, SETUP, NOTIFY, RESCUE }
 
-/** The log the person can copy and share. It is kept for 7 days. */
+/** Everything that can be in the log. Every step adds its own events here. */
+enum class LogEvent {
+    LOCKED,
+    UNLOCKED,
+    LOCK_REFUSED,
+    HIDE_FAILED,
+    RETURN_FAILED,
+    RETURN_PENDING,
+    RESUMED,
+    STATE_FILE_DAMAGED,
+    STATE_NOT_SAVED,
+    EXTRA_FAILED,
+    SETTING_NOT_RESTORED,
+    DAEMON_CONNECTED,
+    DAEMON_LOST,
+    DAEMON_ACTED_ALONE,
+    DAEMON_BROKE_PROTOCOL,
+    DAEMON_UNTRUSTED,
+
+    /** The daemon sent an event this version does not know. The code is still useful. */
+    DAEMON_UNKNOWN_EVENT,
+}
+
+/**
+ * The log the person can copy and share. It is kept for 7 days.
+ *
+ * There is no place for a text, so app names, combos and Android's answers cannot get in. Classes
+ * that carry them hide them in `toString`, but objects are not logged at all.
+ */
 interface EventLog {
-    /**
-     * [event] is a constant from the code, such as `hide_failed`, and [code] a number such as errno.
-     * Nothing else is accepted, so app names and combos cannot get in.
-     */
+    /** [code] is a number such as errno, an exit code or a count. Does not block and does not throw. */
     fun write(
         level: LogLevel,
         part: LogPart,
-        event: String,
+        event: LogEvent,
         code: Int? = null,
     )
 }

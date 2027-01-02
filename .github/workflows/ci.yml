@@ -362,6 +362,9 @@ jobs:
             cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -I daemon/src -c "$src" \
               -o "$RUNNER_TEMP/c-obj/$(basename "$src" .c).o"
           done
+          # protocol.h has no source file of its own yet.
+          cc -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror -I daemon/src \
+            -c daemon/tests/test_protocol.c -o "$RUNNER_TEMP/c-obj/test_protocol.o"
           cc -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror \
             -I daemon/src -I "$JAVA_HOME/include" -I "$JAVA_HOME/include/linux" \
             -c app/src/main/cpp/combo_jni.c -o "$RUNNER_TEMP/c-obj/combo_jni.o"

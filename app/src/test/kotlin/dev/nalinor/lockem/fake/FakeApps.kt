@@ -38,8 +38,8 @@ class FakeHider(
         packageName: String,
         to: Presence,
     ): HideResult {
-        failures[packageName]?.let { return it }
         if (packageName !in apps) return HideResult.Gone
+        failures[packageName]?.let { return it }
         apps[packageName] = to
         return HideResult.Done
     }

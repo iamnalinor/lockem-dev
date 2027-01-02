@@ -26,6 +26,8 @@ build_and_run "$BIN_DIR/run_pattern" \
   "$HERE/test_pattern.c" "$SRC/pattern.c" "$SRC/config.c" "$SRC/util.c"
 build_and_run "$BIN_DIR/run_pkgname" \
   "$HERE/test_pkgname.c" "$SRC/pkgname.c"
+build_and_run "$BIN_DIR/run_protocol" -Wshadow -Wconversion \
+  "$HERE/test_protocol.c" "$SRC/pkgname.c"
 build_and_run "$BIN_DIR/run_config" "-DLOCKEM_DIR=\"$ACT_DIR\"" \
   "$HERE/test_config.c" "$SRC/config.c" "$SRC/util.c"
 build_and_run "$BIN_DIR/run_autolock" \

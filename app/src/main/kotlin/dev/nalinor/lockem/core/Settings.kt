@@ -37,14 +37,46 @@ data class Settings(
     val restoreIcons: Boolean = true,
     val protectEntry: Boolean = false,
     val trainingReminders: Boolean = true,
-)
+) {
+    /** App names and combos must not reach logs. */
+    override fun toString(): String = "Settings(revision=$revision, mode=$mode, apps=${apps.size})"
 
+    companion object {
+        /** The same as `PROTO_HELD_MAX` in `daemon/src/protocol.h`. */
+        const val MAX_APPS: Int = 1000
+    }
+}
+
+enum class SettingsUpdate {
+    SAVED,
+
+    /** [LockStatus.mustReturn], and the change would drop an app from the list or switch the mode. */
+    MUST_RETURN_FIRST,
+
+    /** More than [Settings.MAX_APPS] apps. */
+    TOO_MANY_APPS,
+
+    /** The disk is full or broken. */
+    NOT_SAVED,
+}
+
+/**
+ * Shares one lock with [LockEngine], held only for a check and a write, never while apps are being
+ * hidden. The engine takes it to read the list and write [LockState.LOCKING], this store to read
+ * [LockStatus.mustReturn] and write the settings. So an app cannot leave the list between the two.
+ */
 interface SettingsStore {
     val settings: StateFlow<Settings>
 
     /**
-     * Saves the result of [change] to disk before returning. Returns false and changes nothing when
-     * something is hidden and the change would drop an app from the list or switch the mode.
+     * Saves the result of [change] to disk before returning [SettingsUpdate.SAVED]. Any other answer
+     * means that nothing changed. [change] must be quick and must not call the store or the engine.
      */
-    suspend fun update(change: (Settings) -> Settings): Boolean
+    suspend fun update(change: (Settings) -> Settings): SettingsUpdate
+
+    /**
+     * Drops an app that is not installed any more, in any state. Only [LockEngine] calls it, after
+     * [dev.nalinor.lockem.hide.Presence.GONE].
+     */
+    suspend fun forgetGone(packageName: String): SettingsUpdate
 }

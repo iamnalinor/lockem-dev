@@ -19,7 +19,10 @@ data class AppEntry(
     /** Preinstalled and never updated from a store. */
     val system: Boolean,
     val protection: Protection,
-)
+) {
+    /** App names must not reach logs. */
+    override fun toString(): String = "AppEntry"
+}
 
 interface AppCatalog {
     /** Installed apps, hidden ones included, without Lockem. Null until the first load. */

@@ -11,6 +11,9 @@ enum class PairResult {
     NO_PAIRING_WINDOW,
 
     NO_WIFI,
+
+    /** The window was found, but the connection broke or timed out. The code may still be good. */
+    CONNECTION_FAILED,
 }
 
 sealed interface AdbResult<out T> {
@@ -23,14 +26,30 @@ sealed interface AdbResult<out T> {
     ) : AdbResult<Nothing>
 }
 
-/** Wireless debugging of this phone, from this phone. */
+/**
+ * Wireless debugging of this phone, from this phone. Calls run one at a time. None of them throws for
+ * a network failure, and every network operation has a time limit, because the library can wait
+ * forever. Cancelling the caller closes the socket.
+ */
 interface AdbLink {
-    /** Finds the port of the pairing window itself. */
+    /**
+     * Finds the port of the pairing window itself. Tries every port that Android announces: after
+     * the window was opened twice or Wi-Fi came back, the old closed port is announced too.
+     */
     suspend fun pair(code: String): PairResult
 
     /**
-     * Turns wireless debugging on if it is off, connects, runs [block] and disconnects, also when
-     * [block] fails. Android shows its debugging notification for exactly that long.
+     * Turns wireless debugging on if it is off, connects, turns USB debugging on, runs [block] and
+     * disconnects, also when [block] fails. Android shows its debugging notification for exactly that
+     * long.
+     *
+     * USB debugging stays on in Full and Light on every version of Android, because without it the
+     * daemon can die together with wireless debugging. Both settings are changed only through
+     * [dev.nalinor.lockem.core.OriginalValues.change], so a reset can put them back. USB debugging is
+     * on before [block] starts: switching it can restart adbd and kill a running daemon.
+     *
+     * A connection lost in the middle of [block] is an [AdbResult.Failure], and its commands may have
+     * run. Any other exception from [block] goes to the caller.
      */
     suspend fun <T> connected(block: suspend (PrivilegedShell) -> T): AdbResult<T>
 }
