@@ -1,5 +1,6 @@
 package dev.nalinor.lockem.core
 
+import dev.nalinor.lockem.apps.Protection
 import dev.nalinor.lockem.daemon.DaemonConnection
 import dev.nalinor.lockem.hide.HideResult
 import kotlinx.coroutines.runBlocking
@@ -90,6 +91,53 @@ class OperationBoundaryTest {
             assertEquals(LockReport.Completed, engine.unlock(UnlockReason.BUTTON))
             assertTrue(rig.hidden.isEmpty())
         }
+
+    @Test
+    fun failedFinalWriteDoesNotAdvertiseACleanLock() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            rig.phone.afterMove = { _, _ -> rig.diskWorks = false }
+            assertEquals(LockReport.Interrupted, engine.lock(LockReason.BUTTON))
+            assertEquals(LockReport.Interrupted, engine.failure.value)
+            rig.diskWorks = true
+            rig.phone.afterMove = null
+            rig.restart()
+            engine.resumeInterrupted()
+            assertEquals(LockReport.Interrupted, engine.failure.value)
+            assertEquals(setOf(A), engine.status.value.held)
+        }
+
+    @Test
+    fun protectionIsCheckedEvenForTheOnlyPackageInATrial() =
+        runBlocking<Unit> {
+            engine.startTrial(A)
+            rig.protection[A] = Protection.BY_ROLE
+            val result = engine.lock(LockReason.COMBO)
+            assertEquals(LockReport.Partial(mapOf(A to HideResult.Skipped(Protection.BY_ROLE))), result)
+            assertEquals(LockState.UNLOCKED, engine.status.value.state)
+            assertTrue(rig.phone.commands.isEmpty())
+        }
+
+    @Test
+    fun interruptedBeforeTheFirstCommandDoesNotProduceAFalseSuccess() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            val request = Request(RequestId("00000000000000d1", 1), null) { throw ProcessDeath() }
+            try {
+                engine.lock(LockReason.BUTTON, request)
+                error("Did not reach acknowledgement")
+            } catch (_: ProcessDeath) {
+                rig.restart()
+            }
+            assertEquals(LockState.LOCKING, engine.status.value.state)
+            assertTrue(rig.phone.commands.isEmpty())
+            engine.resumeInterrupted()
+            engine.connected(rig.daemon.connection.value as DaemonConnection.Ready)
+            assertEquals(LockReport.Interrupted, engine.failure.value)
+            assertFalse(engine.status.value.mustReturn)
+        }
+
+    private class ProcessDeath : Error()
 
     private companion object {
         const val A = "app.a"
