@@ -96,6 +96,23 @@ class ReturnSessionTest : LogOwner {
             assertFalse(engine.status.value.mustReturn)
         }
 
+    @Test
+    fun socketDebtCallbackSeesOnlyItsOwnUnconfirmedAppsAcrossRestarts() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            engine.lock(LockReason.BUTTON)
+            rig.hidden += B
+            engine.adopt(DaemonFindings(Mode.ROOT, setOf(A, B), null))
+            rig.restart()
+            val debts: (Mode) -> Set<String> = engine::debts
+            assertEquals(setOf(A), debts(Mode.LIGHT))
+            assertEquals(setOf(A, B), debts(Mode.ROOT))
+            assertTrue(debts(Mode.FULL).isEmpty())
+            assertEquals(LockReport.Pending(true), engine.unlock(UnlockReason.BUTTON))
+            assertTrue(debts(Mode.LIGHT).isEmpty())
+            assertEquals(setOf(A, B), debts(Mode.ROOT))
+        }
+
     private companion object {
         const val A = "app.a"
         const val B = "app.b"
