@@ -18,6 +18,7 @@ import dev.nalinor.lockem.daemon.DaemonConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -226,23 +227,24 @@ class VolumeRecoveryTest : LogOwner {
             reconnect()
         }
 
-    private suspend fun holdWithNoAccess(diskWorks: Boolean) {
-        rig.apps = setOf("app.a", "app.b")
-        assertEquals(LockReport.Completed, rig.engine.lock(LockReason.BUTTON))
-        rig.hasAccess = false
-        rig.diskWorks = diskWorks
-        val feedback = mutableListOf<LockState>()
-        val input = VolumeInput(rig.engine, this, { feedback += rig.engine.status.value.state })
-        input.use {
-            it.connect(33, 100)
-            it.volume(down(5_100))
-            assertEquals(LockReport.Pending(diskWorks), it.recover(8_100))
-            assertEquals(listOf(LockState.LOCKED), feedback)
-            assertTrue(rig.engine.status.value.paused)
-            assertTrue(rig.engine.status.value.waitingForAccess)
-            assertNull(it.recover(8_200))
+    private suspend fun holdWithNoAccess(diskWorks: Boolean) =
+        coroutineScope {
+            rig.apps = setOf("app.a", "app.b")
+            assertEquals(LockReport.Completed, rig.engine.lock(LockReason.BUTTON))
+            rig.hasAccess = false
+            rig.diskWorks = diskWorks
+            val feedback = mutableListOf<LockState>()
+            val input = VolumeInput(rig.engine, this, { feedback += rig.engine.status.value.state })
+            input.use {
+                it.connect(33, 100)
+                it.volume(down(5_100))
+                assertEquals(LockReport.Pending(diskWorks), it.recover(8_100))
+                assertEquals(listOf(LockState.LOCKED), feedback)
+                assertTrue(rig.engine.status.value.paused)
+                assertTrue(rig.engine.status.value.waitingForAccess)
+                assertNull(it.recover(8_200))
+            }
         }
-    }
 
     private suspend fun reconnect() {
         rig.hasAccess = true
