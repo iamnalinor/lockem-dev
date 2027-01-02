@@ -1,9 +1,9 @@
 set -euo pipefail
-s(){ adb shell -T "$@" </dev/null; }
+s(){ timeout 20 adb shell -T "$@" </dev/null; }
 [[ $(s getprop ro.kernel.qemu) == 1 || $(s getprop ro.boot.qemu) == 1 ]]
 [[ $(s id -u) == 2000 && $(s getenforce) == Enforcing ]]
 s id
-for p in owner peer; do adb install probe/out/$p.apk; done
+for p in owner peer; do timeout 30 adb install probe/out/$p.apk; done
 s logcat -c
 log(){ s logcat -d -s Proof:I; }
 trap log EXIT
