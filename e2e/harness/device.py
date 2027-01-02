@@ -199,29 +199,32 @@ class Device:
     def _boot_id(self):
         return self.shell("cat", "/proc/sys/kernel/random/boot_id", timeout=10).strip()
 
-    def _started(self, previous_boot):
+    def _started(self, previous_boot, user):
         try:
             return (
                 self._boot_id() != previous_boot
                 and self.property("sys.boot_completed") == "1"
-                and "RUNNING_UNLOCKED" in self.shell("am", "get-started-user-state", "0", timeout=10)
+                and user in self.shell("am", "get-started-user-state", "0", timeout=10)
                 and "mCurrentFocus=Window{" in self.shell("dumpsys", "window", timeout=10)
             )
         except CommandFailed:
             return False  # adb has no connection while Android starts
 
-    def reboot(self):
+    def reboot(self, pin=False):
         """Restarts Android as its own menu does, and returns when it is ready for use.
 
         Not `adb reboot`: that one cuts Android off before it writes down which apps are disabled.
+        With a PIN it returns while Android waits for it.
         """
         previous_boot = self._boot_id()
+        user = "RUNNING_LOCKED" if pin else "RUNNING_UNLOCKED"
         try:
             self.shell("svc", "power", "reboot")
         except CommandFailed:
             pass  # the connection breaks at some point, and the new boot is checked below
-        wait_until("Android started again", lambda: self._started(previous_boot), timeout=300)
-        self.wake_and_unlock()
+        wait_until("Android started again", lambda: self._started(previous_boot, user), timeout=300)
+        if not pin:
+            self.wake_and_unlock()
 
     # After a failure
 

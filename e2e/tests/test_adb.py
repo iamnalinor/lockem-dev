@@ -41,7 +41,7 @@ class AdbScenario(Scenario):
         """After the setup: the network is allowed, the daemon trusts the app, and the app keeps it alive."""
         self.wireless.allow_this_network()
         set_up(self.daemon, LOCK, UNLOCK, [])
-        self.assertEqual(self.daemon.drive("adb-trust"), "ok")
+        self.assertEqual(self.daemon.drive("trust"), "ok")
         self.daemon.drive("keeper", "on")
         self.expect_the_daemon()
 

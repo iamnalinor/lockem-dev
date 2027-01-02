@@ -19,6 +19,7 @@ class Daemon:
         self.package = package
         self.mode = mode
         root = mode == "root"
+        self.script = f"/data/adb/service.d/lockem-{package}.sh"  # root only
         self.folder = f"/data/adb/lockem/{package}" if root else f"/data/local/tmp/.lockem-{package}"
 
     # The program
@@ -139,6 +140,8 @@ class Daemon:
                 pass  # it has just ended by itself
         wait_until("no daemon is left", lambda: not self.processes())
         self.device.shell("rm", "-rf", self.folder)
+        if self.mode == "root":
+            self.device.shell("rm", "-f", self.script)
 
 
 def set_up(daemon, lock, unlock, apps, auto_lock="NEVER"):

@@ -522,18 +522,24 @@ class RootTest(DaemonScenario):
         keys = self.plug_in_keys()
         self.connect()
         self.assertEqual(self.daemon.files(), ["courier.apk", "lock", "lockemd", "signer", "state"])
+        self.assertEqual(self.device.shell("stat", "-c", "%a %U", self.daemon.script).split(), ["700", "root"])
         self.hide(keys)
         self.assertEqual(self.daemon.drive("presence", PLAIN), "HIDDEN")
         self.unhide(keys)
+
+    def test_reset_leaves_no_script(self):
+        self.connect()
+        self.assertEqual(self.daemon.drive("stop"), "Stopped")
+        eventually(self.daemon.expect_gone)
+        self.assertIsNone(self.daemon.files())
+        self.device.shell("test", "!", "-e", self.daemon.script)
 
     def test_copy_of_the_program_starts_without_the_app(self):
         keys = self.plug_in_keys()
         session = self.connect()
         self.hide(keys)
         self.daemon.kill()
-        code, output = self.daemon.run_program(
-            f"{self.daemon.folder}/lockemd", "daemon", "root", self.package, "boot"
-        )
+        code, output = self.daemon.run_program("sh", self.daemon.script)
         self.assertEqual(code, STARTED, output)
         self.unhide(keys)
         self.daemon.wait_until_connected(after=session)
