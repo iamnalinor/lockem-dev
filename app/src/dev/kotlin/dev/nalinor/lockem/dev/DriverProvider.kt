@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.database.Cursor
 import android.net.Uri
+import android.os.Binder
 import android.os.Bundle
+import android.os.Process
 import androidx.core.content.edit
 import dev.nalinor.lockem.core.AutoLock
 import dev.nalinor.lockem.core.ComboText
@@ -108,7 +110,12 @@ class DriverProvider : ContentProvider() {
             is DaemonEvent.Trigger -> {
                 events += "trigger ${event.action} ${event.cause} ${event.id.sequence}"
                 // Without its own list the app leaves this one to the daemon.
-                if (!answers || (event.cause == TriggerCause.COMPUTER && config() == null)) return
+                val current = (client.connection.value as? DaemonConnection.Ready)?.session
+                if (!answers || event.session != current ||
+                    (event.cause == TriggerCause.COMPUTER && config() == null)
+                ) {
+                    return
+                }
                 if (event.action == TriggerAction.LOCK ||
                     event.cause == TriggerCause.COMPUTER
                 ) {
@@ -151,7 +158,11 @@ class DriverProvider : ContentProvider() {
         method: String,
         arg: String?,
         extras: Bundle?,
-    ): Bundle = Bundle().apply { putString("answer", runBlocking { answer(method, arg.orEmpty()) }) }
+    ): Bundle {
+        val uid = Binder.getCallingUid()
+        if (uid != Process.SHELL_UID && uid != Process.ROOT_UID) throw SecurityException("only for tests")
+        return Bundle().apply { putString("answer", runBlocking { answer(method, arg.orEmpty()) }) }
+    }
 
     @Suppress("CyclomaticComplexMethod") // One branch per word.
     private suspend fun answer(

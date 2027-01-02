@@ -84,8 +84,7 @@ class SocketDaemonClient(
     ) {
         val reader = LineReader(socket.input)
         val greeting = socket.within(HELLO_TIMEOUT_MS) { reader.greeting() } ?: return
-        val isRoot = uid == Process.ROOT_UID
-        if (isRoot != (greeting.mode == Mode.ROOT)) throw BadLine()
+        if (uid != if (greeting.mode == Mode.ROOT) Process.ROOT_UID else Process.SHELL_UID) throw BadLine()
         val session = lock.withLock { open(greeting, socket) }
         if (session == null) {
             // Let it read our last line and answer.
@@ -145,7 +144,7 @@ class SocketDaemonClient(
         lastSession += 1
         session.send("hello $PROTO_VERSION $versionCode")
         if (session.ability == DaemonAbility.FULL) {
-            config?.let { session.send(it.lines()) }
+            config?.let { session.send(it.lines(greeting.mode)) }
         } else {
             // It may still listen for the combo that locks, from the time when it was in charge.
             session.send("arm 0 none")
@@ -249,14 +248,16 @@ class SocketDaemonClient(
         session: DaemonSession,
         message: Message,
     ) {
-        message.number(0, 0..Int.MAX_VALUE.toLong())
-        session.stopped?.complete(StopResult.HoldsApps(session.greeting.mode, session.left.toSet()))
+        if (message.number(0, 0..HELD_LIMIT) != session.left.size.toLong()) throw BadLine()
+        // Full hides nothing through the daemon: these are in the files that it shares with Light.
+        val owner = if (session.returnsApps) session.greeting.mode else Mode.LIGHT
+        session.stopped?.complete(StopResult.HoldsApps(owner, session.left.toSet()))
         session.left.clear()
     }
 
     @Suppress("MagicNumber") // Positions of the fields.
     private fun Message.log() {
-        number(0, 1..SEQUENCE_MAX)
+        number(0, 0..SEQUENCE_MAX)
         val level = oneOf(1, LEVELS)
         val event = LOG_EVENTS[text(2)] ?: LogEvent.DAEMON_UNKNOWN_EVENT
         write(level, event, number(3, -CODE_MAX..CODE_MAX).toInt())
@@ -272,7 +273,7 @@ class SocketDaemonClient(
         withContext(io) {
             lock.withLock {
                 this@SocketDaemonClient.config = config
-                current?.takeIf { it.ability == DaemonAbility.FULL }?.send(config.lines())
+                current?.takeIf { it.ability == DaemonAbility.FULL }?.let { it.send(config.lines(it.greeting.mode)) }
             }
             Unit
         }
@@ -314,6 +315,7 @@ class SocketDaemonClient(
         withSession {
             it.feedRenewal?.cancel()
             it.feedRenewal = null
+            if (it.ability == DaemonAbility.RETURN_ONLY) return@withSession
             it.send("feed ${feed.name.lowercase()}")
             if (feed == KeyFeed.GRAB) it.feedRenewal = scope.launch(io) { renewGrab(it) }
         }
@@ -354,7 +356,10 @@ class SocketDaemonClient(
                         HideResult.NoAccess
                     } else {
                         val result = withTimeoutOrNull(RESULT_TIMEOUT_MS) { answer.await() } ?: HideResult.Unknown
-                        lock.withLock { settle(session, packageName, hide, result) }
+                        lock.withLock {
+                            session.pending.values.remove(answer)
+                            settle(session, packageName, hide, result)
+                        }
                         result
                     }
                 }
@@ -404,7 +409,7 @@ class SocketDaemonClient(
                             current?.let {
                                 it.stopped = answer
                                 it.send(if (force) "bye reset-force" else "bye reset")
-                                it.held.size
+                                if (it.returnsApps) it.held.size else debts(Mode.LIGHT).size
                             }
                         }
                     if (apps == null) {
@@ -427,6 +432,9 @@ class SocketDaemonClient(
         const val RESULT_TIMEOUT_MS = 20_000L
         const val GRAB_RENEW_MS = 2_000L
         const val CODE_MAX = 999_999L
+
+        /** `PROTO_HELD_LIMIT` in `daemon/src/protocol.h`. */
+        const val HELD_LIMIT = 2_000L
 
         val RESULTS =
             mapOf(
@@ -455,15 +463,15 @@ internal val LOG_EVENTS =
         "untrusted" to LogEvent.DAEMON_UNTRUSTED,
     )
 
-/** `config`, and right after it a line for every app. */
-private fun DaemonConfig.lines(): String {
+/** `config`, and right after it a line for every app. The daemon of Full hides none, so it gets none. */
+private fun DaemonConfig.lines(mode: Mode): String {
     val auto =
         when (autoLock) {
             AutoLock.NEVER -> "never"
             AutoLock.SCREEN_OFF -> "screen-off"
             AutoLock.FIVE_MINUTES_OFF -> "five-minutes-off"
         }
-    val names = apps.filter(::isPackageName)
+    val names = if (mode == Mode.FULL) emptyList() else apps.filter(::isPackageName)
     val first =
         "config $revision ${lockCombo?.value ?: "-"} ${unlockCombo?.value ?: "-"} ${if (vibrate) 1 else 0} $auto ${names.size}"
     return (listOf(first) + names.map { "chosen $it" }).joinToString("\n")

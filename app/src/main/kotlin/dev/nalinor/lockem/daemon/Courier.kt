@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.ProviderInfo
+import android.content.pm.Signature
 import android.os.Binder
 import android.os.Build
 import android.os.Bundle
@@ -58,14 +59,14 @@ internal object Courier {
         val packages = Packages()
         when (arguments[0]) {
             "identity" -> {
-                val certificate = packages.onlyCertificate(packageName)
-                println("$certificate ${packages.installation(packageName)}")
+                val app = packages.find(packageName) ?: throw Refused(EXIT_GONE)
+                println("${app.onlyCertificate()} ${app.installation}")
             }
 
             "verify" -> {
-                val installation = packages.installation(packageName)
-                packages.requireTrusted(packageName, arguments[FIRST_OPTION])
-                println(installation)
+                val app = packages.find(packageName) ?: throw Refused(EXIT_GONE)
+                app.requireTrusted(arguments[FIRST_OPTION])
+                println(app.installation)
             }
 
             "attach" -> {
@@ -92,11 +93,38 @@ internal object Courier {
         certificate: String,
     ): Link {
         val link = Link.open(packageName + LinkProvider.AUTHORITY_SUFFIX)
-        if (link == null) throw Refused(if (packages.app(packageName) == null) EXIT_GONE else EXIT_FAILED)
+        val app = packages.find(packageName)
+        if (link == null) throw Refused(if (app == null) EXIT_GONE else EXIT_FAILED)
         // First who answered, then whose signature it has, and only then the socket.
-        if (link.packageName != packageName) throw Refused(EXIT_UNTRUSTED)
-        packages.requireTrusted(packageName, certificate)
+        if (link.packageName != packageName || link.uid != app?.uid) throw Refused(EXIT_UNTRUSTED)
+        app.requireTrusted(certificate)
         return link
+    }
+
+    /** What Android said about Lockem in one answer, so an update in between cannot mix two installations. */
+    private class Installed(
+        private val info: PackageInfo,
+        private val app: ApplicationInfo,
+    ) {
+        val uid: Int get() = app.uid
+
+        /** When it was installed, which an update does not change, and the APK. */
+        val installation: String get() = "${info.firstInstallTime} ${app.sourceDir}"
+
+        /** An APK with several signers has no single owner, so it is refused. */
+        private val signers = info.signingInfo?.takeUnless { it.hasMultipleSigners() }
+
+        fun onlyCertificate(): String =
+            signers?.apkContentsSigners?.singleOrNull()?.sha256() ?: throw Refused(EXIT_UNTRUSTED)
+
+        /** Android also accepts a new key that the old one has signed, and lists both. */
+        fun requireTrusted(certificate: String) {
+            val trusted = signers?.signingCertificateHistory.orEmpty().any { it.sha256() == certificate }
+            if (!trusted) throw Refused(EXIT_UNTRUSTED)
+        }
+
+        private fun Signature.sha256() =
+            MessageDigest.getInstance("SHA-256").digest(toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
     /** `IPackageManager` for the main user. */
@@ -110,65 +138,20 @@ internal object Courier {
             )
 
         /** Also a hidden or disabled one. Null when it is not installed. */
-        fun app(packageName: String): ApplicationInfo? {
-            val flags = PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageManager.MATCH_DISABLED_COMPONENTS
-            val app = invokeWithFlags("getApplicationInfo", packageName, flags) as ApplicationInfo?
-            return app?.takeIf { it.flags and ApplicationInfo.FLAG_INSTALLED != 0 }
-        }
-
-        /** When it was installed, which an update does not change, and the APK. */
-        fun installation(packageName: String): String {
-            val app = app(packageName) ?: throw Refused(EXIT_GONE)
-            val info = invokeWithFlags("getPackageInfo", packageName, PackageManager.MATCH_UNINSTALLED_PACKAGES)
-            return "${(info as PackageInfo).firstInstallTime} ${app.sourceDir}"
-        }
-
-        /** SHA-256. An APK with several signers has no single owner, so it is refused. */
-        fun onlyCertificate(packageName: String): String {
-            val flags = PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.MATCH_UNINSTALLED_PACKAGES
-            val info = invokeWithFlags("getPackageInfo", packageName, flags) as PackageInfo?
-            val signer =
-                info
-                    ?.signingInfo
-                    ?.takeUnless { it.hasMultipleSigners() }
-                    ?.apkContentsSigners
-                    ?.singleOrNull()
-                    ?: throw Refused(EXIT_UNTRUSTED)
-            return MessageDigest
-                .getInstance("SHA-256")
-                .digest(signer.toByteArray())
-                .joinToString("") { "%02x".format(it) }
-        }
-
-        /** Android also accepts a new key that the old one has signed. */
-        fun requireTrusted(
-            packageName: String,
-            certificate: String,
-        ) {
-            val method =
-                service.javaClass.getMethod(
-                    "hasSigningCertificate",
-                    String::class.java,
-                    ByteArray::class.java,
-                    Int::class.javaPrimitiveType,
-                )
-            val trusted =
-                method.invoke(service, packageName, certificate.hexToByteArray(), PackageManager.CERT_INPUT_SHA256)
-            if (trusted != true) throw Refused(EXIT_UNTRUSTED)
-        }
-
-        /** Android 13 made the flags long. */
-        private fun invokeWithFlags(
-            name: String,
-            packageName: String,
-            flags: Int,
-        ): Any? {
+        fun find(packageName: String): Installed? {
+            val flags =
+                PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.MATCH_UNINSTALLED_PACKAGES or
+                    PackageManager.MATCH_DISABLED_COMPONENTS
+            // Android 13 made the flags long.
             val isLong = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             val type = if (isLong) Long::class.javaPrimitiveType else Int::class.javaPrimitiveType
             val value: Any = if (isLong) flags.toLong() else flags
-            return service.javaClass
-                .getMethod(name, String::class.java, type, Int::class.javaPrimitiveType)
-                .invoke(service, packageName, value, MAIN_USER)
+            val info =
+                service.javaClass
+                    .getMethod("getPackageInfo", String::class.java, type, Int::class.javaPrimitiveType)
+                    .invoke(service, packageName, value, MAIN_USER) as PackageInfo?
+            val app = info?.applicationInfo?.takeIf { it.flags and ApplicationInfo.FLAG_INSTALLED != 0 }
+            return app?.let { Installed(info, it) }
         }
     }
 
@@ -178,6 +161,7 @@ internal object Courier {
         private val info: ProviderInfo,
     ) {
         val packageName: String get() = info.packageName
+        val uid: Int get() = info.applicationInfo.uid
 
         fun call(
             method: String,

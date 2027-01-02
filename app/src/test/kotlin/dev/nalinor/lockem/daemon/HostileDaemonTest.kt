@@ -1,8 +1,12 @@
 package dev.nalinor.lockem.daemon
 
+import dev.nalinor.lockem.core.AutoLock
+import dev.nalinor.lockem.core.KeyFeed
 import dev.nalinor.lockem.core.LogEvent
 import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.hide.HideResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -55,6 +59,7 @@ class HostileDaemonTest {
     @ValueSource(
         strings = [
             "result 1", "result 0 ok", "result 01 ok", "result 1 fine", "result  1 ok", "stay -1",
+            "stay 1", "stay 2001",
             "trigger $ID 1 1 1 lock", "trigger $ID 0 1 1 lock combo", "trigger short 1 1 1 lock combo",
             "trigger $ID 1 1 1 hide combo", "key 1 113 1", "key 1 114 2", "keys yes", "held 1app", "held app app",
             "log 1 x started 0", "log 1 i started 1000000", "Key 1 114 1", "", "key 1 114\t1", "bye",
@@ -82,7 +87,7 @@ class HostileDaemonTest {
     fun unknownWordsAndEventsAreSkipped() {
         val peer = greeted()
         // An empty text should have been left out, but nobody is hurt.
-        peer.say("future 1 2 3", "log 1 i future 5", "result 1 ok ", "keys 0")
+        peer.say("future 1 2 3", "log 0 i future 5", "result 1 ok ", "keys 0")
         under.waitFor { it is DaemonConnection.Ready && !it.hasKeys }
         assertTrue(LogEvent.DAEMON_UNKNOWN_EVENT in under.log.events)
     }
@@ -118,9 +123,35 @@ class HostileDaemonTest {
             assertEquals("arm 0 none", peer.hear())
             client.arm(ready.session, turn = 1, ComboTarget.LOCK)
             client.arm(ready.session, turn = 1, ComboTarget.UNLOCK)
+            client.setFeed(KeyFeed.WATCH)
+            client.arm(ready.session, turn = 2, ComboTarget.NONE)
             assertEquals("arm 1 unlock", peer.hear())
+            assertEquals("arm 2 none", peer.hear())
             assertEquals(HideResult.NoAccess, client.hide("app.a"))
         }
+
+    @Test
+    fun daemonOfFullGetsNoAppsAndNamesTheDebtsOfLight() =
+        runBlocking {
+            under.mode = Mode.FULL
+            client.configure(DaemonConfig(5, null, null, true, AutoLock.NEVER, setOf("app.a")))
+            val peer = Peer()
+            peer.say("hello 1 7 full app $ID", "ready 0 1")
+            assertEquals("hello 1 7", peer.hear())
+            assertEquals("config 5 - - 1 never 0", peer.hear())
+            val stopped = async(Dispatchers.Default) { client.stop(force = false) }
+            assertEquals("bye reset", peer.hear())
+            peer.say("held app.a", "stay 1")
+            assertEquals(StopResult.HoldsApps(Mode.LIGHT, setOf("app.a")), stopped.await())
+        }
+
+    @Test
+    fun onlyShellAndRootCanBeTheDaemon() {
+        val peer = Peer(uid = 10_123)
+        peer.say(HELLO, "ready 0 1")
+        assertNull(peer.hear())
+        assertEquals(DaemonConnection.Off(), client.connection.value)
+    }
 
     @Test
     fun newSessionOfTheSameModeReplacesTheOldOne() {

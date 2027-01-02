@@ -23,16 +23,24 @@ class DaemonHider(
 
     override suspend fun presence(packageName: String): Presence =
         withContext(io) {
-            when {
-                // Without this right Android says "not installed" about every app it does not show us.
-                !seesAllApps() -> Presence.UNKNOWN
-
-                find(packageName, HIDDEN_TOO)?.isInstalled != true -> Presence.GONE
-
-                find(packageName, flags = 0)?.enabled == true -> Presence.VISIBLE
-
-                else -> Presence.HIDDEN
+            @Suppress("TooGenericExceptionCaught") // What Android throws when its package manager is down.
+            try {
+                look(packageName)
+            } catch (_: RuntimeException) {
+                Presence.UNKNOWN
             }
+        }
+
+    private fun look(packageName: String): Presence =
+        when {
+            // Without this right Android says "not installed" about every app it does not show us.
+            !seesAllApps() -> Presence.UNKNOWN
+
+            find(packageName, HIDDEN_TOO)?.isInstalled != true -> Presence.GONE
+
+            find(packageName, flags = 0)?.enabled == true -> Presence.VISIBLE
+
+            else -> Presence.HIDDEN
         }
 
     private fun seesAllApps() =

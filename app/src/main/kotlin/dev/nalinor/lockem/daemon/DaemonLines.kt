@@ -11,6 +11,7 @@ internal const val PROTO_VERSION = 1
 internal const val PROTO_LINE_MAX = 1024
 private const val TEXT_MAX_BYTES = 511
 private const val WORD_MAX = 16
+private const val FIELD_MAX = 255
 private const val DELETE = 0x7F
 private const val FIRST_NOT_CONTROL = 0x20
 
@@ -59,7 +60,7 @@ internal class Message(
     fun atLeast(expected: Int): Message = also { check(parts.size > expected) }
 
     fun text(index: Int): String =
-        parts[index + 1].also { check(it.isNotEmpty() && it.all { char -> char in '!'..'~' }) }
+        parts[index + 1].also { check(it.length in 1..FIELD_MAX && it.all { char -> char in '!'..'~' }) }
 
     fun number(
         index: Int,
