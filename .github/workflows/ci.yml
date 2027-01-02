@@ -1,4 +1,5 @@
 name: ci
+run-name: ${{ github.event_name == 'pull_request' && format('ci pr #{0} base {1}', github.event.pull_request.number, github.event.pull_request.base.sha) || 'ci' }}
 
 on:
   push:
@@ -44,23 +45,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Find the last green commit
-        id: green
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.head_ref }}
         # Without an answer everything runs.
         run: |
-          sha=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f event=pull_request -f status=success -f branch="$BRANCH" -F per_page=1 \
-            --jq '.workflow_runs[0].head_sha // ""') || sha=""
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f event=pull_request -f status=success -f branch="$BRANCH" -F per_page=20 \
+            > "$RUNNER_TEMP/runs.json" || echo '{}' > "$RUNNER_TEMP/runs.json"
       - name: Select the jobs
         id: select
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          LAST_GREEN_SHA: ${{ steps.green.outputs.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          GREEN_RUNS_FILE: ${{ runner.temp }}/runs.json
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           FULL_MATRIX: ${{ inputs.full_matrix }}
         run: python3 -B .github/scripts/plan.py
@@ -128,8 +130,8 @@ jobs:
       - name: The app code does not name its disguise
         if: ${{ !cancelled() }}
         run: |
-          if git grep -niIE 'quick[ _.-]?gestures' -- app/src/main app/src/dev app/src/play lint-rules e2e; then
-            echo "::error::Only the github flavor may say Quick Gestures"
+          if git grep -niIE 'quick[ _.-]?gestures' -- app/src lint-rules e2e ':!app/src/github/res'; then
+            echo "::error::Only app/src/github/res may say Quick Gestures"
             exit 1
           fi
       - name: Tests of the CI scripts

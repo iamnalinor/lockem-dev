@@ -154,5 +154,64 @@ class SinceTest(unittest.TestCase):
         self.assertIsNone(plan._since("", self.head, self.base))
 
 
+class LastGreenRunTest(unittest.TestCase):
+    """A green run counts only if it tested this PR, head repository, and exact base commit."""
+
+    BASE = "ef49725adaea6ad07f03cda435287ca69073eb38"
+    OTHER_BASE = "1111111111111111111111111111111111111111"
+    REPO = "iamnalinor/lockem-dev"
+
+    def _run(self, head_sha="aaaa", pr=10, base_ref="main", base_sha=BASE, head_repo=REPO, title=None):
+        if title is None:
+            title = f"ci pr #{pr} base {base_sha}"
+        return {
+            "head_sha": head_sha,
+            "display_title": title,
+            "head_repository": {"full_name": head_repo},
+            "pull_requests": [{"number": pr, "base": {"ref": base_ref}}],
+        }
+
+    def test_accepts_matching_pr_repo_and_base(self):
+        payload = {"workflow_runs": [self._run(head_sha="good123")]}
+        self.assertEqual(
+            plan._last_green_sha(payload, 10, self.REPO, "main", self.BASE),
+            "good123",
+        )
+
+    def test_rejects_green_run_from_another_pr_on_same_branch(self):
+        payload = {"workflow_runs": [self._run(head_sha="other_pr", pr=11, base_ref="other", base_sha=self.OTHER_BASE)]}
+        self.assertEqual(plan._last_green_sha(payload, 10, self.REPO, "main", self.BASE), "")
+
+    def test_rejects_green_run_from_another_pr_even_with_same_base(self):
+        payload = {"workflow_runs": [self._run(head_sha="other_pr", pr=11, base_ref="main", base_sha=self.BASE)]}
+        self.assertEqual(plan._last_green_sha(payload, 10, self.REPO, "main", self.BASE), "")
+
+    def test_rejects_same_pr_when_base_sha_changed(self):
+        payload = {"workflow_runs": [self._run(head_sha="old_base", base_sha=self.OTHER_BASE)]}
+        self.assertEqual(plan._last_green_sha(payload, 10, self.REPO, "main", self.BASE), "")
+
+    def test_rejects_fork_with_same_branch_name(self):
+        payload = {"workflow_runs": [self._run(head_sha="fork_sha", head_repo="someone/lockem-dev")]}
+        self.assertEqual(plan._last_green_sha(payload, 10, self.REPO, "main", self.BASE), "")
+
+    def test_rejects_run_without_verified_title_or_pr_link(self):
+        no_title = {"workflow_runs": [self._run(title="plain commit message")]}
+        self.assertEqual(plan._last_green_sha(no_title, 10, self.REPO, "main", self.BASE), "")
+        no_pr = {"workflow_runs": [{**self._run(), "pull_requests": []}]}
+        self.assertEqual(plan._last_green_sha(no_pr, 10, self.REPO, "main", self.BASE), "")
+
+    def test_skips_unrelated_pr_run_and_finds_older_matching_run(self):
+        payload = {
+            "workflow_runs": [
+                self._run(head_sha="other_pr", pr=11, base_ref="other", base_sha=self.OTHER_BASE),
+                self._run(head_sha="mine_older", pr=10, base_ref="main", base_sha=self.BASE),
+            ]
+        }
+        self.assertEqual(
+            plan._last_green_sha(payload, 10, self.REPO, "main", self.BASE),
+            "mine_older",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
