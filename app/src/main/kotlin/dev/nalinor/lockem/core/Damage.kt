@@ -14,7 +14,8 @@ internal fun PersistentLockEngine.damageReconciled(): Boolean {
 }
 
 internal fun PersistentLockEngine.settleDamage() {
-    if (now.damaged && now.leaving == null && now.release == null && damageReconciled()) {
+    val leaving = now.leaving != null || now.release != null
+    if (now.damaged && !leaving && damageReconciled()) {
         disk.save(record.copy(status = now.copy(damaged = false)))
     }
 }

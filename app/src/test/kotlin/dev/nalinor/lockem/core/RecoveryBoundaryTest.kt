@@ -49,8 +49,11 @@ class RecoveryBoundaryTest : LogOwner {
             rig.hidden += B
             val path = files.resolve("lock")
             check(path.delete() && path.mkdir())
+            // Isolate .old from the separate list of selected apps disabled by the person.
+            rig.loseSettings()
             rig.restart()
             rig.engine.adopt(DaemonFindings(Mode.LIGHT, setOf(B), null))
+            assertEquals(setOf(B), rig.engine.now.held)
             rig.engine.unlock(UnlockReason.BUTTON)
             assertEquals(setOf(A), rig.hidden)
             assertTrue(path.isDirectory)
@@ -112,11 +115,14 @@ class RecoveryBoundaryTest : LogOwner {
     fun settledReturnImmediatelyShowsStrays() =
         runBlocking<Unit> {
             val rig = FileRig(files)
+            rig.apps = setOf(A)
+            rig.engine.lock(LockReason.BUTTON)
             rig.apps = setOf(A, B)
             rig.hidden += B
-            rig.engine.lock(LockReason.BUTTON)
+            assertTrue(rig.engine.now.strays.isEmpty())
             rig.engine.unlock(UnlockReason.BUTTON)
             assertEquals(setOf(B), rig.engine.status.value.strays)
+            assertEquals(setOf(B), rig.hidden)
         }
 
     @Test
