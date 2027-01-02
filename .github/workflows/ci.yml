@@ -347,11 +347,12 @@ jobs:
       - name: Record the checksum of everything the other jobs resolve
         run: >
           ./gradlew --write-verification-metadata sha256 -Plockem.warningsAsErrors=false --continue
-          assemble :lint-rules:test :app:testGithubDevUnitTest :app:testPlayDevUnitTest
+          assemble :lint-rules:test
           detektGithubDev detektPlayDev detektGithubRelease detektPlayRelease
           :lint-rules:detektMain :lint-rules:detektTest
           :app:lintGithubDev :app:lintPlayDev :app:lintGithubRelease :app:lintPlayRelease :app:licensee
-      # On its own, because the runner has no memory for both. One test class needs the same files as all.
+      # On its own, because the runner has no memory for both. One test class needs the same files as all,
+      # and this one works without the C library that the combo tests load.
       - name: Add the checksums of the screen tests
         run: |
           ./gradlew --stop
