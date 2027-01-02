@@ -47,7 +47,10 @@ def _manifest_problems(flavor, build, manifest_xml):
     # Any form counts: uses-permission-sdk-23 and the like grant the same access.
     for tag in sorted({node.tag for node in root if node.tag.startswith(("uses-permission", "permission"))}):
         names = {node.get(ANDROID + "name") for node in root.findall(tag)}
-        found += [f"unexpected {tag}: {name}" for name in sorted(names - {own})]
+        allowed = {own}
+        if tag == "uses-permission":
+            allowed.add("android.permission.QUERY_ALL_PACKAGES")
+        found += [f"unexpected {tag}: {name}" for name in sorted(names - allowed)]
     exported = {
         (node.tag, node.get(ANDROID + "name")): node.get(ANDROID + "permission")
         for node in application
