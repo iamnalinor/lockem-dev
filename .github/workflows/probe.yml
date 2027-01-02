@@ -8,13 +8,8 @@ jobs:
   arm-host:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        # The earlier questions are finished; their runs are linked from context/decisions.md.
-        cpu: ['max,pauth-impdef=on,sve=off,sme=off,lpa2=off', 'cortex-a76']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: bash probe/arm-host.sh '${{ matrix.cpu }}'
+      - run: bash probe/arm-host.sh cortex-a76
