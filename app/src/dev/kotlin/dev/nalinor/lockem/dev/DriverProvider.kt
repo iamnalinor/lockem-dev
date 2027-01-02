@@ -1,0 +1,207 @@
+package dev.nalinor.lockem.dev
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.SharedPreferences
+import android.database.Cursor
+import android.net.Uri
+import android.os.Bundle
+import androidx.core.content.edit
+import dev.nalinor.lockem.core.AutoLock
+import dev.nalinor.lockem.core.ComboText
+import dev.nalinor.lockem.core.EventLog
+import dev.nalinor.lockem.core.KeyFeed
+import dev.nalinor.lockem.core.Mode
+import dev.nalinor.lockem.daemon.ComboTarget
+import dev.nalinor.lockem.daemon.DaemonConfig
+import dev.nalinor.lockem.daemon.DaemonConnection
+import dev.nalinor.lockem.daemon.DaemonEvent
+import dev.nalinor.lockem.daemon.DaemonLink
+import dev.nalinor.lockem.daemon.SocketDaemonClient
+import dev.nalinor.lockem.daemon.TriggerAction
+import dev.nalinor.lockem.daemon.TriggerCause
+import dev.nalinor.lockem.hide.DaemonHider
+import dev.nalinor.lockem.hide.HideResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * Stands where `LockEngine` will, so that the end-to-end tests can drive the daemon before step 7.
+ * Remove it then. Only in dev builds.
+ *
+ * `content call --uri content://<package>.driver --method <word> --arg <text>` answers in `answer`.
+ */
+class DriverProvider : ContentProvider() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val events = CopyOnWriteArrayList<String>()
+    private val log = EventLog { _, _, event, code -> events += "log $event $code" }
+    private val client = SocketDaemonClient(VERSION, { mode }, log, scope)
+    private val saved: SharedPreferences by lazy {
+        requireNotNull(context).getSharedPreferences("driver", Context.MODE_PRIVATE)
+    }
+    private val hider by lazy { DaemonHider(requireNotNull(context), client) }
+
+    private val mode get() = text("mode")?.let(Mode::valueOf)
+    private val apps get() = names("apps")
+
+    /** Written before an app is hidden, as `LockEngine` does. */
+    private val held get() = names("held")
+
+    override fun onCreate(): Boolean {
+        DaemonLink.listen(client)
+        scope.launch { client.connection.filterIsInstance<DaemonConnection.Ready>().collect(::greet) }
+        scope.launch { client.events.collect(::handle) }
+        return true
+    }
+
+    private suspend fun greet(ready: DaemonConnection.Ready) {
+        config()?.let { client.configure(it) }
+        client.keep(ready.session, held)
+        if (!answers) return
+        ready.alone?.let {
+            save("held", ready.held)
+            client.acknowledge(it.id)
+        }
+        arm()
+    }
+
+    private val answers get() = text("answers") != "no"
+
+    private suspend fun arm() {
+        val session = (client.connection.value as? DaemonConnection.Ready)?.session ?: return
+        val target =
+            text("target")?.let(ComboTarget::valueOf) ?: if (held.isEmpty()) ComboTarget.LOCK else ComboTarget.UNLOCK
+        client.arm(session, turn = 1, target)
+    }
+
+    private suspend fun handle(event: DaemonEvent) {
+        when (event) {
+            is DaemonEvent.Key -> {
+                events += "key ${event.change.key} ${event.change.down} ${event.change.timeMs}"
+            }
+
+            is DaemonEvent.Trigger -> {
+                events += "trigger ${event.action} ${event.cause} ${event.id.sequence}"
+                if (!answers) return
+                if (event.action == TriggerAction.LOCK ||
+                    event.cause == TriggerCause.COMPUTER
+                ) {
+                    save("held", held + apps)
+                }
+                client.acknowledge(event.id)
+                if (event.action == TriggerAction.LOCK) lock() else unlock()
+                arm()
+            }
+        }
+    }
+
+    private suspend fun lock() = apps.forEach { events += "hide $it ${client.hide(it)}" }
+
+    private suspend fun unlock() =
+        held.forEach {
+            val result = client.show(it)
+            events += "show $it $result"
+            if (result == HideResult.Done || result == HideResult.Gone) save("held", held - it)
+        }
+
+    private fun config(): DaemonConfig? {
+        val fields = text("config")?.split(' ') ?: return null
+        return DaemonConfig(
+            revision = fields[0].toLong(),
+            lockCombo = ComboText(fields[1]),
+            unlockCombo = ComboText(fields[2]),
+            vibrate = true,
+            autoLock = AutoLock.valueOf(fields[AUTO_LOCK]),
+            apps = if (mode == Mode.FULL) emptySet() else apps,
+        )
+    }
+
+    override fun call(
+        method: String,
+        arg: String?,
+        extras: Bundle?,
+    ): Bundle = Bundle().apply { putString("answer", runBlocking { answer(method, arg.orEmpty()) }) }
+
+    private suspend fun answer(
+        method: String,
+        arg: String,
+    ): String =
+        when (method) {
+            "state" -> client.connection.value.describe()
+            "events" -> events.joinToString("; ")
+            "held" -> held.joinToString(",")
+            "hide" -> client.hide(arg).toString()
+            "show" -> client.show(arg).toString()
+            "presence" -> hider.presence(arg).toString()
+            "feed" -> client.setFeed(KeyFeed.valueOf(arg)).let { "ok" }
+            "stop" -> client.stop(force = arg == "force").toString()
+            "mode", "apps", "answers", "target" -> save(method, listOf(arg)).also { arm() }
+            "config" -> save(method, listOf(arg)).also { config()?.let { client.configure(it) } }
+            else -> throw IllegalArgumentException(method)
+        }
+
+    private fun DaemonConnection.describe() =
+        when (this) {
+            is DaemonConnection.Ready -> {
+                "ready $session $ability $startedBy $revision keys=$hasKeys " +
+                    "held=${held.sorted()} alone=${alone?.cause}"
+            }
+
+            else -> {
+                "off"
+            }
+        }
+
+    private fun text(name: String) = saved.getString(name, null)?.ifEmpty { null }
+
+    private fun names(name: String) = text(name)?.split(',')?.toSet().orEmpty()
+
+    private fun save(
+        name: String,
+        values: Collection<String>,
+    ): String {
+        saved.edit(commit = true) { putString(name, values.joinToString(",")) }
+        return "ok"
+    }
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor? = null
+
+    override fun getType(uri: Uri): String? = null
+
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
+
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    private companion object {
+        const val VERSION = 1
+
+        /** Position in `config <revision> <lock combo> <unlock combo> <auto-lock>`. */
+        const val AUTO_LOCK = 3
+    }
+}

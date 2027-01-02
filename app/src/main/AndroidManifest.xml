@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- System and OEM packages queried without permissions for physical button coordinates. -->
     <queries>
@@ -8,6 +9,11 @@
         <package android:name="com.google.android.overlay.googleconfig" />
         <package android:name="com.google.android.apps.tips" />
     </queries>
+
+    <!-- The list of apps is the point of Lockem. Without it a hidden app looks uninstalled. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <application
         android:allowBackup="false"
@@ -27,5 +33,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The daemon's way in. Only ADB and root have this permission, and the code checks the caller too. -->
+        <provider
+            android:name=".daemon.LinkProvider"
+            android:authorities="${applicationId}.link"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>

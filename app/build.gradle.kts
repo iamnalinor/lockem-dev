@@ -25,6 +25,9 @@ android {
         // Phones and CI emulators. Nothing else gets the daemon.
         //noinspection ChromeOsAbiSupport
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        externalNativeBuild {
+            cmake { arguments += "-DLOCKEM_VERSION_CODE=$versionCode" }
+        }
     }
 
     signingConfigs {
@@ -71,6 +74,11 @@ android {
         compose = true
     }
 
+    packaging {
+        // The daemon is a program, so Android has to unpack it to a file.
+        jniLibs { useLegacyPackaging = true }
+    }
+
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
@@ -96,6 +104,13 @@ android {
                 .file(file("src/main/cpp/combo_jni.c"))
                 .withPropertyName("comboJniSource")
                 .withPathSensitivity(PathSensitivity.RELATIVE)
+            System.getProperty("lockem.daemonRig")?.let { rig ->
+                task.systemProperty("lockem.daemonRig", rig)
+                task.inputs
+                    .file(rig)
+                    .withPropertyName("daemonRig")
+                    .withPathSensitivity(PathSensitivity.NONE)
+            }
             System.getProperty("lockem.nativeLibDir")?.let { dir ->
                 task.systemProperty("java.library.path", dir)
                 task.inputs

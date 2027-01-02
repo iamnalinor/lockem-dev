@@ -22,12 +22,20 @@ LAUNCHER_NAME = "Lockem"
 DEV_CERTIFICATE = "d84743d5b7ed211f97dbea6cc520bf80342014ce2b971ea2eb8546e804dad576"
 # Each ABI with the machine number in the header of its ELF files.
 ABIS = {"arm64-v8a": 183, "x86_64": 62}
+# A hidden app looks uninstalled to those who may not see every app.
+PERMISSIONS = {"android.permission.QUERY_ALL_PACKAGES"}
+# The daemon is a program under the name of a library: Android unpacks nothing else.
+DAEMON = "liblockemd.so"
 # Every component another app or the shell can reach, with the permission that guards it.
 EXPORTED = {
     ("activity", MAIN_ACTIVITY): None,
     # From androidx: lets Android's tools install the compiled-code profile.
     ("receiver", "androidx.profileinstaller.ProfileInstallReceiver"): "android.permission.DUMP",
+    # The daemon's way in. Only ADB and root have this permission.
+    ("provider", "dev.nalinor.lockem.daemon.LinkProvider"): "android.permission.INTERACT_ACROSS_USERS_FULL",
 }
+# Lets the end-to-end tests drive the daemon until the app does it itself. Never in a release.
+EXPORTED_IN_DEV = {("provider", "dev.nalinor.lockem.dev.DriverProvider"): "android.permission.DUMP"}
 PAGE = 16 * 1024
 
 
@@ -47,17 +55,18 @@ def _manifest_problems(flavor, build, manifest_xml):
     # Any form counts: uses-permission-sdk-23 and the like grant the same access.
     for tag in sorted({node.tag for node in root if node.tag.startswith(("uses-permission", "permission"))}):
         names = {node.get(ANDROID + "name") for node in root.findall(tag)}
-        found += [f"unexpected {tag}: {name}" for name in sorted(names - {own})]
+        found += [f"unexpected {tag}: {name}" for name in sorted(names - {own} - (PERMISSIONS if tag == "uses-permission" else set()))]
     exported = {
         (node.tag, node.get(ANDROID + "name")): node.get(ANDROID + "permission")
         for node in application
         if node.get(ANDROID + "exported") == "true"
     }
+    expected = EXPORTED | (EXPORTED_IN_DEV if build == "dev" else {})
     for component, permission in exported.items():
-        if component not in EXPORTED:
+        if component not in expected:
             found.append(f"unexpected exported {component[0]}: {component[1]}")
-        elif permission != EXPORTED[component]:
-            found.append(f"{component[1]} is guarded by {permission}, expected {EXPORTED[component]}")
+        elif permission != expected[component]:
+            found.append(f"{component[1]} is guarded by {permission}, expected {expected[component]}")
     return found
 
 
@@ -70,6 +79,17 @@ def _label_problems(flavor, badging):
     if launchers != [(MAIN_ACTIVITY, LAUNCHER_NAME)]:
         found.append(f"launcher entries are {launchers}, expected {MAIN_ACTIVITY} named {LAUNCHER_NAME}")
     return found
+
+
+def _is_program(data):
+    """Position-independent, as Android demands, and with an entry for the system's loader."""
+    if data[:6] != b"\x7fELF\x02\x01":
+        return False
+    (kind,) = struct.unpack_from("<H", data, 16)
+    (offset,) = struct.unpack_from("<Q", data, 32)
+    size, count = struct.unpack_from("<HH", data, 54)
+    types = {struct.unpack_from("<I", data, offset + index * size)[0] for index in range(count)}
+    return kind == 3 and 3 in types  # ET_DYN with PT_INTERP
 
 
 def _load_alignments(data):
@@ -96,6 +116,11 @@ def _native_problems(native_libs):
     found += [f"unexpected ABI: {abi}" for abi in sorted(by_abi.keys() - ABIS.keys())]
     if ABIS.keys() <= by_abi.keys() and by_abi["arm64-v8a"] != by_abi["x86_64"]:
         found.append(f"the ABIs ship different libraries: {sorted(by_abi['arm64-v8a'] ^ by_abi['x86_64'])}")
+    for abi, names in sorted(by_abi.items()):
+        if DAEMON not in names:
+            found.append(f"no daemon for {abi}")
+        elif not _is_program(native_libs[f"lib/{abi}/{DAEMON}"]):
+            found.append(f"the daemon for {abi} is not a program")
     for path, data in sorted(native_libs.items()):
         alignments = _load_alignments(data)
         if not alignments or min(alignments) < PAGE:

@@ -1,0 +1,23 @@
+#ifndef LOCKEM_STATE_H
+#define LOCKEM_STATE_H
+
+/* FILE_STATE: what a daemon still has to return, for the next one. */
+#include "core.h"
+
+typedef enum {
+    STATE_MISSING,
+    STATE_READ,
+    STATE_OLD,     /* the file was damaged, the copy before it was not */
+    STATE_DAMAGED, /* both are damaged */
+} state_result_t;
+
+uint32_t crc32_of(const void *data, size_t size);
+
+/* The folder is a file descriptor, so a daemon that outlived its folder cannot write elsewhere. */
+bool state_save(const core_t *core, int folder);
+
+/* Fills in the part of the core that the file keeps. Unless it returns STATE_READ, the daemon only
+   returns apps: the target is unlock. */
+state_result_t state_load(core_t *core, int folder);
+
+#endif

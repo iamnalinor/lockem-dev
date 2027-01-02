@@ -17,11 +17,20 @@ enum class LogEvent {
     STATE_NOT_SAVED,
     EXTRA_FAILED,
     SETTING_NOT_RESTORED,
+    DAEMON_STARTED,
     DAEMON_CONNECTED,
     DAEMON_LOST,
     DAEMON_ACTED_ALONE,
     DAEMON_BROKE_PROTOCOL,
     DAEMON_UNTRUSTED,
+
+    /** The daemon did not reach the app. */
+    DAEMON_COULD_NOT_CALL,
+
+    /** Another program holds the volume and power keys. */
+    DAEMON_KEYS_TAKEN,
+    DAEMON_LIST_FULL,
+    DAEMON_COMMAND_TIMEOUT,
 
     /** The daemon sent an event this version does not know. The code is still useful. */
     DAEMON_UNKNOWN_EVENT,
@@ -33,7 +42,7 @@ enum class LogEvent {
  * There is no place for a text, so app names, combos and Android's answers cannot get in. Classes
  * that carry them hide them in `toString`, but objects are not logged at all.
  */
-interface EventLog {
+fun interface EventLog {
     /** [code] is a number such as errno, an exit code or a count. Does not block and does not throw. */
     fun write(
         level: LogLevel,
