@@ -102,7 +102,7 @@ title 'Wi-Fi lost, USB debugging on'
 ( sleep 4; s svc wifi disable ) & W=40 op app adb,state,20; switches
 s svc wifi enable; await 40 connected; sleep 1; switches
 echo '-- after the network is back, nothing touched'; W=30 op app adb,state,8; ports; W=40 op app adb,connect; op app adb,close
-s settings put global adb_wifi_enabled 1; echo '-- after switching it on again'; ports; W=40 op app adb,connect; op app adb,close; switches; ports; W=40 op app adb,connect; op app adb,close
+s settings put global adb_wifi_enabled 1; echo '-- after switching it on again'; ports; W=40 op app adb,connect; op app adb,close; switches; ports; W=190 op app adb,again; op app adb,close; ports
 title 'control: both switches off'
 W=70 op app adb,both0; timeout 60 adb wait-for-device; switches
 echo '-- framework log'; s logcat -d -s AdbService:D AdbDebuggingManager:D | grep -iE 'setAdbEnabled|wifi|disconnect|network' | grep -v 'socket disconnected' | tail -40

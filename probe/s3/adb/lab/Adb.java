@@ -62,6 +62,7 @@ public class Adb extends AbsAdbConnectionManager {
    public void onStopDiscoveryFailed(String t,int e){}
    public void onServiceLost(NsdServiceInfo s){}
    public void onServiceFound(NsdServiceInfo s){
+    log("found "+s.getServiceName().replaceAll("adb-.*-","adb-*-"));
     n.resolveService(s,new NsdManager.ResolveListener(){
      public void onResolveFailed(NsdServiceInfo r,int e){log("resolve error "+e);}
      public void onServiceResolved(NsdServiceInfo r){f.complete(new InetSocketAddress(r.getHost(),r.getPort()));}});}
@@ -126,6 +127,14 @@ public class Adb extends AbsAdbConnectionManager {
     catch(Exception e){log("pair failed "+e+" cause="+e.getCause());}
     break;}
    case "connect":log("connect result="+connect());if(get().isConnected())log("shell says: "+sh("id; cat /proc/self/attr/current"));break;
+   case "again":{ // how long a stale mDNS port survives the return of the network
+    long t=System.nanoTime();
+    while(System.nanoTime()-t<160_000_000_000L){
+     boolean ok=connect();log("again +"+(System.nanoTime()-t)/1000000000+"s connected="+ok);
+     if(ok)break;
+     Thread.sleep(8000);
+    }
+    break;}
    case "newkey":{
     bye();for(String f:new String[]{"k","c"})Files.deleteIfExists(ctx.getFilesDir().toPath().resolve(f));
     one=null;get();log("new key made");break;}
