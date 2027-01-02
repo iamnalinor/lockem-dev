@@ -409,10 +409,8 @@ static int run_one(const char *root, int i, const char *self) {
     char folder[256];
     snprintf(folder, sizeof folder, "%s/%d", root, i);
     if (mkdir(folder, 0700) || chdir(folder)) return 1;
-    for (const char *const *name =
-             (const char *const[]){"app", "app/lib", "app/lib/x86_64", "world", "bin", NULL};
-         *name; name++)
-        mkdir(*name, 0700);
+    static const char *const folders[] = {"app", "app/lib", "app/lib/x86_64", "world", "bin"};
+    for (int at = 0; at < 5; at++) mkdir(folders[at], 0700);
     const char *const links[] = {PROGRAM, "bin/cmd", "bin/dumpsys", "bin/app_process"};
     for (int at = 0; at < 4; at++) CHECK(link(self, links[at]) == 0);
     write_text("app/base.apk", "the courier");

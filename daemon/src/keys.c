@@ -41,12 +41,16 @@ static void drop(keys_t *keys, int i) {
     keys->devices[i] = keys->devices[--keys->count];
 }
 
+static void path_of(const char *name, char path[64]) {
+    strcpy(path, INPUT_FOLDER "/");
+    strcat(path, name);
+}
+
 static bool add(keys_t *keys, const char *name) {
     key_bits_t bits = {0};
     char path[64];
     if (keys->count == KEYS_DEVICES || strlen(name) >= sizeof keys->devices[0].name) return false;
-    strcpy(path, INPUT_FOLDER "/");
-    strcat(path, name);
+    path_of(name, path);
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return false; /* no rights yet: an IN_ATTRIB follows */
     bool ours = false;
@@ -69,10 +73,12 @@ static bool add(keys_t *keys, const char *name) {
     return true;
 }
 
-static bool is_same(const keys_t *keys, int i, int folder) {
+static bool is_same(const keys_t *keys, int i) {
     struct stat info;
-    return fstatat(folder, keys->devices[i].name, &info, 0) == 0 &&
-           info.st_dev == keys->devices[i].device && info.st_ino == keys->devices[i].node;
+    char path[64];
+    path_of(keys->devices[i].name, path);
+    return stat(path, &info) == 0 && info.st_dev == keys->devices[i].device &&
+           info.st_ino == keys->devices[i].node;
 }
 
 static bool scan(keys_t *keys) {
@@ -80,7 +86,7 @@ static bool scan(keys_t *keys) {
     DIR *folder = opendir(INPUT_FOLDER);
     if (!folder) return false;
     for (int i = keys->count - 1; i >= 0; i--) {
-        if (is_same(keys, i, dirfd(folder))) continue;
+        if (is_same(keys, i)) continue;
         drop(keys, i);
         changed = true;
     }
