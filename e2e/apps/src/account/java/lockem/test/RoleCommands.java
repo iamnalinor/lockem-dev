@@ -16,6 +16,9 @@ final class RoleCommands {
         switch (command) {
             case "add-account":
                 return accounts.addAccountExplicitly(ACCOUNT, null, null) ? "ok" : "refused";
+            case "add-refusing-account":
+                Account refusing = new Account("refuse", "lockem.test.account");
+                return accounts.addAccountExplicitly(refusing, null, null) ? "ok" : "refused";
             case "remove-account":
                 return accounts.removeAccountExplicitly(ACCOUNT) ? "ok" : "refused";
             default:

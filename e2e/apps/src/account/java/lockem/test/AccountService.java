@@ -3,13 +3,14 @@ package lockem.test;
 import android.accounts.AbstractAccountAuthenticator;
 import android.accounts.Account;
 import android.accounts.AccountAuthenticatorResponse;
+import android.accounts.AccountManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.IBinder;
 
-/** Android keeps accounts only for an app that has such a service. Nothing calls its methods in the tests. */
+/** Android keeps accounts only for an app that has such a service. One account refuses removal. */
 public final class AccountService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
@@ -19,6 +20,13 @@ public final class AccountService extends Service {
     private static final class Authenticator extends AbstractAccountAuthenticator {
         Authenticator(Context context) {
             super(context);
+        }
+
+        @Override
+        public Bundle getAccountRemovalAllowed(AccountAuthenticatorResponse response, Account account) {
+            Bundle result = new Bundle();
+            result.putBoolean(AccountManager.KEY_BOOLEAN_RESULT, !"refuse".equals(account.name));
+            return result;
         }
 
         @Override

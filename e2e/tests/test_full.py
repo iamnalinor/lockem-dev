@@ -59,6 +59,15 @@ class FullTest(Scenario):
         self.probe("check", f"owner={ADMIN}")
         self.assertEqual(["test"], checks.accounts(self.device, ACCOUNT_TYPE))
 
+    def test_authenticator_refusal_needs_manual_sign_out(self):
+        self.add_account()
+        self.command(ACCOUNT, "remove-account")
+        self.command(ACCOUNT, "add-refusing-account")
+        self.probe("signOut", "OpenSettings")
+        self.probe("check", "OpenSettings")
+        self.assertEqual(["refuse"], checks.accounts(self.device, ACCOUNT_TYPE))
+        self.assertIsNone(checks.device_owner(self.device))
+
     def test_account_round_trip_before_owner(self):
         self.add_account()
         self.probe("check", "ConfirmSignOut")
