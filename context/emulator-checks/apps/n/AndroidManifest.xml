@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="probe.n" android:versionCode="1">
+<uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36"/>
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+<application android:label="notify" android:allowBackup="false">
+<!-- build.sh makes three more packages from this manifest: nx without SCHEDULE_EXACT_ALARM, nb without RECEIVE_BOOT_COMPLETED, nu with USE_EXACT_ALARM. Class names are full so that they work under every package. -->
+<activity android:name="probe.n.Open" android:exported="true" android:theme="@android:style/Theme.NoDisplay"/>
+<receiver android:name="probe.n.Ctl" android:exported="true"/>
+<receiver android:name="probe.n.Fire" android:exported="false"/>
+<receiver android:name="probe.n.Early" android:exported="false" android:directBootAware="true"><intent-filter><action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/></intent-filter></receiver>
+<receiver android:name="probe.n.Boot" android:exported="false"><intent-filter>
+<action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.TIME_SET"/><action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+<action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/></intent-filter></receiver>
+</application></manifest>

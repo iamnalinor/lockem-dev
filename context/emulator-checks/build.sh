@@ -35,6 +35,25 @@ for a in t acct; do
   "$B/zipalign" -f 4 "$O/u.apk" "$O/a.apk"
   "$B/apksigner" sign --ks out/work/key.jks --ks-pass pass:throwaway --out "out/$a.apk" "$O/a.apk"
 done
+
+# The alarm probe: one source, four packages, targetSdk 36 like Lockem. nx has no SCHEDULE_EXACT_ALARM in the
+# manifest, nb no RECEIVE_BOOT_COMPLETED, nu declares USE_EXACT_ALARM instead.
+O=out/work/n; mkdir -p "$O/c" "$O/d"
+javac -nowarn --release 11 -cp "$J" -d "$O/c" $(find apps/n/src -name '*.java')
+"$B/d8" --min-api 30 --lib "$J" --output "$O/d" $(find "$O/c" -name '*.class')
+for v in n nx nb nu; do
+  sed -e "s/\"probe\.n\"/\"probe.$v\"/" apps/n/AndroidManifest.xml > "$O/$v.xml"
+  case $v in
+    nx) sed -i '/permission\.SCHEDULE_EXACT_ALARM"/d' "$O/$v.xml" ;;
+    nb) sed -i '/permission\.RECEIVE_BOOT_COMPLETED"/d' "$O/$v.xml" ;;
+    nu) sed -i 's/permission\.SCHEDULE_EXACT_ALARM"/permission.USE_EXACT_ALARM"/' "$O/$v.xml" ;;
+  esac
+  "$B/aapt2" link -o "$O/$v-u.apk" -I "$J" --manifest "$O/$v.xml"
+  (cd "$O/d" && zip -q "../$v-u.apk" classes.dex)
+  "$B/zipalign" -f 4 "$O/$v-u.apk" "$O/$v-a.apk"
+  "$B/apksigner" sign --ks out/work/key.jks --ks-pass pass:throwaway --out "out/$v.apk" "$O/$v-a.apk"
+done
+
 mkdir -p out/work/stub out/work/rm out/work/res out/work/rmd out/work/resd
 javac -nowarn --release 11 -cp "$J" -d out/work/stub $(find dex/stub -name '*.java')
 javac -nowarn --release 11 -cp "out/work/stub:$J" -d out/work/rm dex/Rm.java
