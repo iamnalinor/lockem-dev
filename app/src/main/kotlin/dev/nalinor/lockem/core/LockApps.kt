@@ -63,7 +63,7 @@ private fun PersistentLockEngine.lockDenial(reason: LockReason): Refusal? =
 
 private fun PersistentLockEngine.lockAccess(): Boolean {
     val mode = settings.mode
-    val checked = mode == Mode.FULL || ready?.session == reconciledSession
+    val checked = mode == Mode.FULL || ready?.session == disk.reconciledSession
     return checked && hasAccess(mode) && now.heldByMode.keys.all { it == mode }
 }
 

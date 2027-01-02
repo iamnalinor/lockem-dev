@@ -19,6 +19,8 @@ internal class LockStorage(
     private val choices = MutableStateFlow(Settings())
     private val current = MutableStateFlow(LockStatus())
     private var previous: LockRecord? = null
+    var reconciledSession: Long? = null
+    var ownerChecked = false
     override val settings = choices.asStateFlow()
     val status = current.asStateFlow()
     var record = LockRecord()
@@ -56,6 +58,10 @@ internal class LockStorage(
         val disk = loadRecord()
         // A failed return write is authoritative in this process only until another writer commits.
         val next = if (disk == previous) record else disk
+        if (next === disk && disk.status.damaged) {
+            reconciledSession = null
+            ownerChecked = false
+        }
         previous = disk
         if (next === disk) unsaved = false
         val now = next.status

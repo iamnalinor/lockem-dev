@@ -23,18 +23,21 @@ internal data class OwnerScan(
 internal suspend fun PersistentLockEngine.scanOwner(): OwnerScan {
     val owner = hiders[Mode.FULL]
     val entries = if (catalog.refresh()) catalog.apps.value else null
-    ownerChecked = false
+    disk.ownerChecked = false
     if (owner == null || entries == null) return OwnerScan(emptySet(), false)
     val packages = entries.associate { it.packageName to owner.presence(it.packageName) }
     val held = packages.filterValues { it == Presence.HIDDEN }.keys
-    ownerChecked = Presence.UNKNOWN !in packages.values && catalog.isOwner
+    disk.ownerChecked = Presence.UNKNOWN !in packages.values && catalog.isOwner
     merge(Mode.FULL, held)
-    return OwnerScan(held, ownerChecked)
+    return OwnerScan(held, disk.ownerChecked)
 }
 
-internal suspend fun PersistentLockEngine.accept(findings: DaemonFindings): LockReport {
+internal suspend fun PersistentLockEngine.accept(findings: DaemonFindings): LockReport =
+    adoptOrResume(findings).also { settleDamage() }
+
+private suspend fun PersistentLockEngine.adoptOrResume(findings: DaemonFindings): LockReport {
     val session = ready
-    if (session?.mode == findings.mode) reconciledSession = session.session
+    if (session?.mode == findings.mode) disk.reconciledSession = session.session
     checkInterruption()
     merge(findings.mode, findings.held)
     val alone = findings.alone

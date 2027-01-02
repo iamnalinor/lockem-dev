@@ -23,8 +23,6 @@ class PersistentLockEngine private constructor(
     internal val ready get() = daemon.connection.value as? DaemonConnection.Ready
     internal val pending = mutableMapOf<RequestId, Request>()
     internal var endingTrial = false
-    internal var reconciledSession: Long? = null
-    internal var ownerChecked = false
 
     override suspend fun lock(
         reason: LockReason,
@@ -40,7 +38,7 @@ class PersistentLockEngine private constructor(
         disk.operation(NOT_SAVED) {
             disk.reserve()
             disk.log.write(LogLevel.INFO, LogPart.LOCK, LogEvent.RESUMED)
-            recover()
+            recover().also { settleDamage() }
         }
 
     override suspend fun adopt(findings: DaemonFindings): LockReport =
@@ -63,7 +61,8 @@ class PersistentLockEngine private constructor(
             }
         }
 
-    override suspend fun endTrial(): LockReport = disk.operation(NOT_SAVED) { finishTrial() }
+    override suspend fun endTrial(): LockReport =
+        disk.operation(NOT_SAVED) { finishTrial().also { settleDamage() } }
 
     override suspend fun leave(purpose: Leaving): LockReport =
         disk.operation(NOT_SAVED) {
@@ -71,9 +70,7 @@ class PersistentLockEngine private constructor(
             when {
                 now.release != null && purpose != Leaving.RESET -> LockReport.Refused(Refusal.LEAVING)
                 !disk.save(record.copy(status = next)) -> NOT_SAVED
-                now.trial != null -> finishTrial()
-                now.state == LockState.UNLOCKED -> LockReport.Completed
-                else -> returnHeld()
+                else -> returnOnExit()
             }
         }
 
@@ -134,21 +131,31 @@ private fun PersistentLockEngine.switchedFrom(release: RightsRelease): Boolean =
 
 private fun PersistentLockEngine.unseenGreeting(): Boolean {
     val session = ready ?: return false
-    return session.session != reconciledSession && (session.held.isNotEmpty() || session.alone != null)
+    return session.session != disk.reconciledSession && (session.held.isNotEmpty() || session.alone != null)
+}
+
+private suspend fun PersistentLockEngine.returnOnExit(): LockReport {
+    if (now.damaged && now.release == null && catalog.isOwner) scanOwner()
+    return when {
+        now.trial != null -> finishTrial()
+        now.state == LockState.UNLOCKED -> LockReport.Completed
+        else -> returnHeld()
+    }
 }
 
 private suspend fun PersistentLockEngine.debtsChecked(force: Boolean): Boolean {
     if (unseenGreeting()) return false
-    if (force) return true
-    val scan = if (catalog.isOwner) scanOwner() else null
-    return scan == null || (scan.complete && scan.held.isEmpty())
+    val scan = if (!force && catalog.isOwner) scanOwner() else null
+    val ownerClear = scan == null || (scan.complete && scan.held.isEmpty())
+    val verified = !now.damaged || now.release != null || damageReconciled()
+    return force || (ownerClear && verified)
 }
 
 private fun PersistentLockEngine.mayRelease(force: Boolean): Boolean =
     when {
         now.leaving == null || record.future -> false
         force -> now.leaving == Leaving.RESET
-        now.damaged || pending.isNotEmpty() || now.mustReturn -> false
+        pending.isNotEmpty() || now.mustReturn -> false
         else -> true
     }
 

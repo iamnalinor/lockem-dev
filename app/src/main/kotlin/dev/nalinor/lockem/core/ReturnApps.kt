@@ -15,13 +15,17 @@ internal suspend fun PersistentLockEngine.beginReturn(
     val refusal = staleness(request)
     val noList = reason == UnlockReason.COMPUTER && !hasList
     val empty = now.state == LockState.UNLOCKED && reason != UnlockReason.COMPUTER
-    val explicit = reason == UnlockReason.BUTTON && now.strays.isNotEmpty()
+    val recheck = now.damaged && now.leaving == null
+    val explicit = reason == UnlockReason.BUTTON && (now.strays.isNotEmpty() || recheck)
     return when {
         repeat -> resumeRequest(requireNotNull(request), source)
         refusal != null -> refuse(refusal, request)
         noList && !alone -> LockReport.Pending(false)
         empty && !explicit && !alone -> refuse(Refusal.NOT_NOW, request)
-        else -> resumeRequest(request, source, returnTargets(reason, source))
+        else -> {
+            if (explicit && recheck && catalog.isOwner) scanOwner()
+            resumeRequest(request, source, returnTargets(reason, source))
+        }
     }
 }
 
@@ -136,6 +140,7 @@ private suspend fun PersistentLockEngine.finishReturn(
     if (completed) {
         endingTrial = false
         answerPending()
+        settleDamage()
     }
     logReturn(result)
     return if (waiting && written && pending.isEmpty()) LockReport.Pending(true) else result
