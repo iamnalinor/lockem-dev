@@ -95,6 +95,7 @@ class FakeLockEngineTest : LockEngineContract() {
     @Test
     fun appsKnownOnlyToTheDaemonBecomeHeld() =
         runBlocking {
+            engine.hidden += C
             engine.adopt(DaemonFindings(held = setOf(C), alone = null))
             assertEquals(LockState.LOCKED, status.state)
             assertEquals(setOf(C), status.held)
