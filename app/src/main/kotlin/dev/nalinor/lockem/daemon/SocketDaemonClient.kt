@@ -135,7 +135,9 @@ class SocketDaemonClient(
             session.send("bye mode")
             return null
         }
-        if (previous != null && !isSameMode && !(previous.isWanted && previous.isDone)) {
+        // A session of a previous mode leaves by itself as soon as it has returned everything.
+        val givesWay = previous == null || isSameMode || (previous.isWanted && previous.isDone)
+        if (!givesWay) {
             session.send("bye busy")
             return null
         }

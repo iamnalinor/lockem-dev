@@ -212,10 +212,10 @@ internal object Courier {
                             IBinder::class.java,
                             String::class.java,
                         ).invoke(activities, authority, MAIN_USER, Binder(), "lockem")
-                return holder?.let(::link)
+                return holder?.let(::opened)
             }
 
-            private fun link(holder: Any): Link? {
+            private fun opened(holder: Any): Link? {
                 val info = holder.javaClass.getField("info").get(holder) as ProviderInfo
                 return holder.javaClass
                     .getField("provider")
