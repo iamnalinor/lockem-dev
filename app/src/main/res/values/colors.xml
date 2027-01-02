@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="lockem_icon_background">#256B53</color>
+    <!-- Before Compose draws the first frame. The same as in LockemColors. -->
+    <color name="window_background">#FFFFFF</color>
 </resources>

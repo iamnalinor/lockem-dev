@@ -1,0 +1,28 @@
+package dev.nalinor.lockem.ui.components
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.nalinor.lockem.ui.theme.LockemSpacing
+
+/** A thin line above the content. It takes its own height, like a border on the web. */
+internal fun Modifier.topLine(color: Color): Modifier =
+    drawBehind { drawRect(color, size = Size(size.width, LockemSpacing.divider.toPx())) }
+        .padding(top = LockemSpacing.divider)
+
+/** Lets the touch area reach into the margin of the screen, so that the drawing lines up with the text. */
+internal fun Modifier.hangOut(
+    start: Dp = 0.dp,
+    end: Dp = 0.dp,
+): Modifier =
+    layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width - start.roundToPx() - end.roundToPx(), placeable.height) {
+            placeable.placeRelative(-start.roundToPx(), 0)
+        }
+    }

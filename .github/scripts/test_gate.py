@@ -11,6 +11,7 @@ def needs(**results):
         "lint": "success",
         "daemon-test": "skipped",
         "kotlin": "success",
+        "screens": "success",
         "build": "success",
         "combo": "success",
         "e2e": "success",
@@ -40,7 +41,7 @@ class FailuresTest(unittest.TestCase):
         self.assertEqual(len(gate.failures(results, SELECTION, checksums=True)), 1)
 
     def test_fails_when_the_plan_produced_nothing(self):
-        results = needs(plan="failure", kotlin="skipped", build="skipped", e2e="skipped")
+        results = needs(plan="failure", kotlin="skipped", screens="skipped", build="skipped", e2e="skipped")
         self.assertGreater(len(gate.failures(results, {}, checksums=True)), 1)
 
     def test_fails_without_dependency_checksums(self):

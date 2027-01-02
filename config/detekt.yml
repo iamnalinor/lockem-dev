@@ -6,3 +6,15 @@ naming:
   FunctionNaming:
     # Composables are named like types.
     ignoreAnnotated: ['Composable']
+
+complexity:
+  LongParameterList:
+    # A composable has one parameter for everything that it can look like.
+    ignoreAnnotated: ['Composable']
+  TooManyFunctions:
+    # A file of small composables is easier to read than a file for each.
+    ignoreAnnotatedFunctions: ['Composable']
+
+Compose:
+  CompositionLocalAllowlist:
+    allowedCompositionLocals: ['LocalLockemColors', 'LocalOpenedFromScreen']

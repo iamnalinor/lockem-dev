@@ -1,0 +1,162 @@
+package dev.nalinor.lockem.ui.components
+
+import android.view.Window
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import dev.nalinor.lockem.ui.theme.LockemShapes
+import dev.nalinor.lockem.ui.theme.LockemTheme
+import dev.nalinor.lockem.ui.theme.LockemType
+import dev.nalinor.lockem.ui.theme.Motion
+import kotlinx.coroutines.launch
+
+/**
+ * A panel over the screen for one question. Back and a tap above it call [onDismissRequest].
+ * It closes at once, without a way back down, like the mockup.
+ */
+@Composable
+fun BottomSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties =
+            DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                // The scrim is drawn here, so that it fades in step with the panel.
+                scrimAlpha = 0f,
+            ),
+    ) {
+        QuietWindow()
+        SheetFrame(onDismissRequest, modifier, content)
+    }
+}
+
+/** The sheet moves by itself, so the window must not add Android's own dialog animation. */
+@Composable
+private fun QuietWindow() {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+    val lightBar = LockemTheme.colors.background.luminance() > MIDDLE_GREY
+    SideEffect {
+        window?.setWindowAnimations(0)
+        window?.showLightNavigationBar(lightBar)
+    }
+}
+
+private const val MIDDLE_GREY = 0.5f
+
+private fun Window.showLightNavigationBar(light: Boolean) {
+    val appearance = if (light) APPEARANCE_LIGHT_NAVIGATION_BARS else 0
+    insetsController?.setSystemBarsAppearance(appearance, APPEARANCE_LIGHT_NAVIGATION_BARS)
+}
+
+@Composable
+private fun SheetFrame(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = LockemTheme.colors
+    val dismiss by rememberUpdatedState(onDismissRequest)
+    val resolver = LocalContext.current.contentResolver
+    val start = if (remember { Motion.isOff(resolver) }) 1f else 0f
+    val scrim = remember { Animatable(start) }
+    val rise = remember { Animatable(start) }
+    LaunchedEffect(Unit) {
+        launch { scrim.animateTo(1f, Motion.sheetScrim()) }
+        launch { rise.animateTo(1f, Motion.sheetRise()) }
+    }
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .drawBehind { drawRect(colors.scrim, alpha = scrim.value) }
+                .pointerInput(Unit) { detectTapGestures { dismiss() } },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            modifier =
+                modifier
+                    .graphicsLayer {
+                        translationY = (1 - rise.value) * size.height
+                        alpha = scrim.value
+                    }.fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .clip(LockemShapes.sheet)
+                    .background(colors.background)
+                    .topEdge(colors.line)
+                    // Taps on the panel itself must not close it.
+                    .pointerInput(Unit) { detectTapGestures {} }
+                    .semantics {
+                        dismiss {
+                            dismiss()
+                            true
+                        }
+                    }.verticalScroll(rememberScrollState())
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                    ).padding(horizontal = 20.dp, vertical = 24.dp),
+            content = content,
+        )
+    }
+}
+
+/** The head of a sheet: an icon, a question and its explanation. */
+@Composable
+fun SheetHeader(
+    icon: LockemIcon,
+    title: String,
+    text: String,
+    modifier: Modifier = Modifier,
+    warning: Boolean = false,
+) {
+    Column(modifier.fillMaxWidth()) {
+        RoundIcon(
+            icon = icon,
+            modifier = Modifier.padding(bottom = 12.dp),
+            iconSize = if (icon === LockemIcons.Close) 24.dp else 26.dp,
+            strokeWidth = if (icon === LockemIcons.Close) 2.2f else 1.8f,
+            warning = warning,
+        )
+        ScreenTitle(title, style = LockemType.sheetTitle)
+        LockemText(text, Modifier.padding(top = 6.dp), color = LockemTheme.colors.muted)
+    }
+}

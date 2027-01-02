@@ -207,6 +207,42 @@ jobs:
           name: kotlin-reports
           path: '*/build/reports/'
 
+  # Draws every gallery page without an emulator and compares it with the accepted picture.
+  # On a difference the artifact has the new picture (_actual) and both side by side (_compare).
+  screens:
+    needs: plan
+    if: needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: gradle-screens-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
+          restore-keys: gradle-screens-
+      - name: Tests of navigation and motion numbers
+        run: ./gradlew :app:testGithubDevUnitTest
+      - name: Screens, motion and spoken text
+        if: ${{ !cancelled() }}
+        run: ./gradlew :app:testGithubDevUnitTest -Plockem.screens=verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: screens
+          path: |
+            app/build/outputs/screens/
+            app/build/reports/tests/
+
   # Built once; every later job takes these APKs.
   build:
     needs: plan
@@ -309,6 +345,7 @@ jobs:
           detektGithubDev detektPlayDev detektGithubRelease detektPlayRelease
           :lint-rules:detektMain :lint-rules:detektTest
           :app:lintGithubDev :app:lintPlayDev :app:lintGithubRelease :app:lintPlayRelease :app:licensee
+          :app:testGithubDevUnitTest -Plockem.screens=record
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependency-checksums
@@ -502,6 +539,7 @@ jobs:
       - lint
       - daemon-test
       - kotlin
+      - screens
       - build
       - combo
       - e2e
