@@ -10,8 +10,9 @@ TOOL = "/data/local/tmp/lockem-e2e-keys"
 # Codes from linux/input-event-codes.h.
 VOLUME_DOWN, VOLUME_UP, POWER = 114, 115, 116
 NAMES = {VOLUME_DOWN: "volume down", VOLUME_UP: "volume up", POWER: "power"}
-# A gesture that came out further from its plan than this is useless: see context/e2e.md.
-TOLERANCE_MS = 20
+# How far any interval of a gesture may be from its plan. The recognizer splits intervals at 80, 300 and
+# 500 ms, and the gestures below stay at least 80 ms away from that, so 40 cannot change what they mean.
+TOLERANCE_MS = 40
 
 
 @dataclass(frozen=True)
@@ -82,11 +83,13 @@ def deviations(gesture, steps):
 
 
 def assert_same(gesture, steps, tolerance=TOLERANCE_MS):
-    """The same keys in the same order at the same moments."""
-    worst = max(deviations(gesture, steps), key=abs)
-    if abs(worst) > tolerance:
+    """The same keys in the same order, and the time between any two steps is right."""
+    off = deviations(gesture, steps)
+    worst = max(off) - min(off)
+    if worst > tolerance:
         raise AssertionError(
-            f"{worst:+.1f} ms off, allowed {tolerance}: expected {[str(s) for s in gesture]}, got {[str(s) for s in steps]}"
+            f"an interval is {worst:.1f} ms off, allowed {tolerance}: "
+            f"expected {[str(s) for s in gesture]}, got {[str(s) for s in steps]}"
         )
 
 

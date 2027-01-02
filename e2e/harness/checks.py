@@ -82,9 +82,12 @@ class Process:
 
 
 def processes(device, command):
-    """Live processes whose full command line is exactly this. A dead one that nobody collected is not live."""
+    """Live processes with exactly this command line: the path as it was started, and every argument.
+
+    A dead one that nobody collected is not live.
+    """
     found = []
-    for line in device.shell("ps", "-A", "-o", "PID,USER,S,ARGS").splitlines()[1:]:
+    for line in device.shell("ps", "-A", "-o", "PID,USER,S,CMDLINE").splitlines()[1:]:
         pid, user, status, *arguments = line.split(maxsplit=3)
         if arguments and arguments[0].strip() == command and status != "Z":
             found.append(Process(int(pid), user, command))

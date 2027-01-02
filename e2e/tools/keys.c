@@ -4,7 +4,7 @@
  * from the first event. The whole gesture is timed here, so delays of adb do not stretch it.
  * After the gesture comes an EV_MSC event with MARKER: Android and the daemon ignore it, and
  * whoever reads the device knows that everything before it has arrived.
- * The answer is "done MARKER TIME TIME ...": when each write returned, in microseconds of
+ * The answer is "done MARKER TIME TIME ...": when each event was written, in microseconds of
  * CLOCK_MONOTONIC. The device lives until stdin closes. */
 #include <errno.h>
 #include <fcntl.h>
@@ -111,8 +111,9 @@ int main(void) {
         long long start = now_us() + START_DELAY_US;
         for (int i = 0; i < count; i++) {
             sleep_until(start + steps[i].at);
-            emit(fd, EV_KEY, steps[i].code, steps[i].value);
+            /* Not after the write: it wakes Android, which may take this processor for a while. */
             written[i] = now_us();
+            emit(fd, EV_KEY, steps[i].code, steps[i].value);
         }
         emit(fd, EV_MSC, MSC_SERIAL, marker);
         printf("done %d", marker);

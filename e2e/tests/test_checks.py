@@ -2,7 +2,7 @@
 
 from harness import checks
 from harness.checks import App, eventually
-from harness.device import CommandFailed
+from harness.device import CommandFailed, wait_until
 from harness.scenario import ACCOUNT, ACCOUNT_TYPE, ADMIN, ADMIN_COMPONENT, PLAIN, Scenario
 
 STATES = (App.VISIBLE, App.HIDDEN, App.DISABLED, App.HIDDEN | App.DISABLED)
@@ -166,6 +166,8 @@ class AccountAndAdminTest(Scenario):
         with self.assertRaises(CommandFailed):
             self.make_device_owner()
         self.assertIsNone(checks.device_owner(self.device))
+        # Android takes the admin rights of the refused app back a moment later.
+        wait_until("no admin", lambda: not checks.is_admin(self.device, ADMIN_COMPONENT))
         self.command(ACCOUNT, "remove-account")
         self.device.shell("dpm", "set-device-owner", "--user", "0", ADMIN_COMPONENT)
         self.assertEqual(checks.device_owner(self.device), ADMIN_COMPONENT)

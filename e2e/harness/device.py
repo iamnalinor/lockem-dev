@@ -182,9 +182,15 @@ class Device:
             return False  # adb has no connection while Android starts
 
     def reboot(self):
-        """Restarts Android and returns when it is ready for use. Whatever ran in the background is gone."""
+        """Restarts Android as its own menu does, and returns when it is ready for use.
+
+        Not `adb reboot`: that one cuts Android off before it writes down which apps are disabled.
+        """
         previous_boot = self._boot_id()
-        self.adb("reboot")
+        try:
+            self.shell("svc", "power", "reboot")
+        except CommandFailed:
+            pass  # the connection breaks at some point, and the new boot is checked below
         wait_until("Android started again", lambda: self._started(previous_boot), timeout=300)
         self.wake_and_unlock()
 
@@ -197,7 +203,7 @@ class Device:
             "logcat.txt": lambda: self.adb("logcat", "-d", "-b", "all", binary=True),
             "activities.txt": lambda: self.adb("shell", "dumpsys", "activity", "activities", binary=True),
             "input.txt": lambda: self.adb("shell", "dumpsys", "input", binary=True),
-            "processes.txt": lambda: self.adb("shell", "ps", "-A", "-o", "PID,PPID,USER,S,ARGS", binary=True),
+            "processes.txt": lambda: self.adb("shell", "ps", "-A", "-o", "PID,PPID,USER,S,CMDLINE", binary=True),
         }
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
