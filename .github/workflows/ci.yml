@@ -335,6 +335,15 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # Without it Maven Central answers "too many requests". Gradle records cached files like downloaded ones.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: gradle-screens-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
+          restore-keys: gradle-screens-
       - name: Record the checksum of everything the other jobs resolve
         run: >
           ./gradlew --write-verification-metadata sha256 -Plockem.warningsAsErrors=false --continue
