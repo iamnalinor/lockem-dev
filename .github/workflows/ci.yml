@@ -479,6 +479,13 @@ jobs:
             -I daemon/src daemon/src/combo.c daemon/tests/test_combo.c \
             -o "$RUNNER_TEMP/test_combo_clang"
           "$RUNNER_TEMP/test_combo_clang" daemon/tests/combo_cases.txt
+      - name: The e2e harness reads gestures as combo.c does
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          gcc -std=c11 -Wall -Wextra -Wshadow -Wconversion -Werror -shared -fPIC \
+            -I daemon/src daemon/src/combo.c -o "$RUNNER_TEMP/libcombo.so"
+          python3 -B -W error e2e/combo_check.py "$RUNNER_TEMP/libcombo.so"
       - name: Fuzz text parser and feed (libFuzzer, ASan + UBSan)
         if: ${{ !cancelled() }}
         env:
