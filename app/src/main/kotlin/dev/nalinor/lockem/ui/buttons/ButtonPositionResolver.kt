@@ -81,14 +81,17 @@ class ButtonPositionResolver(
             ApproximateButtonLayout.fromSibling(sibling, readings, screenHeight)
         } else {
             when (val rule = catalog.resolveManufacturerRule(deviceInfo)) {
-                is ManufacturerRule.Known ->
+                is ManufacturerRule.Known -> {
                     ApproximateButtonLayout.fromProfile(rule.profile, readings, screenHeight)
+                }
 
-                is ManufacturerRule.Ambiguous ->
+                is ManufacturerRule.Ambiguous -> {
                     ButtonLayout.Neutral(NeutralReason.AMBIGUOUS_ORDER_OR_SIDE)
+                }
 
-                null ->
+                null -> {
                     ButtonLayout.Neutral(NeutralReason.UNKNOWN_DEVICE)
+                }
             }
         }
     }

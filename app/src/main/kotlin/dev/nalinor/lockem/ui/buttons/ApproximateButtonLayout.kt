@@ -141,40 +141,45 @@ internal object ApproximateButtonLayout {
         val coords = template.coordinates
         val volSpan = coords.volumeDownYPx - coords.volumeUpYPx
         return when {
-            readings.powerYPx != null ->
+            readings.powerYPx != null -> {
                 RawCoordinates(
                     powerY = readings.powerYPx,
                     volumeUpY = readings.volumeUpYPx ?: (readings.powerYPx + template.volUpDeltaFromPowerPx),
                     volumeDownY = readings.volumeDownYPx ?: (readings.powerYPx + template.volDownDeltaFromPowerPx),
                 )
+            }
 
-            readings.volumeUpYPx != null && readings.volumeDownYPx != null ->
+            readings.volumeUpYPx != null && readings.volumeDownYPx != null -> {
                 RawCoordinates(
                     powerY = readings.volumeUpYPx - template.volUpDeltaFromPowerPx,
                     volumeUpY = readings.volumeUpYPx,
                     volumeDownY = readings.volumeDownYPx,
                 )
+            }
 
-            readings.volumeUpYPx != null ->
+            readings.volumeUpYPx != null -> {
                 RawCoordinates(
                     powerY = readings.volumeUpYPx - template.volUpDeltaFromPowerPx,
                     volumeUpY = readings.volumeUpYPx,
                     volumeDownY = readings.volumeUpYPx + volSpan,
                 )
+            }
 
-            readings.volumeDownYPx != null ->
+            readings.volumeDownYPx != null -> {
                 RawCoordinates(
                     powerY = readings.volumeDownYPx - template.volDownDeltaFromPowerPx,
                     volumeUpY = readings.volumeDownYPx - volSpan,
                     volumeDownY = readings.volumeDownYPx,
                 )
+            }
 
-            else ->
+            else -> {
                 RawCoordinates(
                     powerY = coords.powerYPx,
                     volumeUpY = coords.volumeUpYPx,
                     volumeDownY = coords.volumeDownYPx,
                 )
+            }
         }
     }
 
@@ -243,13 +248,17 @@ internal object ApproximateButtonLayout {
         val volUp = readings.volumeUpYPx
         val volDown = readings.volumeDownYPx
         return when (order) {
-            ButtonOrder.POWER_ABOVE_VOLUME ->
+            ButtonOrder.POWER_ABOVE_VOLUME -> {
                 (volUp == null || power < volUp) && (volDown == null || power < volDown)
+            }
 
-            ButtonOrder.VOLUME_ABOVE_POWER ->
+            ButtonOrder.VOLUME_ABOVE_POWER -> {
                 (volUp == null || volUp < power) && (volDown == null || volDown < power)
+            }
 
-            ButtonOrder.SPLIT_SIDES -> true
+            ButtonOrder.SPLIT_SIDES -> {
+                true
+            }
         }
     }
 

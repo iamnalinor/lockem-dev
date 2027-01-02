@@ -125,19 +125,25 @@ internal object ManufacturerButtonRules {
         device: String,
     ): ManufacturerRule? =
         when {
-            matchesVendor(manufacturer, brand, "samsung") && matchesSamsungNote10(model, device) ->
+            matchesVendor(manufacturer, brand, "samsung") && matchesSamsungNote10(model, device) -> {
                 ManufacturerRule.Known(leftVolumeAbovePowerProfile)
+            }
 
-            matchesVendor(manufacturer, brand, "samsung") && matchesSamsungS10(model, device) ->
+            matchesVendor(manufacturer, brand, "samsung") && matchesSamsungS10(model, device) -> {
                 ManufacturerRule.Known(splitLeftVolumeRightPowerProfile)
+            }
 
-            matchesVendor(manufacturer, brand, "nothing") ->
+            matchesVendor(manufacturer, brand, "nothing") -> {
                 resolveNothingRule(model, device)
+            }
 
-            matchesVendor(manufacturer, brand, "oneplus") ->
+            matchesVendor(manufacturer, brand, "oneplus") -> {
                 resolveOnePlusRule(model)
+            }
 
-            else -> null
+            else -> {
+                null
+            }
         }
 
     private fun matchesSamsungNote10(
@@ -159,24 +165,32 @@ internal object ManufacturerButtonRules {
         device: String,
     ): ManufacturerRule =
         when {
-            model in NOTHING_SPLIT_MODELS || device in NOTHING_SPLIT_DEVICES ->
+            model in NOTHING_SPLIT_MODELS || device in NOTHING_SPLIT_DEVICES -> {
                 ManufacturerRule.Known(splitLeftVolumeRightPowerProfile)
+            }
 
-            model in NOTHING_RIGHT_MODELS || device in NOTHING_RIGHT_DEVICES ->
+            model in NOTHING_RIGHT_MODELS || device in NOTHING_RIGHT_DEVICES -> {
                 ManufacturerRule.Known(rightVolumeAbovePowerProfile)
+            }
 
-            else -> ManufacturerRule.Ambiguous(AMBIGUOUS_MANUFACTURERS.getValue("nothing"))
+            else -> {
+                ManufacturerRule.Ambiguous(AMBIGUOUS_MANUFACTURERS.getValue("nothing"))
+            }
         }
 
     private fun resolveOnePlusRule(model: String): ManufacturerRule =
         when {
-            ONEPLUS_SPLIT_MODEL_PREFIXES.any { model.startsWith(it) } ->
+            ONEPLUS_SPLIT_MODEL_PREFIXES.any { model.startsWith(it) } -> {
                 ManufacturerRule.Known(splitLeftVolumeRightPowerProfile)
+            }
 
-            ONEPLUS_RIGHT_MODEL_PREFIXES.any { model.startsWith(it) } ->
+            ONEPLUS_RIGHT_MODEL_PREFIXES.any { model.startsWith(it) } -> {
                 ManufacturerRule.Known(rightVolumeAbovePowerProfile)
+            }
 
-            else -> ManufacturerRule.Ambiguous(AMBIGUOUS_MANUFACTURERS.getValue("oneplus"))
+            else -> {
+                ManufacturerRule.Ambiguous(AMBIGUOUS_MANUFACTURERS.getValue("oneplus"))
+            }
         }
 
     private fun resolveGoogleRule(
@@ -196,12 +210,17 @@ internal object ManufacturerButtonRules {
     ): ManufacturerRule? {
         val ambiguousReason = AMBIGUOUS_MANUFACTURERS[manufacturer] ?: AMBIGUOUS_MANUFACTURERS[brand]
         return when {
-            ambiguousReason != null -> ManufacturerRule.Ambiguous(ambiguousReason)
+            ambiguousReason != null -> {
+                ManufacturerRule.Ambiguous(ambiguousReason)
+            }
 
-            manufacturer in STANDARD_RIGHT_VAP_MANUFACTURERS || brand in STANDARD_RIGHT_VAP_MANUFACTURERS ->
+            manufacturer in STANDARD_RIGHT_VAP_MANUFACTURERS || brand in STANDARD_RIGHT_VAP_MANUFACTURERS -> {
                 ManufacturerRule.Known(rightVolumeAbovePowerProfile)
+            }
 
-            else -> null
+            else -> {
+                null
+            }
         }
     }
 }
