@@ -159,14 +159,30 @@ detekt {
 
 licensee {
     allow("Apache-2.0")
+    allowUrl("https://www.bouncycastle.org/licence.html") {
+        because("Bouncy Castle has its own license, the same as MIT in meaning")
+    }
+    // With the version, so that an update makes someone read the license again.
+    allowDependency("com.github.MuntashirAkon", "libadb-android", "3.1.1") {
+        because("GPL-3.0-or-later or Apache-2.0, and Lockem takes Apache-2.0. The POM does not say it")
+    }
+    allowDependency("com.github.MuntashirAkon.spake2-java", "spake2-android", "2.2.1") {
+        because("LGPL-3.0. Its text, the GPL-3.0 and the link to the sources are in src/main/assets/licenses")
+    }
 }
 
 dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
+    implementation(libs.libadb)
+    // libadb takes Android's hidden TLS when this one is missing.
+    implementation(libs.conscrypt)
+    // Builds the certificate around the ADB key. libadb brings the same version.
+    implementation(libs.bouncy.castle)
 
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.coroutines.test)
     testRuntimeOnly(libs.junit.platform.launcher)
 
     detektPlugins(libs.compose.rules.detekt)
