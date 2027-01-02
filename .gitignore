@@ -24,3 +24,11 @@ dist/
 Thumbs.db
 .vscode/
 .idea/
+
+# Android app
+.gradle/
+.kotlin/
+build/
+local.properties
+e2e/out/
+__pycache__/

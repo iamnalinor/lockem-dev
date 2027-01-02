@@ -1,0 +1,99 @@
+import dev.detekt.gradle.extensions.FailOnSeverity
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.detekt)
+    alias(libs.plugins.licensee)
+}
+
+android {
+    namespace = "dev.nalinor.lockem"
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
+
+    defaultConfig {
+        applicationId = "dev.nalinor.lockem"
+        minSdk = 30
+        // The spec ships with 36: targeting 37 brings a local network permission prompt on Android 17.
+        //noinspection OldTargetApi
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+        // Phones and CI emulators. Nothing else gets the daemon.
+        //noinspection ChromeOsAbiSupport
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    buildTypes {
+        // Always testOnly (see src/dev), so Device Owner can be removed with adb.
+        create("dev") {
+            initWith(getByName("debug"))
+        }
+        release {
+            isMinifyEnabled = false
+        }
+    }
+
+    flavorDimensions += "store"
+    productFlavors {
+        // GitHub and F-Droid: Android knows the app as Quick Gestures.
+        create("github") {
+            dimension = "store"
+            applicationId = "com.quickgestures"
+        }
+        // Google Play keeps the base name and package.
+        create("play") {
+            dimension = "store"
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    lint {
+        warningsAsErrors = true
+        abortOnError = true
+        // These report releases made after the commit, so they would turn CI red with no change here.
+        disable += listOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable")
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType("debug")) { it.enable = false }
+}
+
+kotlin {
+    compilerOptions {
+        // CI's static analysis turns this off so that a compiler warning does not hide the linters.
+        // The build job keeps it on.
+        allWarningsAsErrors =
+            providers.gradleProperty("lockem.warningsAsErrors").map(String::toBoolean).orElse(true)
+    }
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    failOnSeverity = FailOnSeverity.Info
+    config.setFrom(rootProject.file("config/detekt.yml"))
+}
+
+licensee {
+    allow("Apache-2.0")
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.material3)
+    implementation(libs.activity.compose)
+
+    detektPlugins(libs.compose.rules.detekt)
+    detektPlugins(project(":lint-rules"))
+}

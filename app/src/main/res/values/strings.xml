@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The name in the launcher and on Lockem's own screens. -->
+    <string name="app_name" translatable="false">Lockem</string>
+    <!-- The name Android shows: in Settings, installers and system dialogs. -->
+    <string name="system_name" translatable="false">Lockem</string>
+</resources>
