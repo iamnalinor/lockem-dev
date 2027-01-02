@@ -23,6 +23,12 @@ enum class UnlockReason {
 /** Why Lockem gives up the right to hide apps. While it is set, nothing can be hidden. */
 enum class Leaving { RESET, MODE_CHANGE }
 
+/** Written before the first irreversible action. [verified] expires when the process dies. */
+data class RightsRelease(
+    val from: Mode?,
+    val verified: Boolean = false,
+)
+
 /**
  * One press of the keys seen by one daemon process. It stays the same when the daemon repeats it. Later
  * requests of the same daemon have a greater [sequence].
@@ -43,8 +49,8 @@ class Request(
      * - when the request is refused, after [id] is remembered;
      * - at once when [id] or a later request of the same daemon was answered before.
      *
-     * An unlock that cannot be written to disk runs it at the end instead, so that the daemon takes
-     * over if this process dies. When such an unlock is [LockReport.Pending], it does not run.
+     * An unsaved unlock runs it only after every app is back or a later write accepts the return.
+     * A repeat while pending or partial is still the same return, even after the turn changed.
      */
     val answer: suspend () -> Unit,
 )
@@ -135,6 +141,8 @@ data class LockStatus(
     val strays: Set<String> = emptySet(),
     /** Set by [LockEngine.leave]. Survives a restart, and only [LockEngine.stay] clears it. */
     val leaving: Leaving? = null,
+    /** Only [LockEngine.giveUpRights] can cross this boundary. Cancellation is then forbidden. */
+    val release: RightsRelease? = null,
     /** How the last lock or unlock ended, until the next one. Null before the first. */
     val lastReport: LockReport? = null,
 ) {

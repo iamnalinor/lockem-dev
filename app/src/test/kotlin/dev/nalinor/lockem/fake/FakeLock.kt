@@ -9,12 +9,14 @@ import dev.nalinor.lockem.core.LockReason
 import dev.nalinor.lockem.core.LockReport
 import dev.nalinor.lockem.core.LockState
 import dev.nalinor.lockem.core.LockStatus
+import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.core.OriginalValue
 import dev.nalinor.lockem.core.OriginalValues
 import dev.nalinor.lockem.core.Refusal
 import dev.nalinor.lockem.core.Request
 import dev.nalinor.lockem.core.RequestId
 import dev.nalinor.lockem.core.RestoreAt
+import dev.nalinor.lockem.core.RightsRelease
 import dev.nalinor.lockem.core.Settings
 import dev.nalinor.lockem.core.SettingsStore
 import dev.nalinor.lockem.core.SettingsUpdate
@@ -42,15 +44,18 @@ class FakeLockEngine(
     override var hasAccess = true
     override var diskWorks = true
     var hideSelf = true
+    var mode = Mode.LIGHT
     private val queue = Mutex()
-    private var onDisk = Saved(initial, answered = null)
-    private var answered: RequestId? = null
+    private var onDisk = Saved(initial, answered = emptyMap())
+    private var answered = emptyMap<String, Long>()
+    private val pending = mutableMapOf<RequestId, Request>()
     private var endsTrial = false
 
     override fun restart(onDisk: LockStatus?) {
-        if (onDisk != null) this.onDisk = Saved(onDisk, answered = null)
+        if (onDisk != null) this.onDisk = Saved(onDisk, answered = emptyMap())
         status.value = this.onDisk.status
         answered = this.onDisk.answered
+        pending.clear()
         endsTrial = false
     }
 
@@ -76,6 +81,7 @@ class FakeLockEngine(
         request: Request?,
     ): LockReport =
         queue.withLock {
+            if (request != null && request.id in pending) return@withLock resumeReturn(request)
             val refusal = staleness(request) ?: Refusal.NOT_NOW.takeIf { isNothingToReturn(reason) }
             if (refusal != null) refuse(refusal, request) else giveBack(reason, request)
         }
@@ -84,7 +90,7 @@ class FakeLockEngine(
         queue.withLock {
             when {
                 status.value.trial != null -> finishTrial()
-                status.value.state == LockState.UNLOCKING -> showAll(saved = true)
+                status.value.state == LockState.UNLOCKING -> resumeReturn()
                 status.value.state == LockState.LOCKING -> interrupted()
                 else -> LockReport.Completed
             }
@@ -98,13 +104,17 @@ class FakeLockEngine(
                 move(now.copy(state = state, held = now.held + findings.held))
             }
             val alone = findings.alone
-            val isNew = alone != null && !isAnswered(alone.request.id)
-            if (!isNew) alone?.request?.answer?.invoke()
+            if (alone != null) {
+                val request = alone.request
+                if (request.id in pending) return@withLock resumeReturn(request)
+                if (!isAnswered(request.id)) return@withLock giveBack(alone.reason, request)
+                request.answer()
+            }
             when {
-                isNew -> giveBack(alone.reason, alone.request)
                 endsTrial -> finishTrial()
-                status.value.state == LockState.UNLOCKING -> showAll(saved = true)
-                isAllInView() -> showAll(saved = true, report = status.value.lastReport)
+                status.value.state == LockState.UNLOCKING -> resumeReturn()
+                pending.isNotEmpty() -> resumeReturn()
+                isAllInView() -> giveBack(UnlockReason.COMBO, null, status.value.lastReport)
                 else -> LockReport.Completed
             }
         }
@@ -128,6 +138,7 @@ class FakeLockEngine(
     override suspend fun leave(purpose: Leaving): LockReport =
         queue.withLock {
             when {
+                status.value.release != null -> LockReport.Refused(Refusal.LEAVING)
                 !change(status.value.copy(leaving = purpose)) -> LockReport.Refused(Refusal.NOT_SAVED)
                 status.value.trial != null -> finishTrial()
                 status.value.isUnlocked -> LockReport.Completed
@@ -135,7 +146,13 @@ class FakeLockEngine(
             }
         }
 
-    override suspend fun stay(): Boolean = queue.withLock { change(status.value.copy(leaving = null)) }
+    override suspend fun stay(): Boolean =
+        queue.withLock {
+            val now = status.value
+            val release = now.release
+            val switched = now.leaving == Leaving.MODE_CHANGE && release?.verified == true && mode != release.from
+            hasAccess && (release == null || switched) && change(now.copy(leaving = null, release = null))
+        }
 
     override suspend fun giveUpRights(
         force: Boolean,
@@ -145,9 +162,16 @@ class FakeLockEngine(
             val now = status.value
             val forced = force && now.leaving == Leaving.RESET
             val allowed = now.leaving != null && (forced || !now.mustReturn)
-            if (!allowed || !step()) return@withLock false
-            if (now.mustReturn) move(LockStatus(turn = now.turn, paused = now.paused, leaving = now.leaving))
-            true
+            if (!allowed) return@withLock false
+            val release = RightsRelease(now.release?.from ?: mode)
+            if (!change(now.copy(release = release)) || !step()) return@withLock false
+            val result =
+                if (now.mustReturn) {
+                    LockStatus(turn = now.turn + 1, paused = now.paused, leaving = now.leaving)
+                } else {
+                    now
+                }
+            change(result.copy(release = release.copy(verified = true)))
         }
 
     private fun newcomers(now: LockStatus): Set<String> =
@@ -163,7 +187,7 @@ class FakeLockEngine(
         return when {
             now.leaving != null -> Refusal.LEAVING
             now.paused && now.trial == null -> Refusal.PAUSED
-            !canStart(now, reason) -> Refusal.NOT_NOW
+            pending.isNotEmpty() || !canStart(now, reason) -> Refusal.NOT_NOW
             !hasAccess -> Refusal.NO_ACCESS
             next.held.size > Settings.MAX_APPS -> Refusal.TOO_MANY
             else -> null
@@ -185,9 +209,10 @@ class FakeLockEngine(
         return now.isUnlocked && !returnsStrays && reason != UnlockReason.COMPUTER
     }
 
-    private fun isAnswered(id: RequestId): Boolean {
-        val last = answered ?: return false
-        return id.daemon == last.daemon && id.sequence <= last.sequence
+    private fun isAnswered(id: RequestId): Boolean = id.sequence <= (answered[id.daemon] ?: 0L)
+
+    private fun remember(id: RequestId) {
+        if (!isAnswered(id)) answered = answered + (id.daemon to id.sequence)
     }
 
     private fun staleness(request: Request?): Refusal? =
@@ -203,7 +228,7 @@ class FakeLockEngine(
         request: Request?,
     ): LockReport {
         if (request != null) {
-            if (!isAnswered(request.id)) answered = request.id
+            remember(request.id)
             save()
             request.answer()
         }
@@ -238,6 +263,7 @@ class FakeLockEngine(
     private suspend fun giveBack(
         reason: UnlockReason,
         request: Request?,
+        report: LockReport? = null,
     ): LockReport {
         val now = status.value
         val more =
@@ -254,22 +280,49 @@ class FakeLockEngine(
                 paused = now.paused || reason == UnlockReason.BOOT_KEY || reason == UnlockReason.COMPUTER,
                 selfHidden = false,
             )
-        val saved = move(next, request)
-        if (saved) request?.answer?.invoke()
-        val report = showAll(saved)
-        if (!saved && report !is LockReport.Pending) request?.answer?.invoke()
-        return report
+        status.value = next.copy(turn = next.turn + 1)
+        return resumeReturn(request, report)
+    }
+
+    private suspend fun resumeReturn(
+        request: Request? = null,
+        previous: LockReport? = null,
+    ): LockReport {
+        if (request != null) pending[request.id] = request
+        val now = status.value
+        if (now.state != LockState.UNLOCKING) {
+            status.value = now.copy(state = LockState.UNLOCKING, turn = now.turn + 1)
+        }
+        val saved = if (diskWorks) saveReturn() else pending.isEmpty() && onDisk.status == status.value
+        if (saved) answerPending()
+        val result = showAll(saved, previous)
+        if (!saved && result == LockReport.Completed) answerPending()
+        return result
+    }
+
+    private fun saveReturn(): Boolean {
+        pending.keys.forEach(::remember)
+        return save()
+    }
+
+    private suspend fun answerPending() {
+        for (request in pending.values) {
+            remember(request.id)
+            request.answer()
+        }
+        pending.clear()
     }
 
     /** With [report] the apps are already in view: this only confirms it and keeps the old report. */
     private fun showAll(
         saved: Boolean,
-        report: LockReport? = null,
+        report: LockReport?,
     ): LockReport {
         val now = status.value
         if (!hasAccess) {
             val pending = LockReport.Pending(saved)
-            change(now.copy(waitingForAccess = true, lastReport = pending))
+            status.value = now.copy(waitingForAccess = true, lastReport = pending)
+            save()
             return pending
         }
         val failed = failures.filter { (app, result) -> app in now.held && result != HideResult.Gone }
@@ -309,28 +362,27 @@ class FakeLockEngine(
         next: LockStatus,
         request: Request? = null,
     ): Boolean {
-        if (request != null) answered = request.id
+        if (request != null && diskWorks) remember(request.id)
         status.value = next.copy(turn = next.turn + 1)
         return save()
     }
 
     /** Everything except a new state. Nothing changes when it cannot be saved. */
     private fun change(next: LockStatus): Boolean {
-        val before = status.value
+        if (!diskWorks) return false
         status.value = next
-        val saved = save()
-        if (!saved && !next.waitingForAccess) status.value = before
-        return saved
+        return save()
     }
 
     private fun save(): Boolean {
-        if (diskWorks) onDisk = Saved(status.value, answered)
+        val now = status.value
+        if (diskWorks) onDisk = Saved(now.copy(release = now.release?.copy(verified = false)), answered)
         return diskWorks
     }
 
     private class Saved(
         val status: LockStatus,
-        val answered: RequestId?,
+        val answered: Map<String, Long>,
     )
 
     private val LockStatus.isUnlocked get() = state == LockState.UNLOCKED
@@ -352,8 +404,9 @@ class FakeSettingsStore(
         val new = change(old)
         val lock = lockStatus()
         val switches = old.mode != null && new.mode != old.mode
+        val released = lock.leaving == Leaving.MODE_CHANGE && lock.release?.verified == true
         return when {
-            switches && (lock.mustReturn || lock.leaving != Leaving.MODE_CHANGE) -> SettingsUpdate.MUST_LEAVE_FIRST
+            switches && (lock.mustReturn || !released) -> SettingsUpdate.MUST_LEAVE_FIRST
             lock.mustReturn && !new.apps.containsAll(old.apps) -> SettingsUpdate.MUST_RETURN_FIRST
             new.apps.size > Settings.MAX_APPS -> SettingsUpdate.TOO_MANY_APPS
             else -> save(new)

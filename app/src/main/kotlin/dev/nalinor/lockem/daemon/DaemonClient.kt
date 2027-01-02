@@ -182,7 +182,10 @@ interface DaemonClient {
         held: Set<String>,
     )
 
-    /** Chooses what the daemon listens to. Every trigger resets it to [ComboTarget.NONE]. */
+    /**
+     * Every trigger resets the target to [ComboTarget.NONE]. A [DaemonAbility.RETURN_ONLY] session
+     * starts disarmed and accepts only [ComboTarget.NONE] and [ComboTarget.UNLOCK].
+     */
     suspend fun arm(
         session: Long,
         turn: Long,

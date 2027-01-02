@@ -20,7 +20,8 @@ class AloneUnlock(
 /**
  * The only owner of the lock state. Calls run one at a time in the order they came, go on when the
  * caller is cancelled, and do not throw: a failure is a [LockReport]. [LockReport.Completed] is also
- * the answer when there was nothing to do.
+ * the answer when there was nothing to do. The main and rescue processes hold the same exclusive
+ * file lock throughout each operation, reloading durable state under it before making decisions.
  *
  * Only [lock] hides anything. Neither a restart, nor a new connection, nor the return of the access
  * goes on with hiding: apps may have been returned since, and not every return can be written down.
@@ -84,17 +85,23 @@ interface LockEngine {
     /**
      * Begins a reset or a change of mode: saves [LockStatus.leaving] and returns everything held. From
      * then on nothing can be hidden, also after a restart, until [stay]. Repeat it to try again. Refused
-     * only with [Refusal.NOT_SAVED]. [LockStatus.strays] are left alone: the person decides.
+     * with [Refusal.NOT_SAVED] on write failure or [Refusal.LEAVING] if already releasing rights.
+     * [LockStatus.strays] are left alone: the person decides.
      */
     suspend fun leave(purpose: Leaving): LockReport
 
-    /** Ends [leave]: the person changed their mind, or the new mode is saved. False if not saved. */
+    /**
+     * Cancels before [LockStatus.release] if the old access is intact. After that boundary only a
+     * verified switch to a different, saved and working mode can end [leave]. A reset must finish.
+     */
     suspend fun stay(): Boolean
 
     /**
      * The only place where Lockem loses the right to hide and return apps. [step] removes the daemon or
-     * Device Owner and returns true when it is done. It runs in the engine's queue, so nothing changes
-     * between the check and the step, and must not call the engine.
+     * Device Owner and verifies the result against Android, including on resumption. A false result
+     * does not imply the old access still works. The engine saves [LockStatus.release] before calling
+     * [step]. It holds the operation lock from the final check through [step], which must not call
+     * the engine. A failed write never authorizes the step. Repeating the step must be safe.
      *
      * Returns false without running [step] when [leave] was not called or [LockStatus.mustReturn].
      * [force] goes on in spite of [LockStatus.mustReturn], only for [Leaving.RESET], when the person

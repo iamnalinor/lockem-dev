@@ -75,6 +75,7 @@ class FakeDaemonClient :
     ) {
         lastSession += 1
         if (ability == DaemonAbility.FULL) config = configured
+        if (ability == DaemonAbility.RETURN_ONLY) armed = ComboTarget.NONE
         connection.value =
             DaemonConnection.Ready(
                 session = lastSession,
@@ -144,6 +145,9 @@ class FakeDaemonClient :
         target: ComboTarget,
     ) {
         if (ready?.session != session) return
+        if (ready?.ability == DaemonAbility.RETURN_ONLY && target != ComboTarget.UNLOCK && target != ComboTarget.NONE) {
+            return
+        }
         armedSession = session
         this.turn = turn
         armed = target
