@@ -14,25 +14,21 @@ import android.os.Vibrator
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
-import dev.nalinor.lockem.core.KeyChange
 import dev.nalinor.lockem.core.PersistentLockEngine
 import dev.nalinor.lockem.core.PhoneKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 
 /** System-bound only, after credential unlock. No window events, screenshots or view tree access. */
 class VolumeService : AccessibilityService() {
     private val scope = CoroutineScope(Dispatchers.Main.immediate)
     private val main = Handler(Looper.getMainLooper())
-    private var binding: Job? = null
-    private var input: VolumeInput? = null
+    private val bridge = VolumeBridge(scope, installed, ::schedule)
     private val interactive get() = getSystemService(PowerManager::class.java)?.isInteractive == true
     private val screenOff =
         object : BroadcastReceiver() {
@@ -40,76 +36,55 @@ class VolumeService : AccessibilityService() {
                 context: Context,
                 intent: Intent,
             ) {
-                onInterrupt()
+                bridge.onScreenOff()
             }
         }
     private val timeout =
         Runnable {
-            val current = input
-            if (interactive && current != null) scope.launch { current.recover(SystemClock.uptimeMillis()) }
+            bridge.onTimeout(SystemClock.uptimeMillis(), interactive)
         }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         val at = SystemClock.uptimeMillis()
         val boot = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
-        if (binding == null) registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
-        binding?.cancel()
-        binding =
-            scope.launch {
-                installed.collectLatest { current ->
-                    input = current ?: return@collectLatest
-                    try {
-                        current.connect(boot.toLong(), at)
-                        schedule(current)
-                        awaitCancellation()
-                    } finally {
-                        main.removeCallbacks(timeout)
-                        input = null
-                        current.disconnect()
-                    }
-                }
-            }
+        if (!bridge.isBound) registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        bridge.connected(boot.toLong(), at)
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        val current = input ?: return false
-        return when (event.keyCode) {
-            KeyEvent.KEYCODE_VOLUME_DOWN -> deliver(current, event, PhoneKey.VOLUME_DOWN)
-            KeyEvent.KEYCODE_VOLUME_UP -> deliver(current, event, PhoneKey.VOLUME_UP)
-            else -> false
+        val key =
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> PhoneKey.VOLUME_DOWN
+                KeyEvent.KEYCODE_VOLUME_UP -> PhoneKey.VOLUME_UP
+                else -> null
+            }
+        val action = event.action
+        return if (key != null && (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP)) {
+            bridge.onKey(
+                KeySignal(
+                    key = key,
+                    down = action == KeyEvent.ACTION_DOWN,
+                    repeatCount = event.repeatCount,
+                    eventTime = event.eventTime,
+                    canceled = event.isCanceled,
+                    interactive = interactive,
+                ),
+            )
+        } else {
+            false
         }
     }
 
-    private fun deliver(
-        current: VolumeInput,
-        event: KeyEvent,
-        key: PhoneKey,
-    ): Boolean {
-        current.refresh()
-        if (!interactive || event.isCanceled) {
-            onInterrupt()
-            return false
-        }
-        val grab = current.grabbing
-        if (event.repeatCount == 0 && (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)) {
-            val change = KeyChange(event.eventTime, key, event.action == KeyEvent.ACTION_DOWN)
-            if (current.volume(change) != null) scope.launch { current.performCombo() }
-            schedule(current)
-        }
-        return grab
-    }
-
-    private fun schedule(current: VolumeInput) {
+    private fun schedule(deadline: Long?) {
         main.removeCallbacks(timeout)
-        current.deadline?.let { main.postAtTime(timeout, it) }
+        deadline?.let { main.postAtTime(timeout, it) }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onInterrupt() {
-        main.removeCallbacks(timeout)
-        input?.interrupt()
+        bridge.onScreenOff()
     }
 
     override fun onUnbind(intent: Intent): Boolean {
@@ -124,9 +99,8 @@ class VolumeService : AccessibilityService() {
     }
 
     private fun detach() {
-        if (binding != null) unregisterReceiver(screenOff)
-        binding?.cancel()
-        binding = null
+        if (bridge.isBound) unregisterReceiver(screenOff)
+        bridge.detach()
     }
 
     companion object {
@@ -140,7 +114,13 @@ class VolumeService : AccessibilityService() {
         ): VolumeInput {
             val vibrator = context.applicationContext.getSystemService(Vibrator::class.java)
             val effect = VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
-            val input = VolumeInput(engine) { vibrator?.vibrate(effect) }
+            val input =
+                VolumeInput(
+                    engine = engine,
+                    appScope = scope + Dispatchers.Main.immediate,
+                    buzz = { vibrator?.vibrate(effect) },
+                    clock = SystemFeedClock,
+                )
             input.observer =
                 scope.launch(Dispatchers.Main.immediate) {
                     check(installed.compareAndSet(null, input))

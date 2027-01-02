@@ -6,8 +6,8 @@ import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.core.PersistentLockEngine
 import dev.nalinor.lockem.core.PhoneKey
 
-private const val START_MS = 6_000L
-private const val HOLD_MS = 3_000L
+internal const val BOOT_KEY_WINDOW_MS = 6_000L
+internal const val BOOT_KEY_HOLD_MS = 3_000L
 
 internal class BootWindow(
     private val opened: Long,
@@ -21,8 +21,8 @@ internal class BootWindow(
         if (!change.down) {
             // Key up and the timer can be queued together. Use the event time to settle the tie.
             if (deadline?.let { change.timeMs < it } == true) deadline = null
-        } else if (deadline == null && change.timeMs < opened + START_MS) {
-            deadline = maxOf(opened, change.timeMs) + HOLD_MS
+        } else if (deadline == null && change.timeMs < opened + BOOT_KEY_WINDOW_MS) {
+            deadline = maxOf(opened, change.timeMs) + BOOT_KEY_HOLD_MS
         }
     }
 

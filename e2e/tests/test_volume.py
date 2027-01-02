@@ -16,18 +16,23 @@ class VolumeTest(Scenario):
         self.device.install(self.config.test_apps[PLAIN].parents[2] / "volume-test.apk")
         self.addCleanup(self.device.uninstall, self.package + ".test")
 
-    def start_probe(self, scenario):
-        self.buttons = self.plug_in_keys()
-        component = f"{self.package}.test/{ACCESS}.VolumeProbe"
-        self.probe = self.device.background("am", "instrument", "-w", "-r", "-e", "scenario", scenario, component)
-        self.addCleanup(self.probe.close)
-        self.phase("enable")
+    def enable_service(self):
         service = f"{self.package}/{ACCESS}.VolumeService"
         for key, value in (("enabled_accessibility_services", service), ("accessibility_enabled", "1")):
             before = self.device.shell("settings", "get", "secure", key).strip()
             restore = ("delete", "secure", key) if before == "null" else ("put", "secure", key, before)
             self.addCleanup(self.device.shell, "settings", *restore)
             self.device.shell("settings", "put", "secure", key, value)
+        return service
+
+    def start_probe(self, scenario, *, enable=True):
+        self.buttons = self.plug_in_keys()
+        component = f"{self.package}.test/{ACCESS}.VolumeProbe"
+        self.probe = self.device.background("am", "instrument", "-w", "-r", "-e", "scenario", scenario, component)
+        self.addCleanup(self.probe.close)
+        if enable:
+            self.phase("enable")
+            self.enable_service()
         self.phase("bound")
 
     def phase(self, name):
@@ -52,6 +57,11 @@ class VolumeTest(Scenario):
         self.buttons.play(sequence(hold(VOLUME_DOWN, 2500), UP, gap=1000))
         self.verify()
 
+    def test_interrupt_does_not_cancel_hold(self):
+        self.start_probe("interrupt")
+        self.buttons.play(sequence(hold(VOLUME_DOWN, 3300), UP))
+        self.verify()
+
     def test_no_press_during_window(self):
         component = f"{self.package}.test/{ACCESS}.VolumeProbe"
         seed = self.device.shell("am", "instrument", "-w", "-r", "-e", "scenario", "seed", component)
@@ -59,6 +69,17 @@ class VolumeTest(Scenario):
         self.device.reboot()
         self.start_probe("idle")
         self.buttons.play(shift(UP, 9100))
+        self.verify()
+
+    def test_enabled_service_recovers_after_reboot(self):
+        component = f"{self.package}.test/{ACCESS}.VolumeProbe"
+        seed = self.device.shell("am", "instrument", "-w", "-r", "-e", "scenario", "seed", component)
+        self.assertIn("INSTRUMENTATION_CODE: -1", seed)
+        service = self.enable_service()
+        self.device.reboot()
+        self.assertIn(service, self.device.shell("settings", "get", "secure", "enabled_accessibility_services"))
+        self.start_probe("reboot", enable=False)
+        self.buttons.play(sequence(hold(VOLUME_DOWN, 3300), UP))
         self.verify()
 
     def test_only_screen_on_volume_without_a_daemon_reaches_the_engine(self):

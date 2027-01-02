@@ -19,9 +19,13 @@ import dev.nalinor.lockem.core.connected
 import dev.nalinor.lockem.daemon.ComboTarget
 import dev.nalinor.lockem.daemon.DaemonConnection
 import dev.nalinor.lockem.daemon.TriggerAction
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -44,7 +48,7 @@ class VolumeInputTest : LogOwner {
             rig.apps = setOf("app.a")
             rig.engine.lock(LockReason.BUTTON)
             rig.hasAccess = false
-            VolumeInput(rig.engine) { buzzes++ }.use { input ->
+            VolumeInput(rig.engine, this, { buzzes++ }, VirtualClock()).use { input ->
                 input.connect(3, 0)
                 repeat(2) { input.click(VOLUME_DOWN) }
                 assertEquals(TriggerAction.UNLOCK, input.click(VOLUME_DOWN))
@@ -64,7 +68,7 @@ class VolumeInputTest : LogOwner {
             rig.engine.lock(LockReason.BUTTON)
             rig.engine.setPaused(true)
             rig.engine.connected(rig.daemon.connection.value as DaemonConnection.Ready)
-            VolumeInput(rig.engine) { buzzes++ }.use { input ->
+            VolumeInput(rig.engine, this, { buzzes++ }, VirtualClock()).use { input ->
                 input.setFeed(KeyFeed.GRAB, mute = true)
                 assertNull(rig.daemon.trigger(TriggerAction.UNLOCK))
                 rig.daemon.disconnect()
@@ -82,7 +86,7 @@ class VolumeInputTest : LogOwner {
             rig.apps = setOf("app.a")
             rig.engine.lock(LockReason.BUTTON)
             rig.hasAccess = false
-            VolumeInput(rig.engine) { buzzes++ }.use { input ->
+            VolumeInput(rig.engine, this, { buzzes++ }, VirtualClock()).use { input ->
                 assertEquals(KeySource.NONE, input.source.value)
                 input.connect(1, 0)
                 assertEquals(KeySource.ACCESSIBILITY, input.source.value)
@@ -131,7 +135,7 @@ class VolumeInputTest : LogOwner {
     fun muteAndGrabOnlyReportVolumeAndDaemonEventsNeverFeedTheLocalRecognizer() =
         runBlocking {
             rig.hasAccess = false
-            VolumeInput(rig.engine) { buzzes++ }.use { input ->
+            VolumeInput(rig.engine, this, { buzzes++ }, VirtualClock()).use { input ->
                 input.connect(2, 0)
                 input.setFeed(KeyFeed.GRAB, mute = true)
                 val seen = mutableListOf<KeyChange>()
@@ -145,7 +149,7 @@ class VolumeInputTest : LogOwner {
                 input.daemonKey(power)
                 input.setFeed(KeyFeed.OFF, mute = false)
                 input.daemonKey(power.copy(down = false))
-                kotlinx.coroutines.yield()
+                yield()
                 job.cancel()
                 assertEquals(7, seen.size)
                 assertEquals(KeyChange(300, VOLUME_UP, true), seen.first())
@@ -155,20 +159,96 @@ class VolumeInputTest : LogOwner {
         }
 
     @Test
-    fun switchingToDaemonCancelsTheHoldAndARepeatedGreetingDoesNotReopenIt() =
+    fun switchingToDaemonResetsComboPrefixButKeepsRecoveryHold() =
         runBlocking {
+            rig.apps = setOf("app.a")
             rig.engine.lock(LockReason.BUTTON)
             rig.hasAccess = false
-            VolumeInput(rig.engine) { buzzes++ }.use { input ->
+            VolumeInput(rig.engine, this, { buzzes++ }, VirtualClock()).use { input ->
                 input.connect(1, 0)
+                assertNull(input.click(VOLUME_DOWN))
+                assertNull(input.click(VOLUME_DOWN))
                 input.volume(KeyChange(5_000, VOLUME_DOWN, true))
                 rig.hasAccess = true
                 input.refresh()
+                assertEquals(KeySource.DAEMON, input.source.value)
+                assertEquals(8_000L, input.deadline)
                 rig.hasAccess = false
                 input.refresh()
-                assertNull(input.recover(8_000))
-                assertFalse(rig.engine.status.value.paused)
-                assertEquals(0, buzzes)
+                // The combo prefix did not survive the source handoff.
+                assertNull(input.volume(KeyChange(5_500, VOLUME_UP, true)))
+                assertNull(input.volume(KeyChange(5_600, VOLUME_UP, false)))
+                assertEquals(LockReport.Pending(true), input.recover(8_000))
+                assertTrue(rig.engine.status.value.paused)
+                assertEquals(1, buzzes)
+                assertNull(input.recover(8_001))
+            }
+        }
+
+    @Test
+    fun daemonReadyBeforePressStillAllowsBootRecovery() =
+        runBlocking {
+            rig.apps = setOf("app.a")
+            rig.engine.lock(LockReason.BUTTON)
+            rig.hasAccess = false
+            VolumeInput(rig.engine, this, { buzzes++ }, VirtualClock()).use { input ->
+                input.connect(1, 0)
+                rig.hasAccess = true
+                input.refresh()
+                assertEquals(KeySource.DAEMON, input.source.value)
+                input.volume(KeyChange(5_000, VOLUME_DOWN, true))
+                assertEquals(8_000L, input.deadline)
+                assertEquals(LockReport.Completed, input.recover(8_000))
+                assertTrue(rig.engine.status.value.paused)
+                assertEquals(LockState.UNLOCKED, rig.engine.status.value.state)
+                assertEquals(1, buzzes)
+            }
+        }
+
+    @Test
+    fun grabAndMuteExpireAtFiveSecondsAndCanBeRenewed() =
+        runBlocking {
+            rig.apps = setOf("app.a")
+            rig.engine.lock(LockReason.BUTTON)
+            rig.hasAccess = false
+            val clock = VirtualClock()
+            VolumeInput(rig.engine, this, { buzzes++ }, clock).use { input ->
+                input.connect(10, 0)
+                input.setFeed(KeyFeed.GRAB, mute = true)
+                clock.advanceTo(4_999)
+                assertTrue(input.grabbing)
+                repeat(3) { assertNull(input.click(VOLUME_DOWN)) }
+                clock.advanceTo(5_000)
+                withTimeoutOrNull(1_000L) {
+                    while (input.grabbing) delay(10)
+                }
+                assertFalse(input.grabbing)
+                repeat(2) { assertNull(input.click(VOLUME_DOWN)) }
+                assertEquals(TriggerAction.UNLOCK, input.click(VOLUME_DOWN))
+                assertEquals(LockReport.Pending(true), input.performCombo())
+            }
+        }
+
+    @Test
+    fun renewingGrabExtendsTheLeaseAndDaemonMuteReArmsOnExpiry() =
+        runBlocking {
+            rig.apps = setOf("app.a")
+            rig.engine.lock(LockReason.BUTTON)
+            rig.engine.connected(rig.daemon.connection.value as DaemonConnection.Ready)
+            val clock = VirtualClock()
+            VolumeInput(rig.engine, this, { buzzes++ }, clock).use { input ->
+                input.setFeed(KeyFeed.GRAB, mute = true)
+                clock.advanceTo(2_000)
+                input.setFeed(KeyFeed.GRAB, mute = true)
+                clock.advanceTo(6_999)
+                assertEquals(KeyFeed.GRAB, rig.daemon.feed)
+                assertNull(rig.daemon.trigger(TriggerAction.UNLOCK))
+                clock.advanceTo(7_000)
+                withTimeoutOrNull(1_000L) {
+                    while (rig.daemon.feed != KeyFeed.OFF || rig.daemon.armed != ComboTarget.UNLOCK) delay(10)
+                }
+                assertEquals(KeyFeed.OFF, rig.daemon.feed)
+                assertEquals(TriggerAction.UNLOCK, rig.daemon.trigger(TriggerAction.UNLOCK)?.action)
             }
         }
 
@@ -196,5 +276,34 @@ class VolumeInputTest : LogOwner {
         volume(KeyChange(time, key, true))
         time += 300
         return volume(KeyChange(time - 200, key, false))
+    }
+
+    private class VirtualClock(
+        private var current: Long = 0L,
+    ) : FeedClock {
+        private val waiters = mutableListOf<Pair<Long, CompletableDeferred<Unit>>>()
+
+        override fun now(): Long = current
+
+        override suspend fun delay(ms: Long) {
+            val gate = CompletableDeferred<Unit>()
+            waiters += (current + ms) to gate
+            try {
+                gate.await()
+            } finally {
+                waiters.removeAll { it.second === gate }
+            }
+        }
+
+        suspend fun advanceTo(target: Long) {
+            current = target
+            while (true) {
+                val due = waiters.filter { it.first <= current }
+                if (due.isEmpty()) break
+                waiters.removeAll(due.toSet())
+                due.forEach { it.second.complete(Unit) }
+                yield()
+            }
+        }
     }
 }

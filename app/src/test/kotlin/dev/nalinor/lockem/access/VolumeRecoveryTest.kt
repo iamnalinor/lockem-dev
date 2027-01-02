@@ -27,6 +27,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 
 class VolumeRecoveryTest : LogOwner {
     @TempDir
@@ -40,7 +42,7 @@ class VolumeRecoveryTest : LogOwner {
             rig.apps = setOf("app.a")
             rig.engine.lock(LockReason.BUTTON)
             rig.hasAccess = false
-            VolumeInput(rig.engine) { error("Unexpected recovery") }.use { input ->
+            VolumeInput(rig.engine, this, { error("Unexpected recovery") }).use { input ->
                 for (attempt in 1..2) {
                     val acquired = CompletableDeferred<Unit>()
                     val release = CompletableDeferred<Unit>()
@@ -80,7 +82,22 @@ class VolumeRecoveryTest : LogOwner {
         assertTrue(window.due(8_001))
         val boundary = BootWindow(0)
         boundary.key(down(6_000))
-        assertFalse(boundary.due(9_000))
+        assertTrue(boundary.due(9_000))
+        val after = BootWindow(0)
+        after.key(down(6_001))
+        assertFalse(after.due(9_001))
+    }
+
+    @Test
+    fun timingConstantsMatchProtocolHeader() {
+        val path = listOf("daemon/src/protocol.h", "../daemon/src/protocol.h").map(Path::of).first(Files::exists)
+        val defined =
+            Regex("""^#define (\w+) (\d+)""", RegexOption.MULTILINE)
+                .findAll(Files.readString(path))
+                .associate { it.groupValues[1] to it.groupValues[2].toLong() }
+        assertEquals(defined["BOOT_KEY_WINDOW_MS"], BOOT_KEY_WINDOW_MS)
+        assertEquals(defined["BOOT_KEY_HOLD_MS"], BOOT_KEY_HOLD_MS)
+        assertEquals(defined["GRAB_LEASE_MS"], GRAB_LEASE_MS)
     }
 
     @Test
@@ -93,7 +110,7 @@ class VolumeRecoveryTest : LogOwner {
             assertTrue(StateFile(files, "settings").write(settings.encode()))
             rig.restart(LockStatus(state = LockState.LOCKED, heldByMode = mapOf(Mode.FULL to apps)))
             val feedback = mutableListOf<Set<String>>()
-            VolumeInput(rig.engine) { feedback += rig.hidden.toSet() }.use { input ->
+            VolumeInput(rig.engine, this, { feedback += rig.hidden.toSet() }).use { input ->
                 input.connect(7, 0)
                 input.volume(down(5_000))
                 assertNull(input.recover(7_999))
@@ -103,6 +120,40 @@ class VolumeRecoveryTest : LogOwner {
                 assertEquals(LockState.UNLOCKED, rig.engine.status.value.state)
                 assertTrue(rig.engine.status.value.paused)
             }
+        }
+
+    @Test
+    fun lostSettingsStillAllowsBootRecoveryWhileLocked() =
+        runBlocking {
+            rig.apps = setOf("app.a")
+            assertEquals(LockReport.Completed, rig.engine.lock(LockReason.BUTTON))
+            files.resolve("settings").delete()
+            files.resolve("settings.old").delete()
+            rig.restart()
+            assertNull(rig.engine.store.settings.value.mode)
+            assertEquals(LockState.LOCKED, rig.engine.status.value.state)
+            rig.hasAccess = false
+            var buzzes = 0
+            VolumeInput(rig.engine, this, { buzzes++ }).use { input ->
+                input.connect(55, 0)
+                input.volume(down(5_000))
+                assertEquals(LockReport.Pending(true), input.recover(8_000))
+                assertTrue(rig.engine.status.value.paused)
+                assertTrue(rig.engine.status.value.waitingForAccess)
+                assertEquals(1, buzzes)
+            }
+            reconnect()
+        }
+
+    @Test
+    fun failedBootMarkerWriteDoesNotBlockFutureLocks() =
+        runBlocking {
+            rig.apps = setOf("app.a")
+            rig.diskWorks = false
+            assertFalse(rig.engine.claimBoot(41))
+            rig.diskWorks = true
+            assertEquals(LockReport.Completed, rig.engine.lock(LockReason.BUTTON))
+            assertFalse(rig.engine.claimBoot(41))
         }
 
     @Test
@@ -181,7 +232,7 @@ class VolumeRecoveryTest : LogOwner {
         rig.hasAccess = false
         rig.diskWorks = diskWorks
         val feedback = mutableListOf<LockState>()
-        val input = VolumeInput(rig.engine) { feedback += rig.engine.status.value.state }
+        val input = VolumeInput(rig.engine, this, { feedback += rig.engine.status.value.state })
         input.use {
             it.connect(33, 100)
             it.volume(down(5_100))

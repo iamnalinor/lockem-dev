@@ -9,9 +9,9 @@ import dev.nalinor.lockem.core.LockState
 import dev.nalinor.lockem.core.PersistentLockEngine
 import dev.nalinor.lockem.core.PhoneKey
 import dev.nalinor.lockem.core.UnlockReason
-import dev.nalinor.lockem.core.muteCombos
 import dev.nalinor.lockem.daemon.ComboTarget
 import dev.nalinor.lockem.daemon.TriggerAction
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,25 +24,26 @@ private const val FEED_CAPACITY = 64
 /** All callbacks run on the main thread. The session owner remains the sole daemon event collector. */
 class VolumeInput internal constructor(
     private val engine: PersistentLockEngine,
+    internal val appScope: CoroutineScope,
     private val buzz: () -> Unit,
+    clock: FeedClock = MonotonicFeedClock,
 ) : KeyInput,
     Closeable {
     private val current = MutableStateFlow(KeySource.NONE)
     private val changes = MutableSharedFlow<KeyChange>(extraBufferCapacity = FEED_CAPACITY)
+    private val lease = FeedLease(engine, clock)
     override val source = current.asStateFlow()
     override val keys = changes.asSharedFlow()
     private val pair = ComboPair()
     private var bound = false
     private var closed = false
-    private var muted = false
-    private var feed = KeyFeed.OFF
     private var checking: BootWindow? = null
     private var window: BootWindow? = null
     private var armed: Arm? = null
     private var match: Match? = null
     private var busy = false
     internal var observer: Job? = null
-    internal val grabbing get() = feed == KeyFeed.GRAB && current.value == KeySource.ACCESSIBILITY
+    internal val grabbing get() = lease.feed == KeyFeed.GRAB && current.value == KeySource.ACCESSIBILITY
     internal val deadline get() = window?.deadline
 
     internal suspend fun connect(
@@ -83,7 +84,7 @@ class VolumeInput internal constructor(
             current.value = next
         }
         if (engine.now.state == LockState.UNLOCKED) window = null
-        val listen = next == KeySource.ACCESSIBILITY && !muted && !busy
+        val listen = next == KeySource.ACCESSIBILITY && !lease.muted && !busy
         val target = if (listen) engine.volumeTarget() else ComboTarget.NONE
         val arm = Arm(engine.now.turn, engine.settings.revision, target)
         if (armed != arm) {
@@ -102,25 +103,19 @@ class VolumeInput internal constructor(
         feed: KeyFeed,
         mute: Boolean,
     ) {
-        this.feed = feed
-        val changed = muted != mute
-        muted = mute
-        refresh()
-        if (changed && mute) engine.muteCombos(true)
-        engine.daemon.setFeed(feed)
-        if (changed && !mute) engine.muteCombos(false)
+        lease.set(feed, mute, ::refresh)
     }
 
     /** Forward only DaemonEvent.Key here. A daemon key is already recognised at its source. */
     fun daemonKey(change: KeyChange) {
         refresh()
-        if (current.value == KeySource.DAEMON && feed != KeyFeed.OFF) changes.tryEmit(change)
+        if (current.value == KeySource.DAEMON && lease.feed != KeyFeed.OFF) changes.tryEmit(change)
     }
 
     internal fun volume(change: KeyChange): TriggerAction? {
         refresh()
         if (current.value != KeySource.ACCESSIBILITY || change.key == PhoneKey.POWER) return null
-        if (feed != KeyFeed.OFF) changes.tryEmit(change)
+        if (lease.feed != KeyFeed.OFF) changes.tryEmit(change)
         (window ?: checking)?.key(change)
         return pair.feed(change)?.also { action ->
             match = Match(action, checkNotNull(armed).turn)
@@ -150,6 +145,7 @@ class VolumeInput internal constructor(
 
     override fun close() {
         closed = true
+        lease.close()
         current.value = KeySource.NONE
         checking = null
         window = null
