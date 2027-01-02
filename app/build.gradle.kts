@@ -51,6 +51,9 @@ android {
         }
     }
 
+    // AGP 9 creates unit test tasks only for testBuildType; `debug` is disabled below.
+    testBuildType = "dev"
+
     flavorDimensions += "store"
     productFlavors {
         // GitHub and F-Droid: Android knows the app as Quick Gestures.

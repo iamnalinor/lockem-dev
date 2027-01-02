@@ -65,10 +65,12 @@ data class LayoutProfile(
                 require(sides.power == sides.volume) { "POWER_ABOVE_VOLUME requires matching sides." }
                 require(powerRatio < volumeUpRatio) { "Power must sit above volume up." }
             }
+
             ButtonOrder.VOLUME_ABOVE_POWER -> {
                 require(sides.power == sides.volume) { "VOLUME_ABOVE_POWER requires matching sides." }
                 require(volumeDownRatio < powerRatio) { "Volume down must sit above power." }
             }
+
             ButtonOrder.SPLIT_SIDES -> {
                 require(sides.power != sides.volume) { "SPLIT_SIDES requires opposite sides." }
             }
