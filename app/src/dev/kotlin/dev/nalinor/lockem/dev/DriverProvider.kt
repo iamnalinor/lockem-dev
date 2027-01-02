@@ -12,6 +12,9 @@ import dev.nalinor.lockem.core.AutoLock
 import dev.nalinor.lockem.core.ComboText
 import dev.nalinor.lockem.core.EventLog
 import dev.nalinor.lockem.core.KeyFeed
+import dev.nalinor.lockem.core.LogEvent
+import dev.nalinor.lockem.core.LogLevel
+import dev.nalinor.lockem.core.LogPart
 import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.daemon.ComboTarget
 import dev.nalinor.lockem.daemon.DaemonConfig
@@ -40,7 +43,17 @@ import java.util.concurrent.CopyOnWriteArrayList
 class DriverProvider : ContentProvider() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val events = CopyOnWriteArrayList<String>()
-    private val log = EventLog { _, _, event, code -> events += "log $event $code" }
+    private val log =
+        object : EventLog {
+            override fun write(
+                level: LogLevel,
+                part: LogPart,
+                event: LogEvent,
+                code: Int?,
+            ) {
+                events += "log $event $code"
+            }
+        }
     private val client = SocketDaemonClient(VERSION, { mode }, log, scope)
     private val saved: SharedPreferences by lazy {
         requireNotNull(context).getSharedPreferences("driver", Context.MODE_PRIVATE)

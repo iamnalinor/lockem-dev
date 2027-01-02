@@ -42,7 +42,7 @@ enum class LogEvent {
  * There is no place for a text, so app names, combos and Android's answers cannot get in. Classes
  * that carry them hide them in `toString`, but objects are not logged at all.
  */
-fun interface EventLog {
+interface EventLog {
     /** [code] is a number such as errno, an exit code or a count. Does not block and does not throw. */
     fun write(
         level: LogLevel,
