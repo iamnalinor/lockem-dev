@@ -114,19 +114,11 @@ private class LockBatch(
                     else -> hider.hide(app)
                 }
             failures.remove(app)
-            when (result) {
-                HideResult.Done -> {
-                    Unit
-                }
-
-                HideResult.Gone -> {
-                    gone += app
-                    engine.store.forgetGone(app)
-                }
-
-                else -> {
-                    failures[app] = result
-                }
+            if (result == HideResult.Gone) {
+                gone += app
+                engine.store.forgetGone(app)
+            } else if (result != HideResult.Done) {
+                failures[app] = result
             }
             stopped = stopped || result == HideResult.NoAccess || (result == HideResult.Unknown && mode != Mode.FULL)
         }
