@@ -56,6 +56,10 @@ data class LockStatus(
 interface LockEngine {
     val status: StateFlow<LockStatus>
 
+    /**
+     * When the apps are already hidden but Lockem is in view, [LockReason.COMBO] hides Lockem and
+     * whatever came back in the meantime. Any other reason is refused with [Refusal.NOT_NOW].
+     */
     suspend fun lock(reason: LockReason): LockReport
 
     /** Returns at once with [LockStatus.waitingForAccess] set when the access is missing. */

@@ -32,14 +32,14 @@
 
 /* App to daemon. The app answers the greeting with its own frozen `hello <protocol> <version
    code>`, then config and arm. */
-#define MSG_CONFIG "config" /* config <revision> <lock combo> <unlock combo> <vibrate 0|1> <auto>  \
-                             */
-#define MSG_ARM "arm"       /* frozen: arm <none|lock|unlock> */
-#define MSG_ACK "ack"       /* frozen: ack <sequence>, or ack 0 for alone */
-#define MSG_HIDE "hide"     /* hide <id> <package> */
-#define MSG_SHOW "show"     /* frozen: show <id> <package> */
-#define MSG_DO "do"         /* do <id> <action>: a fixed list, filled in by step 16 */
-#define MSG_FEED "feed"     /* feed <off|watch|grab>: grab is repeated to keep it */
+/* config <revision> <lock combo> <unlock combo> <vibrate 0|1> <auto> */
+#define MSG_CONFIG "config"
+#define MSG_ARM "arm"   /* frozen: arm <none|lock|unlock|both> */
+#define MSG_ACK "ack"   /* frozen: ack <sequence>, or ack 0 for alone */
+#define MSG_HIDE "hide" /* hide <id> <package> */
+#define MSG_SHOW "show" /* frozen: show <id> <package> */
+#define MSG_DO "do"     /* do <id> <action>: a fixed list, filled in by step 16 */
+#define MSG_FEED "feed" /* feed <off|watch|grab>: grab is repeated to keep it */
 
 /* Both ways, the last line of a session. */
 #define MSG_BYE "bye" /* frozen: bye <reason> */
@@ -55,6 +55,10 @@
 #define TARGET_NONE "none"
 #define TARGET_LOCK "lock"
 #define TARGET_UNLOCK "unlock"
+/* Apps are hidden and Lockem is in view. Two recognizers get the same keys. If both match at
+   once, the longer combo wins. If the combos are equal, this means unlock. Auto-lock works only
+   with TARGET_LOCK. */
+#define TARGET_BOTH "both"
 
 #define CAUSE_COMBO "combo"
 #define CAUSE_AUTO "auto"
@@ -81,11 +85,14 @@
 #define BYE_RESET_FORCE "reset-force"
 #define BYE_PROTOCOL "protocol" /* the other side broke the rules above */
 
+/* Every trigger resets the target to none until the app arms it again. An abandoned lock trigger
+   restores the target it came from. */
+
 /* Times in milliseconds. */
 #define HELLO_TIMEOUT_MS 5000
-#define ACK_TIMEOUT_MS 1000  /* then the session counts as dead and a courier is sent */
-#define ALONE_AFTER_MS 10000 /* without an ack since the trigger, the daemon returns apps itself   \
-                              */
+#define ACK_TIMEOUT_MS 1000 /* then the session counts as dead and a courier is sent */
+/* Without an ack since an unlock trigger, the daemon returns the apps itself. */
+#define ALONE_AFTER_MS 10000
 #define WRITE_TIMEOUT_MS 1000
 #define GRAB_RENEW_MS 2000 /* how often the app repeats `feed grab` */
 #define GRAB_LEASE_MS 5000 /* without a repeat the keys go back to Android */

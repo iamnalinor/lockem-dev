@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /** The keys a combo may use, with their Linux input codes. */
+@Suppress("MagicNumber")
 enum class PhoneKey(
     val code: Int,
 ) {

@@ -1,7 +1,7 @@
 package dev.nalinor.lockem.daemon
 
 import dev.nalinor.lockem.core.AutoLock
-import dev.nalinor.lockem.core.Combo
+import dev.nalinor.lockem.core.ComboText
 import dev.nalinor.lockem.core.KeyChange
 import dev.nalinor.lockem.core.KeyFeed
 import dev.nalinor.lockem.hide.HideResult
@@ -39,14 +39,24 @@ sealed interface DaemonConnection {
     ) : DaemonConnection
 }
 
-enum class ComboTarget { NONE, LOCK, UNLOCK }
+/** What the daemon listens to. */
+enum class ComboTarget {
+    NONE,
+    LOCK,
+    UNLOCK,
+
+    /** Apps are hidden and Lockem is in view. Equal combos count as [UNLOCK]. */
+    BOTH,
+}
+
+enum class TriggerAction { LOCK, UNLOCK }
 
 enum class TriggerCause { COMBO, AUTO, BOOT_KEY }
 
 sealed interface DaemonEvent {
     data class Trigger(
         val sequence: Long,
-        val target: ComboTarget,
+        val action: TriggerAction,
         val cause: TriggerCause,
     ) : DaemonEvent
 
@@ -57,8 +67,8 @@ sealed interface DaemonEvent {
 
 data class DaemonConfig(
     val revision: Long,
-    val lockCombo: Combo?,
-    val unlockCombo: Combo?,
+    val lockCombo: ComboText?,
+    val unlockCombo: ComboText?,
     val vibrate: Boolean,
     val autoLock: AutoLock,
 )
@@ -73,7 +83,7 @@ interface DaemonClient {
     /** Keeps [config] and sends it again to every daemon that connects. */
     suspend fun configure(config: DaemonConfig)
 
-    /** Chooses the only combo the daemon listens to. Every trigger resets it to none. */
+    /** Chooses what the daemon listens to. Every trigger resets it to [ComboTarget.NONE]. */
     suspend fun arm(target: ComboTarget)
 
     /** Call it once the new lock state is on disk. Without it the daemon acts alone. */
