@@ -108,6 +108,12 @@ class ProblemsTest(unittest.TestCase):
         )
         self.assertEqual(found, [])
 
+    def test_catalogue_permission_only_allowed_as_a_use(self):
+        permission = "android.permission.QUERY_ALL_PACKAGES"
+        self.assertEqual(self.check(xml=manifest(permission=permission)), [])
+        xml = manifest().replace("<application ", f'<permission android:name="{permission}" /><application ')
+        self.assertOneProblem(self.check(xml=xml), "unexpected permission")
+
     def test_release_must_not_be_test_only(self):
         found = self.check(build="release", xml=manifest(application='android:testOnly="true"'))
         self.assertOneProblem(found, "testOnly")
