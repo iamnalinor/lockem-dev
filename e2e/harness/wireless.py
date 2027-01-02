@@ -92,10 +92,16 @@ class Wireless:
     def _open_developer_options(self, row):
         self.close_settings()
         self._device.shell("settings", "put", "global", "development_settings_enabled", "1")
-        self._device.shell(
-            *("am", "start", "-W", "-a", "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"),
-            *("--es", ":settings:fragment_args_key", row),
+        # Settings switches its developer page on only when another of its pages opens after that.
+        self._device.shell("am", "start", "-a", "android.settings.DEVICE_INFO_SETTINGS")
+        page = "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"
+        wait_until(
+            "the developer page is switched on",
+            lambda: "com.android.settings/" in self._device.shell("cmd", "package", "resolve-activity", "--brief", "-a", page),
         )
+        self.close_settings()
+        # Without -W: it waits forever for a page that Settings replaces with another one.
+        self._device.shell("am", "start", "-a", page, "--es", ":settings:fragment_args_key", row)
 
     def _scroll_to(self, text):
         """The page scrolls by itself to the row it was opened for, so tap only what stands still."""
