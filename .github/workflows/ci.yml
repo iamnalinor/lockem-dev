@@ -333,7 +333,12 @@ jobs:
           detektGithubDev detektPlayDev detektGithubRelease detektPlayRelease
           :lint-rules:detektMain :lint-rules:detektTest
           :app:lintGithubDev :app:lintPlayDev :app:lintGithubRelease :app:lintPlayRelease :app:licensee
-          :app:testGithubDevUnitTest -Plockem.screens=record
+      # On its own, because the runner has no memory for both. One test class needs the same files as all.
+      - name: Add the checksums of the screen tests
+        run: |
+          ./gradlew --stop
+          ./gradlew --write-verification-metadata sha256 \
+            :app:testGithubDevUnitTest -Plockem.screens=record --tests '*SpokenTest*'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependency-checksums
