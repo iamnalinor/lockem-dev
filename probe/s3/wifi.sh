@@ -16,6 +16,8 @@ s settings put global development_settings_enabled 1
 dump(){ s rm -f /data/local/tmp/u.xml; s uiautomator dump /data/local/tmp/u.xml >/dev/null 2>&1 || true; s cat /data/local/tmp/u.xml >out/u.xml 2>/dev/null || true; }
 ui(){ python3 -I ui.py out/u.xml "$@"; }
 tap(){ local xy; dump; xy=$(ui tap "$1"); [[ -n $xy ]] && s input tap $xy; }
+# The page scrolls itself to the row, and its neighbour is the USB debugging switch: tap only once the row stands still.
+steady(){ local a= b=x; until [[ $a == "$b" ]]; do b=$a; dump; a=$(ui tap "$1"); done; [[ -n $a ]] && s input tap $a; }
 switches(){ echo "adb_enabled=$(s settings get global adb_enabled) adb_wifi_enabled=$(s settings get global adb_wifi_enabled) tls_server=$(s getprop persist.adb.tls_server.enable) tls_port=$(s getprop service.adb.tls.port)"; }
 connected(){ s cmd wifi status | grep -q 'Wifi is connected'; }
 ports(){ echo "adbd listens on: $(s cat /proc/net/tcp /proc/net/tcp6 | awk '$4=="0A" && ($8==2000 || $8==0){print $2}' | sed 's/.*://' | while read -r h; do printf '%d ' $((16#$h)); done)"; }
@@ -50,7 +52,7 @@ pairing(){
   s am force-stop com.android.settings
   s am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless | grep -E 'Status|Activity|Error'
   local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    if tap 'Wireless debugging'; then break; fi
+    if steady 'Wireless debugging'; then break; fi
     s input swipe 160 500 160 200 300
   done
   await 30 pairrow || { dump; ui text; s dumpsys window | grep mCurrentFocus; s logcat -d -b crash | tail -25; return 1; }
