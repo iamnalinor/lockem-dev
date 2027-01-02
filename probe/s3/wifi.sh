@@ -69,7 +69,8 @@ bcast(){ serial=$((serial+1)); local b; b=$(lab | wc -l); s am broadcast -f 0x20
 pairing && { echo "dialog shows a six-digit code and $ADDR"
   echo '-- control: wrong code'; bcast "adb,pair,$(printf %06d $(( (10#$CODE + 1) % 1000000 )))"
   dump; ui text; }
-pairing && { echo "second dialog at $ADDR"; bcast "adb,pair,$CODE"; dump; ui text; }
+echo '-- right code in the same dialog'; bcast "adb,pair,$CODE"; dump; ui text
+lab | grep -q 'adb: pair=true' || pairing && ! lab | grep -q 'adb: pair=true' && { echo "second dialog at $ADDR"; bcast "adb,pair,$CODE"; dump; ui text; }
 
 title 'connect and run a command'
 W=60 op app adb,connect
