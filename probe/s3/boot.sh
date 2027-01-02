@@ -12,6 +12,8 @@ echo no | "$sdk/avdmanager" create avd -n lab -k "$pkg" >avd.log 2>&1 || { tail 
 export ANDROID_SERIAL=emulator-5582
 # The emulator hands the image the host's public key at start, so the key has to exist by then.
 adb start-server 2>/dev/null; until [[ -s ~/.android/adbkey.pub ]]; do [[ -s ~/.android/adbkey ]] || adb keygen ~/.android/adbkey; adb pubkey ~/.android/adbkey >~/.android/adbkey.pub; done
+# Android writes every key it accepts with a newline, "adb pubkey" does not, and Android 11 to 12L append to that file.
+[[ -z $(tail -c 1 ~/.android/adbkey.pub) ]] || echo >>~/.android/adbkey.pub
 launch(){ "$ANDROID_HOME/emulator/emulator" @lab -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -memory 3072 -port 5582 "$@" >>boot.log 2>&1 & pid=$!; }
 launch
 trap 'kill "$pid" 2>/dev/null || true' EXIT

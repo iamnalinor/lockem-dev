@@ -88,7 +88,7 @@ public class Adb extends AbsAdbConnectionManager {
    boolean ok=get().connect(a.getAddress().getHostAddress(),a.getPort());
    log("connect="+ok+" connected="+get().isConnected());
    return get().isConnected();
-  }catch(Exception e){log("connect failed "+e);return false;}
+  }catch(Exception e){log("connect failed "+e+" at "+(e.getStackTrace().length>0?e.getStackTrace()[0]:"?")+" cause="+e.getCause());return false;}
  }
  static String ping(){
   try(Socket s=new Socket()){

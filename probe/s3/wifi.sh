@@ -18,6 +18,7 @@ ui(){ python3 -I ui.py out/u.xml "$@"; }
 tap(){ local xy; dump; xy=$(ui tap "$1"); [[ -n $xy ]] && s input tap $xy; }
 switches(){ echo "adb_enabled=$(s settings get global adb_enabled) adb_wifi_enabled=$(s settings get global adb_wifi_enabled) tls_server=$(s getprop persist.adb.tls_server.enable) tls_port=$(s getprop service.adb.tls.port)"; }
 connected(){ s cmd wifi status | grep -q 'Wifi is connected'; }
+ports(){ echo "adbd listens on: $(s cat /proc/net/tcp /proc/net/tcp6 | awk '$4=="0A" && ($8==2000 || $8==0){print $2}' | sed 's/.*://' | while read -r h; do printf '%d ' $((16#$h)); done)"; }
 notes(){ s dumpsys notification --noredact | grep -iE 'NotificationRecord.*pkg=android|android.title=' | grep -iE 'debug|adb' || echo '  no debugging notification'; }
 allow(){ # accepts "Always allow on this network"
   await 20 offered || { echo 'no network dialog'; ui text; return 0; }
@@ -67,7 +68,8 @@ title 'connect and run a command'
 W=60 op app adb,connect
 if ! lab | grep 'adb: connect result' | tail -1 | grep -q true; then
   echo '-- refused after a good pairing: same again with a second key, which the first one leaves on a line of its own'
-  op app adb,newkey; W=40 op app adb,connect
+  op app adb,newkey; s am force-stop probe.app  # libadb keeps the first key's SSLContext in a static field
+  W=40 op app adb,connect
   pairing && { echo "third dialog at $ADDR"; bcast "adb,pair,$CODE"; }
   W=60 op app adb,connect
 fi
@@ -92,8 +94,8 @@ W=50 op app adb,dev0
 title 'Wi-Fi lost, USB debugging on'
 ( sleep 4; s svc wifi disable ) & W=40 op app adb,state,20; switches
 s svc wifi enable; await 40 connected; sleep 1; switches
-echo '-- after the network is back, nothing touched'; W=30 op app adb,state,8; W=40 op app adb,connect; op app adb,close
-s settings put global adb_wifi_enabled 1; echo '-- after switching it on again'; W=40 op app adb,connect; op app adb,close; switches
+echo '-- after the network is back, nothing touched'; W=30 op app adb,state,8; ports; W=40 op app adb,connect; op app adb,close
+s settings put global adb_wifi_enabled 1; echo '-- after switching it on again'; ports; W=40 op app adb,connect; op app adb,close; switches; ports; W=40 op app adb,connect; op app adb,close
 title 'control: both switches off'
 W=70 op app adb,both0; timeout 60 adb wait-for-device; switches
 echo '-- framework log'; s logcat -d -s AdbService:D AdbDebuggingManager:D | grep -iE 'setAdbEnabled|wifi|disconnect|network' | grep -v 'socket disconnected' | tail -40
