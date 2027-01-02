@@ -13,14 +13,18 @@ connected(){ s cmd wifi status | grep -q 'Wifi is connected'; }
 notes(){ s dumpsys notification --noredact | grep -iE 'NotificationRecord.*pkg=android|android.title=' | grep -iE 'debug|adb' || echo '  no debugging notification'; }
 allow(){ # accepts "Always allow on this network"
   await 20 offered || { echo 'no network dialog'; ui text; return 0; }
-  ui text; local c; c=$(ui check); [[ -n $c ]] && s input tap $c; await 10 tap 'Allow'; }
+  ui text
+  # The dialog may still be sliding in: act only on a layout that stopped moving.
+  local c= p=x; until [[ $c == "$p" ]]; do p=$c; dump; c=$(ui check); done
+  [[ -n $c ]] && s input tap $c; dump; echo "box still unchecked: $(ui check)"
+  await 10 tap 'Allow' || { ui text; s dumpsys window | grep mCurrentFocus; }; }
 offered(){ dump; [[ -n $(ui tap Allow) ]]; }
 tls(){ local p; p=$(s getprop service.adb.tls.port); [[ -n $p && $p != 0 && $p != -1 ]]; }
 
 title 'wireless debugging on'
 s svc wifi enable; await 40 connected; s cmd wifi status | grep -oE 'SSID: [^,]*' | head -1
 switches; s settings put global adb_wifi_enabled 1; allow
-await 5 tls || true; switches
+sleep 1; switches
 s getprop | grep -iE 'adb|mdns' || true
 
 title 'control: connect before pairing'
@@ -28,6 +32,7 @@ W=60 op app adb,connect
 
 title 'pairing dialog'
 pairing(){
+  s am start -W -a android.settings.SETTINGS >/dev/null; sleep 2  # opening Settings is what enables its developer page
   s am force-stop com.android.settings
   s am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless | grep -E 'Status|Activity|Error'
   local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
@@ -66,7 +71,7 @@ W=70 op app adb,wifi0; switches
 W=50 op app adb,dev0
 title 'Wi-Fi lost, USB debugging on'
 ( sleep 4; s svc wifi disable ) & W=40 op app adb,state,20; switches
-s svc wifi enable; await 40 connected; await 5 tls || true; switches
+s svc wifi enable; await 40 connected; sleep 1; switches
 echo '-- after the network is back, nothing touched'; W=30 op app adb,state,8; W=40 op app adb,connect; op app adb,close
 s settings put global adb_wifi_enabled 1; echo '-- after switching it on again'; W=40 op app adb,connect; op app adb,close; switches
 title 'control: both switches off'

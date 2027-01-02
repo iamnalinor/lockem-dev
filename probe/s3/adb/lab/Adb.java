@@ -104,7 +104,7 @@ public class Adb extends AbsAdbConnectionManager {
   String p=ping();
   if(p.startsWith("alive"))return;
   if(!connect())return;
-  try{log("start daemon: "+sh(ctx.getApplicationInfo().nativeLibraryDir+"/liblabd.so beat "+PORT));}catch(Exception e){log("start failed "+e);}
+  try{log("start daemon: "+sh(ctx.getApplicationInfo().nativeLibraryDir+"/liblabd.so beat "+PORT+" ready"));}catch(Exception e){log("start failed "+e);}
  }
  static void bye(){try{get().disconnect();log("disconnected");}catch(Exception e){log("disconnect "+e);}}
  /** Samples the daemon and the switches for a fixed window and logs every change. */
@@ -131,14 +131,14 @@ public class Adb extends AbsAdbConnectionManager {
    case "burst":{
     if(!connect())break;
     long t=System.nanoTime();
-    String r=sh(ctx.getApplicationInfo().nativeLibraryDir+"/liblabd.so beat "+PORT);
+    String r=sh(ctx.getApplicationInfo().nativeLibraryDir+"/liblabd.so beat "+PORT+" ready");
     bye();
     log("burst "+r+" start+disconnect ms="+(System.nanoTime()-t)/1000000);
     watch("burst",10);break;}
    case "race":{
     if(!connect())break;
     String lib=ctx.getApplicationInfo().nativeLibraryDir+"/liblabd.so";
-    log("terminal: "+sh("tty; ps -o PID,PPID,SID,TTY,ARGS -p $$"));
+    log("terminal: "+sh("tty; ps -o PID,PPID,PGID,TTY,ARGS -p $$"));
     for(String m:new String[]{"","late","ready"}){
      int alive=0;
      for(int i=0;i<10;i++){
