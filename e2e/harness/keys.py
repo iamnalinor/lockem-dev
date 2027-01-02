@@ -98,27 +98,99 @@ def assert_same(gesture, steps, tolerance=TOLERANCE_MS):
         )
 
 
-def _presses(steps):
-    """Pairs of times, in the order of pressing."""
-    found, open_keys = [], {}
-    for step in steps:
-        if step.down:
-            open_keys[step.key] = len(found)
-            found.append([step.at, None])
+def _normalize_cluster(raw):
+    """Mirrors normalize_cluster in daemon/src/combo.c."""
+    # Each raw entry is [key, down_ms, up_ms, down_seq, up_seq].
+    units = []
+
+    def find_enclosing(raw_idx):
+        up_seq = raw[raw_idx][4]
+        for index in range(len(units) - 1, -1, -1):
+            first, second = units[index][0], units[index][1]
+            if up_seq < raw[first][4]:
+                return index
+            if second is not None and up_seq < raw[second][4]:
+                return index
+        return -1
+
+    i = 0
+    while i < len(raw):
+        parent = find_enclosing(i)
+        can_pair = False
+        if i + 1 < len(raw):
+            nxt = i + 1
+            if (
+                find_enclosing(nxt) == parent
+                and raw[nxt][3] < raw[i][4]
+                and max(0, raw[nxt][1] - raw[i][1]) <= TOGETHER_DOWN_MS
+                and abs(raw[nxt][2] - raw[i][2]) <= TOGETHER_UP_MS
+            ):
+                can_pair = True
+        if can_pair:
+            nxt = i + 1
+            ascending = raw[i][0] < raw[nxt][0]
+            units.append([i, nxt, i if ascending else nxt, nxt if ascending else i, parent, False, None])
+            i += 2
         else:
-            found[open_keys.pop(step.key)][1] = step.at
-    return found
+            units.append([i, None, i, None, parent, False, None])
+            i += 1
+
+    for unit in units:
+        if unit[4] >= 0:
+            units[unit[4]][5] = True
+
+    for unit in units:
+        first, second = unit[0], unit[1]
+        duration = max(0, raw[first][2] - raw[first][1])
+        if second is not None:
+            duration = max(duration, max(0, raw[second][2] - raw[second][1]))
+        unit[6] = "hold" if (unit[5] or duration >= HOLD_MS) else "click"
+
+    out = []
+
+    def emit(unit_index, depth):
+        _, _, canon_first, canon_second, _, _, kind = units[unit_index]
+        out.append((raw[canon_first][0], kind, depth, False))
+        if canon_second is not None:
+            out.append((raw[canon_second][0], kind, depth, True))
+        for child in range(unit_index + 1, len(units)):
+            if units[child][4] == unit_index:
+                emit(child, depth + 1)
+
+    for index in range(len(units)):
+        if units[index][4] < 0:
+            emit(index, 0)
+    return tuple(out)
 
 
 def meaning(steps):
-    """Everything the recognizer looks at, so equal meanings are the same combo for it."""
-    presses = _presses(steps)
-    facts = [("hold", up - down >= HOLD_MS) for down, up in presses]
-    for (down, up), (next_down, next_up) in zip(presses, presses[1:]):
-        if next_down < up:
-            facts.append(("together", next_down - down <= TOGETHER_DOWN_MS, abs(next_up - up) <= TOGETHER_UP_MS))
+    """Everything the recognizer looks at, so equal meanings are the same combo for it.
+
+    Matches cluster boundaries, pairing, nesting, hold duration, and pause resets in daemon/src/combo.c.
+    """
+    facts = []
+    active = {}
+    raw = []
+    seq = 0
+    last_release = None
+    for step in steps:
+        if step.down:
+            if not active:
+                if last_release is not None:
+                    facts.append(("pause", max(0, step.at - last_release) > PAUSE_MS))
+                raw = []
+                seq = 0
+            active[step.key] = len(raw)
+            raw.append([step.key, step.at, None, seq, None])
+            seq += 1
         else:
-            facts.append(("pause", next_down - up > PAUSE_MS))
+            raw_idx = active.pop(step.key)
+            raw[raw_idx][2] = step.at
+            raw[raw_idx][4] = seq
+            seq += 1
+            if not active:
+                last_release = step.at
+                facts.append(("cluster", _normalize_cluster(raw)))
     return facts
 
 
