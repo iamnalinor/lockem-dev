@@ -52,11 +52,10 @@ private fun PersistentLockEngine.returnRequest(
     mode: Mode,
     id: RequestId,
     turn: Long?,
-): Request {
-    return Request(id, turn) {
+): Request =
+    Request(id, turn) {
         if (ready.matches(session, mode)) daemon.acknowledge(id)
     }
-}
 
 private fun TriggerCause.reason(): UnlockReason =
     when (this) {
