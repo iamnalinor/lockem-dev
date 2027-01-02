@@ -3,6 +3,13 @@
     android:versionCode="1"
     android:versionName="1.0">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36"/>
+  <queries>
+    <package android:name="com.android.launcher3"/>
+    <intent>
+      <action android:name="android.intent.action.MAIN"/>
+      <category android:name="android.intent.category.HOME"/>
+    </intent>
+  </queries>
   <application android:label="LTwo" android:icon="@drawable/ic">
     <activity android:name=".Main" android:exported="true" android:label="LTwo">
       <intent-filter>
@@ -10,5 +17,6 @@
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
     </activity>
+    <activity android:name=".ReadProbe" android:exported="true"/>
   </application>
 </manifest>
