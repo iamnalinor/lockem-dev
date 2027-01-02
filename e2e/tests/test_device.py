@@ -91,6 +91,15 @@ class FailureReportTest(Scenario):
             self.device.shell("sleep", "30", timeout=1)
         self.assertEqual(self.device.shell("echo", "two  words", "$HOME", "'"), "two  words $HOME '\n")
 
+    def test_deliberate_subtest_failure_probe(self):
+        # Temporary probe to verify subTest failure diagnostics in CI artifacts; reverted immediately after.
+        with self.subTest("probe ok"):
+            self.assertTrue(True)
+        with self.subTest("probe/alpha"):
+            self.fail("deliberate subTest failure 1")
+        with self.subTest("probe alpha"):
+            self.fail("deliberate subTest failure 2")
+
 
 class ResultTest(unittest.TestCase):
     """Checks that Result captures state for failing subTests without colliding. Needs no emulator."""
