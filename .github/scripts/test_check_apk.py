@@ -58,14 +58,30 @@ def libs(align=0x4000, abis=("arm64-v8a", "x86_64")):
     return {f"lib/{abi}/libpath.so": elf(align) for abi in abis}
 
 
+def signed(*digests):
+    """What apksigner prints about the certificates; it prints nothing like this for an unsigned APK."""
+    return "".join(
+        f"Signer #{number} certificate DN: CN=x\n"
+        f"Signer #{number} certificate SHA-256 digest: {digest}\n"
+        f"Signer #{number} certificate SHA-1 digest: {'0' * 40}\n"
+        for number, digest in enumerate(digests, 1)
+    )
+
+
+OTHER_CERTIFICATE = "ab" * 32
+
+
 class ProblemsTest(unittest.TestCase):
-    def check(self, flavor="github", build="dev", xml=None, labels=None, native=None):
+    def check(self, flavor="github", build="dev", xml=None, labels=None, native=None, certificates=None):
+        if certificates is None:
+            certificates = signed(check_apk.DEV_CERTIFICATE) if build == "dev" else ""
         return check_apk.problems(
             flavor,
             build,
             xml if xml is not None else manifest(),
             labels if labels is not None else badging(),
             native if native is not None else libs(),
+            certificates,
         )
 
     def assertOneProblem(self, found, word):
@@ -129,6 +145,26 @@ class ProblemsTest(unittest.TestCase):
         xml = manifest().replace(' android:permission="android.permission.DUMP"', "")
         found = self.check(xml=xml)
         self.assertTrue(any("ProfileInstallReceiver" in problem for problem in found), found)
+
+    def test_dev_must_be_signed_with_the_committed_key(self):
+        self.assertOneProblem(self.check(certificates=signed(OTHER_CERTIFICATE)), OTHER_CERTIFICATE)
+
+    def test_dev_must_be_signed(self):
+        self.assertOneProblem(self.check(certificates=""), "dev certificate")
+
+    def test_dev_must_have_no_second_signer(self):
+        certificates = signed(check_apk.DEV_CERTIFICATE, OTHER_CERTIFICATE)
+        self.assertOneProblem(self.check(certificates=certificates), "dev certificate")
+
+    def test_release_must_not_be_signed_with_the_dev_key(self):
+        xml = manifest(application="")
+        found = self.check(build="release", xml=xml, certificates=signed(check_apk.DEV_CERTIFICATE))
+        self.assertOneProblem(found, "public dev key")
+
+    def test_release_may_be_signed_with_another_key(self):
+        xml = manifest(application="")
+        found = self.check(build="release", xml=xml, certificates=signed(OTHER_CERTIFICATE))
+        self.assertEqual(found, [])
 
     def test_needs_both_abis(self):
         self.assertOneProblem(self.check(native=libs(abis=("arm64-v8a",))), "x86_64")

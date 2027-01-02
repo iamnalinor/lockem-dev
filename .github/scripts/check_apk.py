@@ -17,6 +17,9 @@ MAIN_ACTIVITY = "dev.nalinor.lockem.MainActivity"
 PACKAGES = {"github": "com.quickgestures", "play": "dev.nalinor.lockem"}
 ANDROID_NAMES = {"github": "Quick Gestures", "play": "Lockem"}
 LAUNCHER_NAME = "Lockem"
+# SHA-256 of the certificate in app/dev-debug.p12. That key is public on purpose, so that a new dev
+# build installs over the previous one. It may sign only testOnly dev builds, never a release.
+DEV_CERTIFICATE = "d84743d5b7ed211f97dbea6cc520bf80342014ce2b971ea2eb8546e804dad576"
 ABIS = {"arm64-v8a", "x86_64"}
 # Every component another app or the shell can reach, with the permission that guards it.
 EXPORTED = {
@@ -98,16 +101,35 @@ def _native_problems(native_libs):
     return found
 
 
-def problems(flavor, build, manifest_xml, badging, native_libs):
+def _signature_problems(build, certificates):
+    """certificates: what `apksigner verify --print-certs` printed, empty for an unsigned APK."""
+    signers = set(re.findall(r"certificate SHA-256 digest: ([0-9a-f]{64})", certificates))
+    if build == "dev":
+        if signers != {DEV_CERTIFICATE}:
+            return [f"signed by {sorted(signers)}, expected the dev certificate {DEV_CERTIFICATE}"]
+    elif DEV_CERTIFICATE in signers:
+        return ["a release is signed with the public dev key"]
+    return []
+
+
+def problems(flavor, build, manifest_xml, badging, native_libs, certificates):
     return (
         _manifest_problems(flavor, build, manifest_xml)
         + _label_problems(flavor, badging)
         + _native_problems(native_libs)
+        + _signature_problems(build, certificates)
     )
 
 
 def _run(*command):
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def _certificates(apksigner, apk):
+    # It fails on an unsigned APK, which is what a release is until there is a release key.
+    result = subprocess.run([apksigner, "verify", "--print-certs", apk], capture_output=True, text=True)
+    print(result.stderr, end="", file=sys.stderr)
+    return result.stdout if result.returncode == 0 else ""
 
 
 def main(flavor, build, apk):
@@ -117,7 +139,8 @@ def main(flavor, build, apk):
     badging = _run(str(tools / "aapt2"), "dump", "badging", apk)
     with zipfile.ZipFile(apk) as archive:
         native_libs = {n: archive.read(n) for n in archive.namelist() if n.startswith("lib/")}
-    found = problems(flavor, build, manifest_xml, badging, native_libs)
+    certificates = _certificates(str(tools / "apksigner"), apk)
+    found = problems(flavor, build, manifest_xml, badging, native_libs, certificates)
     # Libraries stored inside the APK must also start on a 16 KB boundary.
     if subprocess.run([str(tools / "zipalign"), "-c", "-P", "16", "4", apk]).returncode != 0:
         found.append("zipalign: libraries are not aligned to 16 KB inside the APK")

@@ -26,10 +26,24 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
+    signingConfigs {
+        // dev-debug.p12 is public on purpose, with Android's conventional debug password and alias,
+        // so that a new dev build installs over the previous one. It signs only testOnly dev builds
+        // and must never sign a release. CI checks its certificate on every APK.
+        create("dev") {
+            storeFile = file("dev-debug.p12")
+            storeType = "pkcs12"
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         // Always testOnly (see src/dev), so Device Owner can be removed with adb.
         create("dev") {
             initWith(getByName("debug"))
+            signingConfig = signingConfigs.getByName("dev")
         }
         release {
             isMinifyEnabled = false
