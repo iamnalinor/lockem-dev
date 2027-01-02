@@ -170,14 +170,15 @@ object DefaultButtonCatalog : ButtonCatalog {
         ManufacturerButtonRules.resolve(deviceInfo)
 
     private fun extractSeries(deviceInfo: DeviceInfo): String? {
-        val isGoogle =
+        val isGooglePhone =
             !ManufacturerButtonRules.isEmulator(deviceInfo) &&
+                !ManufacturerButtonRules.isTablet(deviceInfo) &&
                 ManufacturerButtonRules.matchesVendor(
                     deviceInfo.manufacturer.normalizedToken(),
                     deviceInfo.brand.normalizedToken(),
                     "google",
                 )
-        return if (isGoogle) {
+        return if (isGooglePhone) {
             PIXEL_SERIES_REGEX.find(deviceInfo.model.normalizedToken())?.let { match ->
                 "pixel-${match.groupValues[1]}"
             }

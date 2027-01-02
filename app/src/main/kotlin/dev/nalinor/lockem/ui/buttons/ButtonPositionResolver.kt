@@ -18,7 +18,7 @@ class ButtonPositionResolver(
         systemReadings: SystemButtonReadings = SystemButtonReadings.EMPTY,
     ): ButtonLayout {
         val screenHeight = deviceInfo.screenHeightPx
-        return if (screenHeight <= 0) {
+        return if (screenHeight < MIN_SCREEN_HEIGHT_PX) {
             ButtonLayout.Neutral(NeutralReason.INVALID_SCREEN_HEIGHT)
         } else {
             val exactModel = catalog.findExactModel(deviceInfo)
@@ -103,15 +103,10 @@ class ButtonPositionResolver(
         val knownSides =
             catalog.findSiblingModel(deviceInfo)?.sides
                 ?: (catalog.resolveManufacturerRule(deviceInfo) as? ManufacturerRule.Known)?.profile?.sides
-        val basePower = knownSides?.power ?: ButtonSide.RIGHT
-        val baseVolume = knownSides?.volume ?: ButtonSide.RIGHT
-        val resolvedVolume =
-            when (volumeOnLeftSide) {
-                true -> ButtonSide.LEFT
-                false -> ButtonSide.RIGHT
-                null -> baseVolume
-            }
-        return ButtonSides(power = basePower, volume = resolvedVolume)
+        return knownSides ?: ButtonSides(
+            power = ButtonSide.RIGHT,
+            volume = if (volumeOnLeftSide == true) ButtonSide.LEFT else ButtonSide.RIGHT,
+        )
     }
 
     private fun sanitizeReadings(
@@ -143,6 +138,9 @@ class ButtonPositionResolver(
         }
 
     companion object {
+        /** Minimum plausible portrait display height in pixels; smaller heights are treated as invalid. */
+        const val MIN_SCREEN_HEIGHT_PX: Int = 100
+
         /** Unset resource value returned by Android when a resource is missing or unconfigured. */
         const val SENTINEL_UNSET_PX: Int = 0
 

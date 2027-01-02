@@ -1,9 +1,11 @@
 package dev.nalinor.lockem.ui.buttons
 
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val MIN_COORDINATE_PX = 1
 private const val MIN_SPACING_RATIO = 0.01
+private const val MIN_CLAMPED_SPAN_DIVISOR = 2
 
 internal data class SanitizedReadings(
     val powerYPx: Int?,
@@ -110,9 +112,10 @@ internal object ApproximateButtonLayout {
         readings: SanitizedReadings,
         screenHeightPx: Int,
     ): ButtonLayout {
-        val volumeSide = if (readings.volumeOnLeftSide == true) ButtonSide.LEFT else template.sides.volume
+        // Known hardware sides from sibling/manufacturer rules take priority over custom-ROM UI prefs.
         val powerSide = template.sides.power
-        val effectiveOrder = if (powerSide != volumeSide) ButtonOrder.SPLIT_SIDES else template.order
+        val volumeSide = template.sides.volume
+        val effectiveOrder = template.order
 
         val clamped =
             if (partialReadingsMatchOrder(readings, effectiveOrder)) {
@@ -219,7 +222,17 @@ internal object ApproximateButtonLayout {
                     RawCoordinates(raw.powerY, volUp, volDown)
                 }
             }
-        return adjusted?.takeIf { coords -> isValidLayout(coords, order, screenHeightPx) }
+        return adjusted?.takeIf { coords ->
+            val naturalSpan = maxOf(MIN_COORDINATE_PX, raw.volumeDownY - raw.volumeUpY)
+            val shiftUp = abs(coords.volumeUpY - raw.volumeUpY)
+            val shiftDown = abs(coords.volumeDownY - raw.volumeDownY)
+            val clampedSpan = coords.volumeDownY - coords.volumeUpY
+            val withinDistortionBudget =
+                shiftUp <= naturalSpan &&
+                    shiftDown <= naturalSpan &&
+                    clampedSpan * MIN_CLAMPED_SPAN_DIVISOR >= naturalSpan
+            withinDistortionBudget && isValidLayout(coords, order, screenHeightPx)
+        }
     }
 
     private fun isValidLayout(
