@@ -13,16 +13,31 @@ internal suspend fun PersistentLockEngine.beginLock(
     request: Request?,
 ): LockReport {
     val denial = staleness(request) ?: lockDenial(reason)
-    if (denial != null) return refuse(denial, request)
-    val mode = settings.mode ?: return refuse(Refusal.NO_ACCESS, request)
-    val hider = hiders[mode] ?: return refuse(Refusal.NO_ACCESS, request)
-    val session = ready?.session
-    val batch = LockBatch(mode, hider, session)
+    val mode = settings.mode
+    val hider = hiders[mode]
+    return when {
+        denial != null -> refuse(denial, request)
+        mode == null || hider == null -> refuse(Refusal.NO_ACCESS, request)
+        else -> executeLock(LockBatch(mode, hider, ready?.session), reason, request)
+    }
+}
+
+private suspend fun PersistentLockEngine.executeLock(
+    batch: LockBatch,
+    reason: LockReason,
+    request: Request?,
+): LockReport {
     batch.select(this)
     if (batch.targets.size > Settings.MAX_APPS) return refuse(Refusal.TOO_MANY, request)
-    val next = now.withHeld(mode, batch.targets).transition(LockState.LOCKING).copy(lastReport = null)
+    val next = now.withHeld(batch.mode, batch.targets).transition(LockState.LOCKING).copy(lastReport = null)
     val begin = record.copy(status = next, reason = reason.name).remember(request?.id)
-    if (!disk.save(begin)) return refuse(Refusal.NOT_SAVED, request)
+    return if (disk.save(begin)) runBatch(batch, request) else refuse(Refusal.NOT_SAVED, request)
+}
+
+private suspend fun PersistentLockEngine.runBatch(
+    batch: LockBatch,
+    request: Request?,
+): LockReport {
     request?.answer?.invoke()
     if (now.trial == null) runExtras { prepare(batch.targets.toSet()) }
     batch.execute(this)

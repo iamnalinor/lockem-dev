@@ -61,7 +61,10 @@ internal class LockStorage(
         if (!stateFile.exists) return LockRecord()
         val text = stateFile.read()
         val primary = parseOrNull(text, LockRecord::decode)
-        if (primary != null) return primary
+        return primary ?: damagedRecord(text)
+    }
+
+    private fun damagedRecord(text: String?): LockRecord {
         log.write(LogLevel.ERROR, LogPart.LOCK, LogEvent.STATE_FILE_DAMAGED)
         val old = parseOrNull(stateFile.read(backup = true), LockRecord::decode) ?: LockRecord()
         val now = old.status
@@ -75,8 +78,8 @@ internal class LockStorage(
     }
 
     private suspend fun strays(): Set<String> {
-        val mode = choices.value.mode ?: return emptySet()
-        if (mode == Mode.FULL) return emptySet()
+        val mode = choices.value.mode
+        if (mode == null || mode == Mode.FULL) return emptySet()
         val hider = hiders[mode]
         return choices.value.apps.filterTo(mutableSetOf()) {
             val state = hider?.presence(it) ?: Presence.UNKNOWN

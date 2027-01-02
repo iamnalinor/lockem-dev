@@ -106,23 +106,6 @@ class PersistentLockEngine private constructor(
             disk.save(record.copy(status = result.copy(release = release.copy(verified = true))))
         }
 
-    private fun mayRelease(force: Boolean): Boolean =
-        when {
-            now.leaving == null || record.future -> false
-            force -> now.leaving == Leaving.RESET
-            record.damaged || pending.isNotEmpty() || now.mustReturn -> false
-            else -> true
-        }
-
-    internal fun hasAccess(mode: Mode?): Boolean {
-        val session = ready
-        return when (mode) {
-            null -> false
-            Mode.FULL -> android?.isOwner == true
-            else -> session?.mode == mode && session.ability == DaemonAbility.FULL
-        }
-    }
-
     companion object {
         internal val NOT_SAVED = LockReport.Refused(Refusal.NOT_SAVED)
 
@@ -142,3 +125,20 @@ class PersistentLockEngine private constructor(
 }
 
 internal fun validName(name: String): Boolean = name.isNotEmpty() && name.all { it.isLetterOrDigit() || it in "._" }
+
+private fun PersistentLockEngine.mayRelease(force: Boolean): Boolean =
+    when {
+        now.leaving == null || record.future -> false
+        force -> now.leaving == Leaving.RESET
+        record.damaged || pending.isNotEmpty() || now.mustReturn -> false
+        else -> true
+    }
+
+internal fun PersistentLockEngine.hasAccess(mode: Mode?): Boolean {
+    val session = ready
+    return when (mode) {
+        null -> false
+        Mode.FULL -> android?.isOwner == true
+        else -> session?.mode == mode && session.ability == DaemonAbility.FULL
+    }
+}

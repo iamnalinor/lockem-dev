@@ -3,31 +3,29 @@ package dev.nalinor.lockem.core
 import dev.nalinor.lockem.hide.Presence
 
 internal suspend fun PersistentLockEngine.recover(): LockReport {
-    if (now.trial != null) return finishTrial()
     val interrupted = checkInterruption()
-    if (now.state == LockState.UNLOCKING) return returnHeld()
-    if (android?.isOwner == true) {
-        val found = findOwnerDebts() ?: return LockReport.Pending(false)
-        val unlocked = now.state == LockState.UNLOCKED
-        merge(Mode.FULL, found)
-        if (unlocked && found.isNotEmpty()) return returnHeld()
+    return when {
+        now.trial != null -> finishTrial()
+        now.state == LockState.UNLOCKING -> returnHeld()
+        android?.isOwner == true -> recoverOwner()
+        settings.mode == Mode.FULL -> reconcile(Mode.FULL)
+        else -> interrupted
     }
-    return if (settings.mode == Mode.FULL) reconcile(Mode.FULL) else interrupted
+}
+
+private suspend fun PersistentLockEngine.recoverOwner(): LockReport {
+    val found = findOwnerDebts() ?: return LockReport.Pending(false)
+    val unlocked = now.state == LockState.UNLOCKED
+    merge(Mode.FULL, found)
+    return if (unlocked && found.isNotEmpty()) returnHeld() else reconcile(Mode.FULL)
 }
 
 internal suspend fun PersistentLockEngine.findOwnerDebts(): Set<String>? {
-    val owner = hiders[Mode.FULL] ?: return null
-    if (android?.refresh() != true) return null
-    val entries = catalog.apps.value ?: return null
-    val hidden = mutableSetOf<String>()
-    for (app in entries) {
-        when (owner.presence(app.packageName)) {
-            Presence.HIDDEN -> hidden += app.packageName
-            Presence.UNKNOWN -> return null
-            else -> Unit
-        }
-    }
-    return hidden
+    val owner = hiders[Mode.FULL]
+    val entries = if (android?.refresh() == true) catalog.apps.value else null
+    if (owner == null || entries == null) return null
+    val packages = entries.associate { it.packageName to owner.presence(it.packageName) }
+    return packages.filterValues { it == Presence.HIDDEN }.keys.takeUnless { Presence.UNKNOWN in packages.values }
 }
 
 internal suspend fun PersistentLockEngine.accept(findings: DaemonFindings): LockReport {
@@ -72,25 +70,28 @@ private fun PersistentLockEngine.checkInterruption(): LockReport {
 }
 
 private suspend fun PersistentLockEngine.reconcile(mode: Mode): LockReport {
-    if (now.state != LockState.LOCKED || now.selfHidden || now.trial != null) return LockReport.Completed
-    if (now.heldByMode.keys.any { it != mode }) return LockReport.Completed
-    val hider = hiders[mode] ?: return LockReport.Pending(false)
-    val visible =
-        now.held.all {
-            when (hider.presence(it)) {
-                Presence.VISIBLE, Presence.GONE -> true
-                else -> false
-            }
-        }
-    return if (visible) returnHeld(source = mode, retain = now.lastReport) else LockReport.Completed
+    val eligible = now.state == LockState.LOCKED && !now.selfHidden && now.trial == null
+    val hider = hiders[mode]
+    return when {
+        !eligible || now.heldByMode.keys.any { it != mode } -> LockReport.Completed
+        hider == null -> LockReport.Pending(false)
+        now.held.all { hider.presence(it) in VISIBLE_OR_GONE } -> returnHeld(source = mode, retain = now.lastReport)
+        else -> LockReport.Completed
+    }
 }
+
+private val VISIBLE_OR_GONE = setOf(Presence.VISIBLE, Presence.GONE)
 
 internal suspend fun PersistentLockEngine.finishTrial(): LockReport {
     if (now.trial == null) return LockReport.Completed
-    if (now.state != LockState.UNLOCKED || now.held.isNotEmpty()) {
-        endingTrial = true
-        return returnHeld()
+    return when {
+        now.state != LockState.UNLOCKED || now.held.isNotEmpty() -> endAfterReturn()
+        disk.save(record.copy(status = now.copy(trial = null))) -> LockReport.Completed
+        else -> PersistentLockEngine.NOT_SAVED
     }
-    val cleared = disk.save(record.copy(status = now.copy(trial = null)))
-    return if (cleared) LockReport.Completed else PersistentLockEngine.NOT_SAVED
+}
+
+private suspend fun PersistentLockEngine.endAfterReturn(): LockReport {
+    endingTrial = true
+    return returnHeld()
 }

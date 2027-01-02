@@ -9,28 +9,44 @@ internal suspend fun PersistentLockEngine.beginReturn(
     alone: Boolean = false,
     source: Mode? = ready?.mode,
 ): LockReport {
-    if (request != null && request.id in pending) {
-        pending[request.id] = request
-        return returnHeld(source = source)
-    }
+    val repeat = request != null && request.id in pending
     val refusal = staleness(request)
-    if (refusal != null) return refuse(refusal, request)
-    if (reason == UnlockReason.COMPUTER && !disk.hasSettings && !alone) return LockReport.Pending(false)
+    val noList = reason == UnlockReason.COMPUTER && !disk.hasSettings
+    val empty = now.state == LockState.UNLOCKED && reason != UnlockReason.COMPUTER
+    val explicit = reason == UnlockReason.BUTTON && now.strays.isNotEmpty()
+    return when {
+        repeat -> resumeRequest(requireNotNull(request), source)
+        refusal != null -> refuse(refusal, request)
+        noList && !alone -> LockReport.Pending(false)
+        empty && !explicit && !alone -> refuse(Refusal.NOT_NOW, request)
+        else -> resumeRequest(request, source, returnTargets(reason, source))
+    }
+}
+
+private suspend fun PersistentLockEngine.resumeRequest(
+    request: Request?,
+    source: Mode?,
+    start: LockRecord = record,
+): LockReport {
+    if (request != null) pending[request.id] = request
+    return returnHeld(start, source)
+}
+
+private fun PersistentLockEngine.returnTargets(
+    reason: UnlockReason,
+    source: Mode?,
+): LockRecord {
+    val owner = settings.mode
     val more =
         when (reason) {
             UnlockReason.BUTTON -> now.strays
-            UnlockReason.COMPUTER -> if (settings.mode == source) settings.apps.toSet() else emptySet()
+            UnlockReason.COMPUTER -> if (owner == source) settings.apps.toSet() else emptySet()
             else -> emptySet()
         }
-    if (!alone && now.state == LockState.UNLOCKED && more.isEmpty() && reason != UnlockReason.COMPUTER) {
-        return refuse(Refusal.NOT_NOW, request)
-    }
-    if (request != null) pending[request.id] = request
-    val owner = settings.mode
-    val withTargets = if (owner == null) now else now.withHeld(owner, now.heldByMode[owner].orEmpty() + more)
+    val targets = if (owner == null) now else now.withHeld(owner, now.heldByMode[owner].orEmpty() + more)
     val pause = reason == UnlockReason.COMPUTER || reason == UnlockReason.BOOT_KEY
-    val next = withTargets.copy(paused = now.paused || pause, strays = now.strays - more)
-    return returnHeld(record.copy(status = next, reason = reason.name), source)
+    val next = targets.copy(paused = now.paused || pause, strays = now.strays - more)
+    return record.copy(status = next, reason = reason.name)
 }
 
 internal suspend fun PersistentLockEngine.returnHeld(
@@ -101,18 +117,8 @@ private suspend fun PersistentLockEngine.finishReturn(
     if (!launcher) android?.let { returns.failed[it.packageName] = HideResult.Unknown }
     val waiting = returns.waiting
     val completed = launcher && returns.remaining.isEmpty()
-    val state =
-        when {
-            waiting -> LockState.UNLOCKING
-            completed -> LockState.UNLOCKED
-            else -> LockState.LOCKED
-        }
-    val result =
-        when {
-            waiting -> LockReport.Pending(saved)
-            completed -> LockReport.Completed
-            else -> LockReport.Partial(returns.failed)
-        }
+    val result = returns.outcome(saved, completed)
+    val state = result.returnState()
     val finished =
         now.transition(state, hidden = !launcher).copy(
             heldByMode = returns.remaining,
@@ -138,3 +144,20 @@ private fun PersistentLockEngine.logReturn(report: LockReport) {
         else -> disk.log.write(LogLevel.ERROR, LogPart.LOCK, LogEvent.RETURN_FAILED)
     }
 }
+
+private fun Returns.outcome(
+    saved: Boolean,
+    completed: Boolean,
+): LockReport =
+    when {
+        waiting -> LockReport.Pending(saved)
+        completed -> LockReport.Completed
+        else -> LockReport.Partial(failed)
+    }
+
+private fun LockReport.returnState(): LockState =
+    when (this) {
+        is LockReport.Pending -> LockState.UNLOCKING
+        LockReport.Completed -> LockState.UNLOCKED
+        else -> LockState.LOCKED
+    }
