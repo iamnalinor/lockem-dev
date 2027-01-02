@@ -46,7 +46,7 @@ class Scenario(unittest.TestCase):
         self.device.install(apk)
         self.addCleanup(self.device.uninstall, package)
 
-    def command(self, package, command, **extras):
+    def command(self, package, command, /, **extras):
         """Asks a test app to do something and returns when it is done."""
         words = [word for name, value in extras.items() for word in ("--es", name, value)]
         # 32 is FLAG_INCLUDE_STOPPED_PACKAGES: a fresh app has never run.

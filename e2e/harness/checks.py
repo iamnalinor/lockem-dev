@@ -12,7 +12,21 @@ from harness.device import TimedOut, wait_until
 
 def eventually(check, *arguments, timeout=30, **named):
     """Repeats the check until it passes. The error at the end is the last one of the check."""
-    raise NotImplementedError
+    last = None
+
+    def passes():
+        nonlocal last
+        try:
+            check(*arguments, **named)
+        except AssertionError as error:
+            last = error
+            return False
+        return True
+
+    try:
+        wait_until(check.__name__, passes, timeout)
+    except TimedOut:
+        raise AssertionError(f"still after {timeout} s: {last}") from last
 
 
 class App(enum.Flag):
@@ -25,17 +39,39 @@ class App(enum.Flag):
 
 def app_state(device, package):
     """The state of an installed app for the main user, or None when it is not installed."""
-    raise NotImplementedError
+    found = re.findall(r"^ +User 0: (.*)$", device.shell("dumpsys", "package", package), re.MULTILINE)
+    if not found:
+        return None
+    if len(found) != 1:
+        raise AssertionError(f"Android lists {package} {len(found)} times: {found}")
+    flags = dict(re.findall(r"(\w+)=(\S+)", found[0]))
+    if flags["installed"] != "true":
+        return None
+    state = App.VISIBLE
+    if flags["hidden"] == "true":
+        state |= App.HIDDEN
+    # 0 and 1 are "default" and "enabled". The rest are three kinds of disabled, and "until used".
+    if flags["enabled"] not in ("0", "1"):
+        state |= App.DISABLED
+    return state
 
 
 def expect_app(device, package, state):
     """Exactly this state: a hidden app is not a disabled one."""
-    raise NotImplementedError
+    actual = app_state(device, package)
+    if actual is None:
+        raise AssertionError(f"{package} is not installed")
+    if actual != state:
+        raise AssertionError(f"{package} is {actual!r}, expected {state!r}")
 
 
 def in_launcher(device, package):
     """Whether the launcher can offer the app, which is what a person sees."""
-    raise NotImplementedError
+    listing = device.shell(
+        *("cmd", "package", "query-activities", "--brief"),
+        *("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"),
+    )
+    return any(line.strip().startswith(f"{package}/") for line in listing.splitlines())
 
 
 @dataclass(frozen=True)
@@ -47,16 +83,26 @@ class Process:
 
 def processes(device, command):
     """Live processes whose full command line is exactly this. A dead one that nobody collected is not live."""
-    raise NotImplementedError
+    found = []
+    for line in device.shell("ps", "-A", "-o", "PID,USER,S,ARGS").splitlines()[1:]:
+        pid, user, status, *arguments = line.split(maxsplit=3)
+        if arguments and arguments[0].strip() == command and status != "Z":
+            found.append(Process(int(pid), user, command))
+    return found
 
 
 def expect_one_process(device, command):
     """Exactly one, because two daemons are as wrong as none. Returns it: compare pid to notice a restart."""
-    raise NotImplementedError
+    found = processes(device, command)
+    if len(found) != 1:
+        raise AssertionError(f"expected one live process {command!r}, found {found}")
+    return found[0]
 
 
 def expect_no_process(device, command):
-    raise NotImplementedError
+    found = processes(device, command)
+    if found:
+        raise AssertionError(f"still running: {found}")
 
 
 def setting(device, namespace, name):
@@ -64,37 +110,48 @@ def setting(device, namespace, name):
 
     `settings get` prints the word null both for a missing setting and for that very text.
     """
-    raise NotImplementedError
+    for line in device.shell("settings", "list", namespace).splitlines():
+        key, _, value = line.partition("=")
+        if key == name:
+            return value
+    return None
 
 
 def expect_setting(device, namespace, name, value):
     """value None: the setting must be absent."""
-    raise NotImplementedError
+    actual = setting(device, namespace, name)
+    if actual != value:
+        raise AssertionError(f"setting {namespace}/{name} is {actual!r}, expected {value!r}")
 
 
 def notifications(device, package):
     """Keys of the notifications this app shows now: user|package|id|tag|uid."""
-    raise NotImplementedError
+    lines = device.shell("cmd", "notification", "list").splitlines()
+    return [line.strip() for line in lines if line.strip().split("|")[1:2] == [package]]
 
 
 def expect_notifications(device, package, count):
-    raise NotImplementedError
+    found = notifications(device, package)
+    if len(found) != count:
+        raise AssertionError(f"{package} shows {len(found)} notifications, expected {count}: {found}")
 
 
 def expect_no_notifications(device, package):
-    raise NotImplementedError
+    expect_notifications(device, package, 0)
 
 
 def accounts(device, kind):
     """Names of the accounts of this type."""
-    raise NotImplementedError
+    found = re.findall(r"Account \{name=(.*?), type=(.*?)\}", device.shell("dumpsys", "account"))
+    return sorted({name for name, account_type in found if account_type == kind})
 
 
 def device_owner(device):
     """Component of the Device Owner, or None."""
-    raise NotImplementedError
+    found = re.search(r"Device Owner:\s+admin=ComponentInfo\{(\S+)\}", device.shell("dumpsys", "device_policy"))
+    return found and found.group(1)
 
 
 def is_admin(device, component):
     """Whether this component has active device admin rights."""
-    raise NotImplementedError
+    return f"{component}:" in device.shell("dumpsys", "device_policy").split()

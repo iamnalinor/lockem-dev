@@ -120,7 +120,8 @@ class Device:
         return self.adb("shell", "-T", shlex.join(arguments), timeout=timeout)
 
     def background(self, *arguments, terminal=False):
-        raise NotImplementedError
+        """terminal: for commands that hold their output back when nobody reads it on a terminal."""
+        return Background([*self._adb, "shell", "-tt" if terminal else "-T", shlex.join(arguments)])
 
     def property(self, name):
         return self.shell("getprop", name).strip()
@@ -138,7 +139,14 @@ class Device:
         return f"package:{package}" in self.shell("pm", "list", "packages", "-u", package).splitlines()
 
     def open_app(self, package):
-        raise NotImplementedError
+        launcher = self.shell(
+            *("cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN"),
+            *("-c", "android.intent.category.LAUNCHER", package),
+        )
+        component = launcher.splitlines()[-1]
+        answer = self.shell("am", "start", "-W", "-n", component)
+        if "Status: ok" not in answer:
+            raise CommandFailed(f"{package} did not open: {answer}")
 
     # Screen
 
@@ -174,9 +182,27 @@ class Device:
             return False  # adb has no connection while Android starts
 
     def reboot(self):
-        raise NotImplementedError
+        """Restarts Android and returns when it is ready for use. Whatever ran in the background is gone."""
+        previous_boot = self._boot_id()
+        self.adb("reboot")
+        wait_until("Android started again", lambda: self._started(previous_boot), timeout=300)
+        self.wake_and_unlock()
 
     # After a failure
 
     def save_state(self, folder):
-        pass
+        """Everything that helps to read a failure. One broken source does not lose the others."""
+        sources = {
+            "screen.png": lambda: self.adb("exec-out", "screencap", "-p", binary=True),
+            "logcat.txt": lambda: self.adb("logcat", "-d", "-b", "all", binary=True),
+            "activities.txt": lambda: self.adb("shell", "dumpsys", "activity", "activities", binary=True),
+            "input.txt": lambda: self.adb("shell", "dumpsys", "input", binary=True),
+            "processes.txt": lambda: self.adb("shell", "ps", "-A", "-o", "PID,PPID,USER,S,ARGS", binary=True),
+        }
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, read in sources.items():
+            try:
+                (folder / name).write_bytes(read())
+            except CommandFailed as error:
+                (folder / f"{name}.error").write_text(str(error), encoding="utf-8")
