@@ -23,6 +23,18 @@
         android:label="@string/system_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Lockem">
+        <service
+            android:name=".access.VolumeService"
+            android:exported="true"
+            android:label="@string/volume_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/volume_service" />
+        </service>
         <activity
             android:name=".MainActivity"
             android:exported="true"

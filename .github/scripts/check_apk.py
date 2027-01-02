@@ -23,10 +23,11 @@ DEV_CERTIFICATE = "d84743d5b7ed211f97dbea6cc520bf80342014ce2b971ea2eb8546e804dad
 # Each ABI with the machine number in the header of its ELF files.
 ABIS = {"arm64-v8a": 183, "x86_64": 62}
 # A hidden app looks uninstalled to those who may not see every app.
-PERMISSIONS = {"android.permission.QUERY_ALL_PACKAGES"}
+PERMISSIONS = {"android.permission.QUERY_ALL_PACKAGES", "android.permission.VIBRATE"}
 # Every component another app or the shell can reach, with the permission that guards it.
 EXPORTED = {
     ("activity", MAIN_ACTIVITY): None,
+    ("service", "dev.nalinor.lockem.access.VolumeService"): "android.permission.BIND_ACCESSIBILITY_SERVICE",
     # From androidx: lets Android's tools install the compiled-code profile.
     ("receiver", "androidx.profileinstaller.ProfileInstallReceiver"): "android.permission.DUMP",
 }
