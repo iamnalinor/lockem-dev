@@ -1,0 +1,127 @@
+package dev.nalinor.lockem.access
+
+import dev.nalinor.lockem.core.FileRig
+import dev.nalinor.lockem.core.KeyChange
+import dev.nalinor.lockem.core.LockReason
+import dev.nalinor.lockem.core.LockReport
+import dev.nalinor.lockem.core.LockState
+import dev.nalinor.lockem.core.LockStatus
+import dev.nalinor.lockem.core.LogOwner
+import dev.nalinor.lockem.core.Mode
+import dev.nalinor.lockem.core.PhoneKey
+import dev.nalinor.lockem.core.connected
+import dev.nalinor.lockem.daemon.DaemonConnection
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+class VolumeRecoveryTest : LogOwner {
+    @TempDir
+    override lateinit var files: File
+
+    private val rig by lazy { FileRig(files) }
+
+    @Test
+    fun onlyTheStartOfTheHoldHasToFitInTheWindow() {
+        val window = BootWindow(10_000)
+        window.key(down(15_000))
+        assertEquals(18_000L, window.deadline)
+        assertFalse(window.due(17_999))
+        assertTrue(window.due(18_000))
+        assertFalse(window.due(18_001))
+        window.key(down(18_002))
+        assertNull(window.deadline)
+    }
+
+    @Test
+    fun latePressShortHoldAndNoPressDoNotTriggerRecovery() {
+        val late = BootWindow(0)
+        late.key(down(7_000))
+        assertFalse(late.due(10_000))
+        val early = BootWindow(0)
+        early.key(down(4_000))
+        early.key(down(6_999).copy(down = false))
+        assertFalse(early.due(7_000))
+        assertFalse(BootWindow(0).due(10_000))
+    }
+
+    @Test
+    fun aSecondAttemptCanStartInTheWindowAndVolumeUpCannotCancelIt() {
+        val window = BootWindow(0)
+        window.key(down(100))
+        window.key(down(150).copy(down = false))
+        window.key(down(5_999))
+        window.key(KeyChange(6_100, PhoneKey.VOLUME_UP, true))
+        assertTrue(window.due(8_999))
+    }
+
+    @Test
+    fun unlockedBootDoesNotBecomeARecoveryWindowOnRebind() =
+        runBlocking {
+            assertFalse(rig.engine.claimBoot(30))
+            rig.engine.lock(LockReason.BUTTON)
+            rig.restart()
+            assertFalse(rig.engine.claimBoot(30))
+            assertTrue(rig.engine.claimBoot(31))
+            rig.restart()
+            assertFalse(rig.engine.claimBoot(31))
+        }
+
+    @Test
+    fun rootDoesNotOpenTheAccessibilityWindow() =
+        runBlocking {
+            assertFalse(offersVolumeRecovery(Mode.ROOT))
+            assertTrue(offersVolumeRecovery(Mode.FULL))
+            assertTrue(offersVolumeRecovery(Mode.LIGHT))
+        }
+
+    @Test
+    fun holdBeforeTheCutoffPausesAndReturnsEveryAppAfterProcessDeathAndReconnect() =
+        runBlocking {
+            holdWithNoAccess(true)
+            rig.restart()
+            assertTrue(rig.engine.status.value.paused)
+            reconnect()
+        }
+
+    @Test
+    fun failedWriteKeepsTheReturnInMemoryAndReportsUnsaved() =
+        runBlocking {
+            holdWithNoAccess(false)
+            rig.diskWorks = true
+            reconnect()
+        }
+
+    private suspend fun holdWithNoAccess(diskWorks: Boolean) {
+        rig.apps = setOf("app.a", "app.b")
+        assertEquals(LockReport.Completed, rig.engine.lock(LockReason.BUTTON))
+        rig.hasAccess = false
+        rig.diskWorks = diskWorks
+        val feedback = mutableListOf<LockState>()
+        val input = VolumeInput(rig.engine) { feedback += rig.engine.status.value.state }
+        input.use {
+            it.connect(33, 100)
+            it.volume(down(5_100))
+            assertEquals(LockReport.Pending(diskWorks), it.recover(8_100))
+            assertEquals(listOf(LockState.LOCKED), feedback)
+            assertTrue(rig.engine.status.value.paused)
+            assertTrue(rig.engine.status.value.waitingForAccess)
+            assertNull(it.recover(8_200))
+        }
+    }
+
+    private suspend fun reconnect() {
+        rig.hasAccess = true
+        rig.engine.connected(rig.daemon.connection.value as DaemonConnection.Ready)
+        assertTrue(rig.hidden.isEmpty())
+        assertTrue(rig.engine.status.value.paused)
+        assertEquals(LockState.UNLOCKED, rig.engine.status.value.state)
+    }
+
+    private fun down(time: Long) = KeyChange(time, PhoneKey.VOLUME_DOWN, true)
+}
