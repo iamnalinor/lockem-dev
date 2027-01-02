@@ -36,6 +36,7 @@ class VolumeInput internal constructor(
     private var closed = false
     private var muted = false
     private var feed = KeyFeed.OFF
+    private var checking: BootWindow? = null
     private var window: BootWindow? = null
     private var armed: Arm? = null
     private var match: Match? = null
@@ -50,13 +51,21 @@ class VolumeInput internal constructor(
     ) {
         bound = true
         refresh()
+        // A key can arrive while another operation holds the file lock. Keep its uptime,
+        // but do not expose a timer until the engine confirms this is the first bind.
         val candidate = BootWindow(at)
-        window = candidate
-        if (!engine.claimBoot(boot) && window === candidate) window = null
+        window = null
+        checking = candidate
+        val granted = engine.claimBoot(boot)
+        if (checking === candidate) {
+            checking = null
+            if (granted) window = candidate
+        }
     }
 
     internal fun disconnect() {
         bound = false
+        checking = null
         window = null
         refresh()
     }
@@ -84,6 +93,7 @@ class VolumeInput internal constructor(
     }
 
     internal fun interrupt() {
+        checking = null
         window = null
         if (!closed) pair.reset()
     }
@@ -111,7 +121,7 @@ class VolumeInput internal constructor(
         refresh()
         if (current.value != KeySource.ACCESSIBILITY || change.key == PhoneKey.POWER) return null
         if (feed != KeyFeed.OFF) changes.tryEmit(change)
-        window?.key(change)
+        (window ?: checking)?.key(change)
         return pair.feed(change)?.also { action ->
             match = Match(action, checkNotNull(armed).turn)
             busy = true
@@ -141,6 +151,7 @@ class VolumeInput internal constructor(
     override fun close() {
         closed = true
         current.value = KeySource.NONE
+        checking = null
         window = null
         observer?.cancel()
         pair.close()

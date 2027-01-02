@@ -61,6 +61,7 @@ class VolumeService : AccessibilityService() {
                     input = current ?: return@collectLatest
                     try {
                         current.connect(boot.toLong(), at)
+                        schedule(current)
                         awaitCancellation()
                     } finally {
                         main.removeCallbacks(timeout)
@@ -94,10 +95,14 @@ class VolumeService : AccessibilityService() {
         if (event.repeatCount == 0 && (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)) {
             val change = KeyChange(event.eventTime, key, event.action == KeyEvent.ACTION_DOWN)
             if (current.volume(change) != null) scope.launch { current.performCombo() }
-            main.removeCallbacks(timeout)
-            current.deadline?.let { main.postAtTime(timeout, it) }
+            schedule(current)
         }
         return grab
+    }
+
+    private fun schedule(current: VolumeInput) {
+        main.removeCallbacks(timeout)
+        current.deadline?.let { main.postAtTime(timeout, it) }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
