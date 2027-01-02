@@ -17,6 +17,7 @@ android {
     defaultConfig {
         applicationId = "dev.nalinor.lockem"
         minSdk = 30
+        testInstrumentationRunner = "dev.nalinor.lockem.access.VolumeProbe"
         // The spec ships with 36: targeting 37 brings a local network permission prompt on Android 17.
         //noinspection OldTargetApi
         targetSdk = 36
@@ -53,6 +54,8 @@ android {
 
     // AGP 9 creates unit test tasks only for testBuildType; `debug` is disabled below.
     testBuildType = "dev"
+    sourceSets["test"].kotlin.srcDir("src/sharedTest/kotlin")
+    sourceSets["androidTest"].kotlin.srcDir("src/sharedTest/kotlin")
 
     flavorDimensions += "store"
     productFlavors {

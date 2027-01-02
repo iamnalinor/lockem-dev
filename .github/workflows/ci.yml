@@ -234,7 +234,7 @@ jobs:
           key: gradle-build-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
           restore-keys: gradle-build-
       - name: Build every variant, warnings as errors
-        run: ./gradlew assemble :app:compileGithubDevUnitTestKotlin --continue
+        run: ./gradlew assemble :app:compileGithubDevUnitTestKotlin :app:assembleGithubDevAndroidTest --continue
       - name: Check what the APKs declare and ship
         if: ${{ !cancelled() }}
         run: |
@@ -258,6 +258,7 @@ jobs:
           "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android30-clang" \
             -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Wshadow -Wconversion -Werror -Wl,-z,max-page-size=16384 \
             e2e/tools/keys.c -o e2e/apps/build/outputs/apk/keys
+          cp app/build/outputs/apk/androidTest/github/dev/*.apk e2e/apps/build/outputs/apk/volume-test.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
