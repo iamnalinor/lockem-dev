@@ -11,6 +11,7 @@ JOBS = {
     "lint": None,
     "daemon-test": "daemon",
     "kotlin": "app",
+    "screens": "app",
     "build": "app",
     "e2e": "app",
     "codeql": "codeql",

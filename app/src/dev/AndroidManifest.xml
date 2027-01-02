@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <application android:testOnly="true" />
+    <application android:testOnly="true">
+        <!-- Every component on one screen. Hold the Lockem icon in the launcher to open it. -->
+        <activity
+            android:name=".gallery.GalleryActivity"
+            android:exported="false"
+            android:label="@string/gallery" />
+        <provider
+            android:name=".gallery.GalleryShortcut"
+            android:authorities="${applicationId}.gallery"
+            android:exported="false" />
+    </application>
 </manifest>

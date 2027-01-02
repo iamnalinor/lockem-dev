@@ -63,6 +63,16 @@ android {
         }
     }
 
+    // Unit tests run against the dev build: it has the gallery of components.
+    testBuildType = "dev"
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all { configureUnitTest(it) }
+        }
+    }
+
     buildFeatures {
         compose = true
     }
@@ -103,10 +113,59 @@ licensee {
     allow("Apache-2.0")
 }
 
+// Robolectric would download this 210 MB Android by itself, without a check of its checksum.
+val robolectricSdk = configurations.dependencyScope("robolectricSdk")
+val robolectricSdkFiles =
+    configurations.resolvable("robolectricSdkFiles") {
+        extendsFrom(robolectricSdk.get())
+        isTransitive = false
+    }
+
+/**
+ * Tests that draw the screens are slow and need Robolectric, so they run only with
+ * -Plockem.screens=verify (compare with the accepted pictures) or =record (replace them).
+ */
+fun configureUnitTest(test: Test) {
+    test.useJUnitPlatform()
+    val screens = providers.gradleProperty("lockem.screens").orNull
+    if (screens == null) {
+        test.exclude("dev/nalinor/lockem/screens/**")
+        return
+    }
+    require(screens == "verify" || screens == "record") { "lockem.screens is $screens" }
+    test.include("dev/nalinor/lockem/screens/**")
+    test.maxHeapSize = "3g"
+    test.inputs.files(fileTree("src/testDev/screens"))
+    test.outputs.upToDateWhen { screens == "verify" }
+    test.outputs.cacheIf { screens == "verify" }
+    test.systemProperty("roborazzi.test.$screens", "true")
+    // Relative to this module, where Gradle runs the tests.
+    test.systemProperty("roborazzi.compare.output.dir", "build/outputs/screens")
+    test.jvmArgumentProviders.add(RobolectricSdk(files(robolectricSdkFiles)))
+}
+
+class RobolectricSdk(
+    @get:Classpath val jar: FileCollection,
+) : CommandLineArgumentProvider {
+    override fun asArguments() =
+        listOf("-Drobolectric.offline=true", "-Drobolectric.dependency.dir=${jar.singleFile.parent}")
+}
+
 dependencies {
     implementation(platform(libs.compose.bom))
-    implementation(libs.compose.material3)
+    implementation(libs.compose.foundation)
     implementation(libs.activity.compose)
+    implementation(libs.navigation3.runtime)
+    implementation(libs.navigation3.ui)
+
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.junit4)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testRuntimeOnly(libs.junit.platform.launcher)
+    testRuntimeOnly(libs.junit.vintage.engine)
+    robolectricSdk(libs.robolectric.android)
 
     detektPlugins(libs.compose.rules.detekt)
     detektPlugins(project(":lint-rules"))

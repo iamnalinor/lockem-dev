@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Words of the shared components. Each screen keeps its own text in its own file. -->
+    <string name="ui_back">Back</string>
+    <string name="ui_clear_search">Clear search</string>
+    <!-- Setup progress, for example "Step 2 of 6". -->
+    <string name="ui_progress">Step %1$d of %2$d</string>
+    <string name="ui_step_pending">Not started</string>
+    <string name="ui_step_current">Current step</string>
+    <string name="ui_step_working">In progress</string>
+    <string name="ui_step_done">Done</string>
+
+    <!-- Short button names on combo blocks. -->
+    <string name="combo_key_volume_up">Vol+</string>
+    <string name="combo_key_volume_down">Vol−</string>
+    <string name="combo_key_power">Power</string>
+    <string name="combo_click">click</string>
+    <string name="combo_hold">hold</string>
+    <!-- Two buttons pressed together: "Vol+ and Vol−". -->
+    <string name="combo_together">%1$s and %2$s</string>
+
+    <!-- How a screen reader says a combo:
+         "Volume up click, then Volume down hold with Power click inside". -->
+    <string name="combo_spoken_volume_up">Volume up</string>
+    <string name="combo_spoken_volume_down">Volume down</string>
+    <string name="combo_spoken_power">Power</string>
+    <string name="combo_spoken_click">%1$s click</string>
+    <string name="combo_spoken_hold">%1$s hold</string>
+    <string name="combo_spoken_hold_with">%1$s hold with %2$s inside</string>
+    <string name="combo_spoken_then">%1$s, then %2$s</string>
+    <string name="combo_spoken_empty">No buttons pressed yet</string>
+</resources>
