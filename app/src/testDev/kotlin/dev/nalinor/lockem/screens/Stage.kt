@@ -1,5 +1,6 @@
 package dev.nalinor.lockem.screens
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import android.provider.Settings
@@ -80,13 +81,16 @@ private const val FRAMES_TO_CLOSE = 5
 private val Frame = Duration.ofMillis(16)
 
 /**
- * Lets one frame pass and draws it. Robolectric does not draw by itself, and Compose measures a changed
- * screen only when it is drawn: without this, a screen that was just opened would stay empty.
+ * Lets one frame pass, draws it once and returns the picture of every window. Robolectric does not draw
+ * by itself, and Compose measures a changed screen only when it is drawn: without this, a screen that
+ * was just opened would stay empty.
  */
-fun nextFrame() {
+fun nextFrame(): List<Bitmap> {
     shadowOf(Looper.getMainLooper()).idleFor(Frame)
-    // Nobody looks at this picture, so one pixel is enough.
-    windows().forEach { it.draw(Canvas(createBitmap(1, 1))) }
+    // Android attaches a new window in its first frame and never draws it before that.
+    return windows()
+        .filter { it.isAttachedToWindow && it.isLaidOut }
+        .map { window -> createBitmap(window.width, window.height).also { window.draw(Canvas(it)) } }
 }
 
 fun passSecond() = repeat((Duration.ofSeconds(1).toMillis() / Frame.toMillis()).toInt() + 1) { nextFrame() }
