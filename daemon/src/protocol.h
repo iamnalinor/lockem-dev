@@ -197,14 +197,13 @@
 #define LINK_METHOD_ATTACH "attach" /* extras: "socket" */
 #define LINK_METHOD_HOLD "hold"     /* only keeps the app's process running */
 
-/* Exit codes of the executable, for the app that started it. */
+/* Exit codes of the executable, for the app that started it. With EXIT_NOT_ALL trust prints the
+   apps, one on a line. Nothing printed: the list is damaged. */
 #define EXIT_STARTED 0   /* the daemon is detached and runs, or a running one was told to connect */
 #define EXIT_FAILED 1    /* anything without a code of its own */
 #define EXIT_USAGE 2     /* wrong arguments */
 #define EXIT_UNTRUSTED 3 /* no pinned certificate, or the installed app has another one */
-/* recover or trust: apps still held, keep old trust and state. trust prints the apps, one on a line;
-   nothing printed: the list is damaged. */
-#define EXIT_NOT_ALL 4
+#define EXIT_NOT_ALL 4   /* recover or trust: apps still held, keep old trust and state */
 #define EXIT_NO_LIST 5   /* recover: neither Lockem nor the daemon has a list of apps */
 
 /* Wakes a running daemon: look at FILE_RECOVER and call the app now. Means the same in every
