@@ -344,6 +344,9 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-screens-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
           restore-keys: gradle-screens-
+      # Gradle does not record the parent POMs and BOMs of descriptions that it has already parsed.
+      - name: Forget the parsed descriptions, keep the files
+        run: rm -rf ~/.gradle/caches/modules-2/metadata-*
       - name: Record the checksum of everything the other jobs resolve
         run: >
           ./gradlew --write-verification-metadata sha256 -Plockem.warningsAsErrors=false --continue
