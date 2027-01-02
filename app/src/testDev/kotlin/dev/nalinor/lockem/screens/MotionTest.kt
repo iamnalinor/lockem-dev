@@ -11,7 +11,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
-import java.time.Duration
 
 /**
  * Android's "Remove animations" sets the animator scale to zero. Then a screen may need a few frames
@@ -56,15 +55,15 @@ class MotionTest(
         val first = if (movement == Movement.PreviousScreen) GalleryPage.Index else movement.page
         return openGallery(first).use {
             val pressed = movement.pressed
-            if (pressed != null) passTime(Duration.ofSeconds(1))
+            if (pressed != null) passSecond()
             if (movement == Movement.PreviousScreen) {
                 press("Choose a mode")
-                passTime(Duration.ofSeconds(1))
+                passSecond()
             }
             if (pressed != null) press(pressed)
             val frames =
                 List(FRAMES) {
-                    passTime(Frame)
+                    nextFrame()
                     windows().map(::picture)
                 }
             (FRAMES_TO_SETTLE until FRAMES).filter { !same(frames[it], frames[it - 1]) }
@@ -79,7 +78,6 @@ class MotionTest(
     ) = one.size == other.size && one.zip(other).all { (a, b) -> a.sameAs(b) }
 
     companion object {
-        private val Frame = Duration.ofMillis(16)
         private const val FRAMES_TO_SETTLE = 4
         private const val FRAMES = 20
 

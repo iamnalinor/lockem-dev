@@ -24,15 +24,6 @@ import dev.nalinor.lockem.ui.theme.LockemSpacing
 import dev.nalinor.lockem.ui.theme.LockemTheme
 import dev.nalinor.lockem.ui.theme.LockemType
 
-enum class ButtonKind {
-    /** The one thing this screen is for. */
-    Primary,
-    Secondary,
-
-    /** Only reset and forced removal: nothing else may have a red outline. */
-    Danger,
-}
-
 @Composable
 fun LockemButton(
     text: String,

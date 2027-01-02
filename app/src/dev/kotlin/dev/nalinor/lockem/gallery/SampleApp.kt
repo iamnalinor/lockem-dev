@@ -1,6 +1,7 @@
 package dev.nalinor.lockem.gallery
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
@@ -18,18 +19,18 @@ internal enum class SampleApp(
     val id: String,
     private val color: Long,
 ) {
-    Chrome("Chrome", "com.android.chrome", 0xFFDB4437),
-    Discord("Discord", "com.discord", 0xFF5865F2),
-    Gmail("Gmail", "com.google.android.gm", 0xFFEA4335),
-    Google("Google", "com.google.android.googlequicksearchbox", 0xFF4285F4),
-    Keep("Google Keep", "com.google.android.keep", 0xFFFBBC04),
-    Photos("Google Photos", "com.google.android.apps.photos", 0xFF34A853),
-    Instagram("Instagram", "com.instagram.android", 0xFFC13584),
-    Maps("Maps", "com.google.android.apps.maps", 0xFF1E8E3E),
-    Reddit("Reddit", "com.reddit.frontpage", 0xFFFF4500),
-    Signal("Signal", "org.thoughtcrime.securesms", 0xFF3A46FF),
-    Telegram("Telegram", "org.telegram.messenger", 0xFF2AABEE),
-    Tinder("Tinder", "com.tinder", 0xFFD0021B),
+    Chrome("Chrome", "com.android.chrome", color = 0xFFDB4437),
+    Discord("Discord", "com.discord", color = 0xFF5865F2),
+    Gmail("Gmail", "com.google.android.gm", color = 0xFFEA4335),
+    Google("Google", "com.google.android.googlequicksearchbox", color = 0xFF4285F4),
+    Keep("Google Keep", "com.google.android.keep", color = 0xFFFBBC04),
+    Photos("Google Photos", "com.google.android.apps.photos", color = 0xFF34A853),
+    Instagram("Instagram", "com.instagram.android", color = 0xFFC13584),
+    Maps("Maps", "com.google.android.apps.maps", color = 0xFF1E8E3E),
+    Reddit("Reddit", "com.reddit.frontpage", color = 0xFFFF4500),
+    Signal("Signal", "org.thoughtcrime.securesms", color = 0xFF3A46FF),
+    Telegram("Telegram", "org.telegram.messenger", color = 0xFF2AABEE),
+    Tinder("Tinder", "com.tinder", color = 0xFFD0021B),
     ;
 
     val painter: Painter get() = ColorPainter(Color(color))
@@ -76,4 +77,5 @@ internal fun SelfCheckboxRow(
 }
 
 @Composable
+@ReadOnlyComposable
 private fun selfText() = stringResource(R.string.gallery_app_self_text, stringResource(R.string.system_name))

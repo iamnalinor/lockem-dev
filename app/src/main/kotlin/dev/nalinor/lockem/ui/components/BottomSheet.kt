@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -50,6 +51,8 @@ import dev.nalinor.lockem.ui.theme.LockemSpacing
 import dev.nalinor.lockem.ui.theme.LockemTheme
 import dev.nalinor.lockem.ui.theme.LockemType
 import dev.nalinor.lockem.ui.theme.Motion
+import dev.nalinor.lockem.ui.theme.SheetMotion
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /**
@@ -73,7 +76,8 @@ fun BottomSheet(
             ),
     ) {
         QuietWindow()
-        SheetFrame(onDismissRequest, modifier, content)
+        val entrance = rememberSheetEntrance()
+        Scrim(entrance, onDismissRequest) { Panel(entrance, onDismissRequest, modifier, content) }
     }
 }
 
@@ -95,54 +99,81 @@ private fun Window.showLightNavigationBar(light: Boolean) {
     insetsController?.setSystemBarsAppearance(appearance, APPEARANCE_LIGHT_NAVIGATION_BARS)
 }
 
+/** How far the sheet has come in, from 0 to 1. */
+@Stable
+private class SheetEntrance(
+    start: Float,
+) {
+    val scrim = Animatable(start)
+    val rise = Animatable(start)
+
+    suspend fun run() =
+        coroutineScope {
+            launch { scrim.animateTo(1f, SheetMotion.scrim()) }
+            launch { rise.animateTo(1f, SheetMotion.rise()) }
+        }
+}
+
 @Composable
-private fun SheetFrame(
+private fun rememberSheetEntrance(): SheetEntrance {
+    val resolver = LocalContext.current.contentResolver
+    val entrance = remember { SheetEntrance(start = if (Motion.isOff(resolver)) 1f else 0f) }
+    LaunchedEffect(entrance) { entrance.run() }
+    return entrance
+}
+
+/** The darkened screen behind [panel]. */
+@Composable
+private fun Scrim(
+    entrance: SheetEntrance,
+    onDismissRequest: () -> Unit,
+    panel: @Composable () -> Unit,
+) {
+    val color = LockemTheme.colors.scrim
+    val dismiss by rememberUpdatedState(onDismissRequest)
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .drawBehind { drawRect(color, alpha = entrance.scrim.value) }
+                .pointerInput(Unit) { detectTapGestures { dismiss() } },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        panel()
+    }
+}
+
+@Composable
+private fun Panel(
+    entrance: SheetEntrance,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LockemTheme.colors
-    val dismiss by rememberUpdatedState(onDismissRequest)
-    val resolver = LocalContext.current.contentResolver
-    val start = if (remember { Motion.isOff(resolver) }) 1f else 0f
-    val scrim = remember { Animatable(start) }
-    val rise = remember { Animatable(start) }
-    LaunchedEffect(Unit) {
-        launch { scrim.animateTo(1f, Motion.sheetScrim()) }
-        launch { rise.animateTo(1f, Motion.sheetRise()) }
-    }
-    Box(
+    Column(
         modifier =
-            Modifier
-                .fillMaxSize()
-                .drawBehind { drawRect(colors.scrim, alpha = scrim.value) }
-                .pointerInput(Unit) { detectTapGestures { dismiss() } },
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        Column(
-            modifier =
-                modifier
-                    .graphicsLayer {
-                        translationY = (1 - rise.value) * size.height
-                        alpha = scrim.value
-                    }.fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                    .clip(LockemShapes.sheet)
-                    .drawBehind { drawSheet(colors.background, colors.line) }
-                    // Taps on the panel itself must not close it.
-                    .pointerInput(Unit) { detectTapGestures {} }
-                    .semantics {
-                        dismiss {
-                            dismiss()
-                            true
-                        }
-                    }.verticalScroll(rememberScrollState())
-                    .windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-                    ).padding(horizontal = 20.dp, vertical = 24.dp),
-            content = content,
-        )
-    }
+            modifier
+                .graphicsLayer {
+                    translationY = (1 - entrance.rise.value) * size.height
+                    alpha = entrance.scrim.value
+                }.fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .clip(LockemShapes.sheet)
+                .drawBehind { drawSheet(colors.background, colors.line) }
+                // Taps on the panel itself must not close it.
+                .pointerInput(Unit) { detectTapGestures {} }
+                .semantics {
+                    dismiss {
+                        onDismissRequest()
+                        true
+                    }
+                }.verticalScroll(rememberScrollState())
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                ).padding(horizontal = 20.dp, vertical = 24.dp),
+        content = content,
+    )
 }
 
 /** The panel with a thin line along its top, which fades out on the round corners. */

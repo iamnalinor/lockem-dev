@@ -14,7 +14,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import java.time.Duration
 
 /** What TalkBack gets. */
 @RunWith(RobolectricTestRunner::class)
@@ -31,7 +30,7 @@ class SpokenTest {
         GalleryPage.entries.forEach { page ->
             Look.Dark.apply(whole = true)
             openGallery(page).use {
-                passTime(Duration.ofSeconds(1))
+                passSecond()
                 val pressable = spokenNodes().filter { SemanticsActions.OnClick in it.config }
                 assertTrue("$page has nothing to press", pressable.isNotEmpty())
                 val silent = pressable.filter { it.spokenText().isBlank() }.map { it.boundsInRoot }
@@ -45,7 +44,7 @@ class SpokenTest {
         setAnimatorScale(0f)
         Look.Dark.apply()
         openGallery(GalleryPage.Settings).use {
-            passTime(Duration.ofSeconds(1))
+            passSecond()
             val states =
                 spokenNodes()
                     .filter { SemanticsProperties.ToggleableState in it.config }

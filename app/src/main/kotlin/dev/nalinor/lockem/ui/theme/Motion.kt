@@ -26,8 +26,6 @@ object Motion {
 
     /** What a browser uses when the mockup names no curve. */
     val Ease: Easing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
-    private val EaseOut: Easing = CubicBezierEasing(0f, 0f, 0.58f, 1f)
-    private val CheckOvershoot: Easing = CubicBezierEasing(0.3f, 1.7f, 0.5f, 1f)
     private val SegmentSlide: Easing = CubicBezierEasing(0.3f, 0.9f, 0.3f, 1f)
 
     /** A new screen comes from the right this far, the previous one comes back from the left. */
@@ -53,20 +51,6 @@ object Motion {
         return Smooth.transform(((elapsedMillis - start) / BLOCK_MILLIS).coerceIn(0f, 1f))
     }
 
-    fun <T> sheetScrim(): DurationBasedAnimationSpec<T> = tween(durationMillis = 200, easing = Ease)
-
-    fun <T> sheetRise(): DurationBasedAnimationSpec<T> = tween(durationMillis = 340, easing = Smooth)
-
-    const val CHECKBOX_SMALL = 0.5f
-    const val CHECKBOX_PRESSED = 0.9f
-
-    fun <T> checkboxColor(): DurationBasedAnimationSpec<T> = tween(durationMillis = 180, easing = Ease)
-
-    fun <T> checkboxGrow(): DurationBasedAnimationSpec<T> = tween(durationMillis = 260, easing = CheckOvershoot)
-
-    fun <T> checkboxDraw(): DurationBasedAnimationSpec<T> =
-        tween(durationMillis = 200, delayMillis = 50, easing = EaseOut)
-
     fun <T> switch(): DurationBasedAnimationSpec<T> = tween(durationMillis = 200, easing = Ease)
 
     fun <T> segment(): DurationBasedAnimationSpec<T> = tween(durationMillis = 260, easing = SegmentSlide)
@@ -82,18 +66,42 @@ object Motion {
 
     fun <T> comboBlock(): DurationBasedAnimationSpec<T> = tween(durationMillis = 200, easing = Ease)
 
-    /** Apps leave and come back in the trial and on the first screen. */
-    const val HIDDEN_APP = 0.3f
-    private const val APP_STAGGER_MILLIS = 14
-
-    fun <T> hideApp(index: Int): DurationBasedAnimationSpec<T> =
-        tween(durationMillis = 400, delayMillis = index * APP_STAGGER_MILLIS, easing = Smooth)
-
-    fun <T> appBorder(): DurationBasedAnimationSpec<T> = tween(durationMillis = 300, easing = Ease)
-
     /** For the rare place where even one frame of an unfinished animation would be seen. */
     fun isOff(resolver: ContentResolver): Boolean =
         Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+}
+
+/** A bottom sheet rises while the screen behind it gets darker. */
+object SheetMotion {
+    fun <T> scrim(): DurationBasedAnimationSpec<T> = tween(durationMillis = 200, easing = Motion.Ease)
+
+    fun <T> rise(): DurationBasedAnimationSpec<T> = tween(durationMillis = 340, easing = Motion.Smooth)
+}
+
+/** The mark pops out a little too large while its line is being drawn. */
+object CheckboxMotion {
+    const val SMALL = 0.5f
+    const val PRESSED = 0.9f
+    private val EaseOut: Easing = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+    private val Overshoot: Easing = CubicBezierEasing(0.3f, 1.7f, 0.5f, 1f)
+
+    fun <T> color(): DurationBasedAnimationSpec<T> = tween(durationMillis = 180, easing = Motion.Ease)
+
+    fun <T> grow(): DurationBasedAnimationSpec<T> = tween(durationMillis = 260, easing = Overshoot)
+
+    fun <T> draw(): DurationBasedAnimationSpec<T> = tween(durationMillis = 200, delayMillis = 50, easing = EaseOut)
+}
+
+/** Apps leave and come back in the trial and on the first screen. */
+object AppMotion {
+    /** The size of an app that is gone, next to its usual size. */
+    const val HIDDEN = 0.3f
+    private const val STAGGER_MILLIS = 14
+
+    fun <T> hide(index: Int): DurationBasedAnimationSpec<T> =
+        tween(durationMillis = 400, delayMillis = index * STAGGER_MILLIS, easing = Motion.Smooth)
+
+    fun <T> border(): DurationBasedAnimationSpec<T> = tween(durationMillis = 300, easing = Motion.Ease)
 }
 
 /** The movement of the combo strip. */
@@ -118,13 +126,15 @@ object StripMotion {
         keyframes {
             durationMillis = 280
             0.dp at 0 using Motion.Ease
-            (-6).dp atFraction SHAKE_LEFT using Motion.Ease
-            4.dp atFraction SHAKE_RIGHT using Motion.Ease
+            -ShakeLeft atFraction SHAKE_LEFT_AT using Motion.Ease
+            ShakeRight atFraction SHAKE_RIGHT_AT using Motion.Ease
             0.dp atFraction 1f
         }
 
-    private const val SHAKE_LEFT = 0.25f
-    private const val SHAKE_RIGHT = 0.6f
+    private val ShakeLeft = 6.dp
+    private val ShakeRight = 4.dp
+    private const val SHAKE_LEFT_AT = 0.25f
+    private const val SHAKE_RIGHT_AT = 0.6f
 
     /** An error waits this long after the last press, so that it does not cut in halfway. */
     const val ERROR_AFTER_MILLIS = 1000L
