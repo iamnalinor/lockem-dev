@@ -16,7 +16,7 @@ import kotlinx.serialization.json.putJsonArray
 import java.io.File
 import java.io.IOException
 
-internal enum class Step { CHECK, LIST, REMOVE, BACKUP, ASSIGN, RESTORE }
+internal enum class Step { CHECK, LIST, REMOVE, BACKUP, ASSIGN, RESTORE, RETURN }
 
 internal class PreviousAccount(
     val type: String,
@@ -59,17 +59,28 @@ internal class SetupFile(
     ) {
         mark(Step.LIST, false)
         val counts = types.groupingBy { it }.eachCount()
-        accounts =
-            counts.map { (type, count) ->
-                PreviousAccount(type, packages[type] ?: throw Unreadable(), count)
-            }
+        val known = accounts.associateBy { it.type }.toMutableMap()
+        for ((type, count) in counts) {
+            val previous = known[type]?.count ?: 0
+            known[type] = PreviousAccount(type, packages[type] ?: throw Unreadable(), maxOf(previous, count))
+        }
+        accounts = known.values.toList()
         mark(Step.LIST, true)
+    }
+
+    fun returning(complete: Boolean?) {
+        val current = steps[Step.RETURN.name]?.jsonPrimitive?.boolean
+        if (accounts.isNotEmpty() && (current == null || (complete != null && current != complete))) {
+            mark(Step.RETURN, complete == true)
+        }
     }
 
     fun mark(
         step: Step,
         verified: Boolean,
     ) {
+        if (step == Step.ASSIGN && !verified) steps.remove(Step.RESTORE.name)
+        if (step == Step.REMOVE && !verified) steps.remove(Step.RETURN.name)
         steps[step.name] = JsonPrimitive(verified)
         val next =
             buildJsonObject {

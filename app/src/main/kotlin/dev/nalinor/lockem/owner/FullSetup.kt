@@ -42,9 +42,12 @@ class FullSetup internal constructor(
     suspend fun accounts(shell: PrivilegedShell): List<AccountReturn>? {
         var rows: List<AccountReturn>? = null
         operation { setup ->
+            setup.returning(null)
             val saved = setup.accounts
             val counts = if (saved.isEmpty()) emptyMap() else shell.accountTypes().groupingBy { it }.eachCount()
-            rows = saved.map { AccountReturn(it.type, it.app, (counts[it.type] ?: 0) >= it.count) }
+            val result = saved.map { AccountReturn(it.type, it.app, (counts[it.type] ?: 0) >= it.count) }
+            setup.returning(result.all { it.returned })
+            rows = result
             null
         }
         return rows
