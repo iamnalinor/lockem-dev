@@ -80,10 +80,23 @@ case together_down_81ms_same_up_is_nested
 mode record
 down 0 115
 down 81 114
-up 200 115
-up 200 114 expect RECORDED
+up 200 114
+up 200 115 expect RECORDED
 recorded 115h(114c)
 recorded_presses 115:h:0:0,114:c:1:0
+end
+
+case same_ms_overlap_repress_produces_valid_sequence
+mode record
+# 115 releases at t=200 before 114 releases at t=200, then 115 is tapped while 114 is still held.
+down 0 115
+down 100 114
+up 200 115
+down 200 115
+up 200 115
+up 200 114 expect RECORDED
+recorded 115c,114h(115c)
+recorded_presses 115:c:0:0,114:h:0:0,115:c:1:0
 end
 
 case together_down_81ms_later_up_is_sequential
@@ -867,8 +880,9 @@ parse_ok 115c,114c,115c
 parse_ok 115h(114c),114c+115c
 parse_ok 114h+115h(116c)
 parse_ok 114h+115h(114c)
+parse_ok 114h+115h(114c,114c)
 parse_ok 114h+115h(114h(116c))
-parse_ok 115h(114h(115c))
+parse_ok 114h+115h(116h,114c)
 parse_ok 116h(115h(114c))
 parse_ok 116h(114c+115c)
 parse_ok 1c,2h,65535c
@@ -891,13 +905,19 @@ parse_err |114h+115c,116c|
 parse_err |115c(114c),116c|
 parse_err |114c+115c(116c)|
 parse_err |114h(116c)+115h|
-# Direct single-parent self-nesting and impossible pair-child cases
+# Single-parent self-nesting at any depth and impossible pair-subtree cases
 parse_err |115h(115c),114c|
 parse_err |115h(114c+115c)|
+parse_err |115h(114h(115c))|
+parse_err |115h(114h(115h))|
 parse_err |114h+115h(114h)|
 parse_err |114h+115h(115h)|
 parse_err |114h+115h(114h+116h)|
 parse_err |114h+115h(114c+115c)|
+parse_err |114h+115h(114c,115c)|
+parse_err |114h+115h(114c,116h(115c))|
+parse_err |114h+115h(114h(116h))|
+parse_err |114h+115h(114c,116h)|
 # Bad key syntax / range / kind case
 parse_err |0c,114c,115c|
 parse_err |0115c,114c,115c|
@@ -927,16 +947,32 @@ end
 # ============================================================================
 
 case structural_validity_consistent_across_apis
-# Direct single-parent self-nesting rejected by validate, format, and setTarget
+# Single-key ancestor self-nesting at any depth rejected by validate and format
 validate_presses 115:h:0:0,115:c:1:0,114:c:0:0 INVALID
 format_err 115:h:0:0,115:c:1:0,114:c:0:0
-# Impossible childless HOLD on re-pressed pair member rejected everywhere
+validate_presses 115:h:0:0,114:h:1:0,115:c:2:0 INVALID
+format_err 115:h:0:0,114:h:1:0,115:c:2:0
+validate_presses 115:h:0:0,114:h:1:0,115:h:2:0 INVALID
+format_err 115:h:0:0,114:h:1:0,115:h:2:0
+# Impossible pair-subtree cases: both pair members re-pressed, or childless HOLD at/after re-press
 validate_presses 114:h:0:0,115:h:0:1,114:h:1:0 INVALID
 format_err 114:h:0:0,115:h:0:1,114:h:1:0
 validate_presses 114:h:0:0,115:h:0:1,114:h:1:0,116:h:1:1 INVALID
 format_err 114:h:0:0,115:h:0:1,114:h:1:0,116:h:1:1
 validate_presses 114:h:0:0,115:h:0:1,114:c:1:0,115:c:1:1 INVALID
 format_err 114:h:0:0,115:h:0:1,114:c:1:0,115:c:1:1
+validate_presses 114:h:0:0,115:h:0:1,114:c:1:0,115:c:1:0 INVALID
+format_err 114:h:0:0,115:h:0:1,114:c:1:0,115:c:1:0
+validate_presses 114:h:0:0,115:h:0:1,114:c:1:0,116:h:1:0,115:c:2:0 INVALID
+format_err 114:h:0:0,115:h:0:1,114:c:1:0,116:h:1:0,115:c:2:0
+validate_presses 114:h:0:0,115:h:0:1,114:h:1:0,116:h:2:0 INVALID
+format_err 114:h:0:0,115:h:0:1,114:h:1:0,116:h:2:0
+validate_presses 114:h:0:0,115:h:0:1,114:c:1:0,116:h:1:0 INVALID
+format_err 114:h:0:0,115:h:0:1,114:c:1:0,116:h:1:0
+# Reachable pair-subtree cases remain valid
+validate_presses 114:h:0:0,115:h:0:1,114:c:1:0,114:c:1:0 OK
+validate_presses 114:h:0:0,115:h:0:1,117:h:1:0,114:c:1:0 OK
+validate_presses 114:h:0:0,115:h:0:1,116:h:1:0,114:c:1:0 SCREENSHOT
 # Click with children, unsorted pair, triple, bad depth, bad key
 validate_presses 115:c:0:0,114:c:1:0,116:c:0:0 INVALID
 format_err 115:c:0:0,114:c:1:0,116:c:0:0

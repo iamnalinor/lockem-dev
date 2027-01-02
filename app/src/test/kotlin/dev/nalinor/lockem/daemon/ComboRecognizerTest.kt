@@ -93,6 +93,50 @@ class ComboRecognizerTest {
         assertNull(Combo.parse(huge))
     }
 
+    @Test
+    fun validateInvalidDepthMatchesCLengthAndInvalidFlags() {
+        val threeWithBadDepth =
+            Combo(
+                listOf(
+                    ComboPress(Combo.KEY_VOLUME_UP, ComboKeyKind.CLICK, depth = 13, withPrevious = false),
+                    ComboPress(Combo.KEY_VOLUME_DOWN, ComboKeyKind.CLICK, depth = 0, withPrevious = false),
+                    ComboPress(Combo.KEY_VOLUME_UP, ComboKeyKind.CLICK, depth = 0, withPrevious = false),
+                ),
+            )
+        assertEquals(
+            ComboValidation(setOf(ComboValidationError.INVALID), emptySet()),
+            threeWithBadDepth.validate(),
+        )
+
+        val twoWithBadDepth =
+            Combo(
+                listOf(
+                    ComboPress(Combo.KEY_VOLUME_UP, ComboKeyKind.CLICK, depth = 13, withPrevious = false),
+                    ComboPress(Combo.KEY_VOLUME_DOWN, ComboKeyKind.CLICK, depth = 0, withPrevious = false),
+                ),
+            )
+        assertEquals(
+            ComboValidation(setOf(ComboValidationError.TOO_SHORT, ComboValidationError.INVALID), emptySet()),
+            twoWithBadDepth.validate(),
+        )
+
+        val thirteenWithBadDepth =
+            Combo(
+                List(Combo.MAX_PRESSES + 1) { index ->
+                    ComboPress(
+                        keyCode = if (index % 2 == 0) Combo.KEY_VOLUME_UP else Combo.KEY_VOLUME_DOWN,
+                        kind = ComboKeyKind.CLICK,
+                        depth = if (index == 0) 13 else 0,
+                        withPrevious = false,
+                    )
+                },
+            )
+        assertEquals(
+            ComboValidation(setOf(ComboValidationError.TOO_LONG, ComboValidationError.INVALID), emptySet()),
+            thirteenWithBadDepth.validate(),
+        )
+    }
+
     private fun runCatchingRace(
         unexpected: AtomicReference<Throwable?>,
         block: () -> Unit,

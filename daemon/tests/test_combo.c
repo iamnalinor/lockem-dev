@@ -205,6 +205,60 @@ static void run_format_buffer_tests(void) {
     }
 }
 
+static void run_set_target_reject_tests(void) {
+    combo_t valid;
+    const char *sample = "115c,114c,115c";
+    if (!combo_parse(sample, strlen(sample), &valid)) {
+        fail_line("set_target_reject_tests", 0, "failed to parse valid target");
+        return;
+    }
+
+    const combo_t invalid_targets[] = {
+        {
+            .presses =
+                {
+                    {115, COMBO_HOLD, 0, false},
+                    {115, COMBO_CLICK, 1, false},
+                    {114, COMBO_CLICK, 0, false},
+                },
+            .len = 3,
+        },
+        {
+            .presses =
+                {
+                    {115, COMBO_HOLD, 0, false},
+                    {114, COMBO_HOLD, 1, false},
+                    {115, COMBO_CLICK, 2, false},
+                },
+            .len = 3,
+        },
+        {
+            .presses =
+                {
+                    {114, COMBO_HOLD, 0, false},
+                    {115, COMBO_HOLD, 0, true},
+                    {114, COMBO_CLICK, 1, false},
+                    {116, COMBO_HOLD, 1, false},
+                },
+            .len = 4,
+        },
+    };
+
+    for (size_t i = 0; i < sizeof(invalid_targets) / sizeof(invalid_targets[0]); i++) {
+        combo_recognizer_t rec;
+        combo_recognizer_init(&rec);
+        combo_recognizer_set_target(&rec, &valid);
+        if (!rec.has_target) {
+            fail_line("set_target_reject_tests", 0, "valid target not accepted (i=%zu)", i);
+            continue;
+        }
+        combo_recognizer_set_target(&rec, &invalid_targets[i]);
+        if (rec.has_target) {
+            fail_line("set_target_reject_tests", 0, "invalid target %zu left has_target=true", i);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     const char *path = (argc > 1) ? argv[1] : "daemon/tests/combo_cases.txt";
     FILE *fp = fopen(path, "r");
@@ -462,6 +516,7 @@ int main(int argc, char **argv) {
     }
 
     run_format_buffer_tests();
+    run_set_target_reject_tests();
 
     if (g_failures > 0) {
         fprintf(stderr, "FAILED: %d failure(s) across %d cases\n", g_failures, g_cases);
