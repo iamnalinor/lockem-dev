@@ -183,7 +183,8 @@ interface DaemonClient {
 ### Общие требования
 
 - minSdk 30, targetSdk 36. ABI `arm64-v8a` и `x86_64`.
-- Вариант `github`: пакет `com.quickgestures`, имя в Android «Quick Gestures», имя в лаунчере «Lockem». Вариант `play`: пакет `dev.nalinor.lockem`, имя везде «Lockem».
+- Приложение называется Lockem, пакет `dev.nalinor.lockem`. В коде только это имя: пакеты Kotlin, `namespace`, классы. Слов Quick Gestures в коде нет.
+- Вариант `play` берёт основные имя и пакет. Вариант `github` подменяет их при сборке: `applicationId` `com.quickgestures`, имя в Android «Quick Gestures» и его значок, в лаунчере по-прежнему «Lockem». `namespace` не меняется, поэтому полное имя компонента выглядит как `com.quickgestures/dev.nalinor.lockem.…`.
 - Комбинация: 3–12 нажатий, удержание от 500 мс, пауза больше 4 с сбрасывает набранное.
 - «Вместе»: нажаты с разницей до 80 мс, отпущены с разницей до 300 мс.
 - Возврат: громкость вниз зажать в первые 6 с после первой разблокировки, держать 3 с.
