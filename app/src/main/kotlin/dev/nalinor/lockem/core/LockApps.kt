@@ -4,6 +4,8 @@ import dev.nalinor.lockem.apps.Protection
 import dev.nalinor.lockem.hide.HideResult
 import dev.nalinor.lockem.hide.Hider
 import dev.nalinor.lockem.hide.Presence
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val PREPARE_MS = 2_000L
@@ -39,7 +41,10 @@ private suspend fun PersistentLockEngine.runBatch(
     request: Request?,
 ): LockReport {
     request?.answer?.invoke()
-    if (now.trial == null) runExtras { prepare(batch.targets.toSet()) }
+    if (now.trial == null) {
+        val prepared = withTimeoutOrNull(PREPARE_MS) { runExtras { prepare(batch.targets.toSet()) } }
+        if (prepared == null) disk.log.write(LogLevel.WARNING, LogPart.LOCK, LogEvent.EXTRA_FAILED)
+    }
     batch.execute(this)
     if (now.trial == null) runExtras { onLock() }
     return batch.finish(this)
@@ -151,12 +156,11 @@ private class LockBatch(
 @Suppress("TooGenericExceptionCaught")
 internal suspend fun PersistentLockEngine.runExtras(action: suspend LockExtra.() -> Unit) {
     for (extra in extras) {
-        val succeeded =
-            try {
-                withTimeoutOrNull(PREPARE_MS) { extra.action() } != null
-            } catch (_: Exception) {
-                false
-            }
-        if (!succeeded) disk.log.write(LogLevel.WARNING, LogPart.LOCK, LogEvent.EXTRA_FAILED)
+        try {
+            extra.action()
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            disk.log.write(LogLevel.WARNING, LogPart.LOCK, LogEvent.EXTRA_FAILED)
+        }
     }
 }

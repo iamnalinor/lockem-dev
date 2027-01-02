@@ -44,7 +44,13 @@ internal class LockStorage(
         }
 
     private suspend fun reload() {
-        val saved = preferences.load(::readSettings)
+        val saved =
+            try {
+                preferences.load(::readSettings)
+            } catch (_: IOException) {
+                log.write(LogLevel.ERROR, LogPart.LOCK, LogEvent.STATE_FILE_DAMAGED)
+                null
+            }
         hasSettings = saved != null
         choices.value = saved ?: Settings()
         val disk = loadRecord()
@@ -122,6 +128,7 @@ internal class LockStorage(
                 switches && !canSwitch(old, now) -> SettingsUpdate.MUST_LEAVE_FIRST
                 frozen && !new.apps.containsAll(old.apps) -> SettingsUpdate.MUST_RETURN_FIRST
                 new.apps.size > Settings.MAX_APPS -> SettingsUpdate.TOO_MANY_APPS
+                !new.apps.all(::validName) -> SettingsUpdate.NOT_SAVED
                 else -> writeSettings(new)
             }
         }
