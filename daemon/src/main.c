@@ -173,6 +173,7 @@ static void op_buzz(void *context) {
 
 static void op_run(void *context, bool hide, const char *package) {
     (void)context;
+    if (terminated) return; /* nobody would wait for it */
     command_input_t input = {.hide = hide, .mode = core.mode};
     strcpy(input.package, package);
     /* When it cannot start, the loop sees a command that runs without a job. */
@@ -235,11 +236,14 @@ static void call_ended(call_result_t result) {
     core_called(&core, now_ms(), result);
 }
 
-static void job_ended(int which, bool answered, const job_answer_t *answer) {
+/* Without an answer the job was killed, or died, or never started. */
+static void job_ended(int which, const job_answer_t *answer) {
+    static const job_answer_t none;
+    bool answered = answer != NULL;
+    if (!answered) answer = &none;
     int64_t now = now_ms();
     if (which == JOB_COMMAND) {
-        core_ran(&core, now, answered ? (run_result_t)answer->code : RAN_UNKNOWN,
-                 answered ? answer->text : NULL);
+        core_ran(&core, now, answered ? (run_result_t)answer->code : RAN_UNKNOWN, answer->text);
     } else if (which == JOB_CALL) {
         call_ended(answered ? (call_result_t)answer->code : CALL_FAILED);
     } else if (which == JOB_SCREEN && answered && answer->code >= 0) {
@@ -254,7 +258,7 @@ static void check_jobs(const struct pollfd *polled, int count) {
             if (!jobs[which].pid || jobs[which].fd != polled[i].fd) continue;
             job_answer_t answer;
             bool answered = job_end(&jobs[which], &answer);
-            job_ended(which, answered, &answer);
+            job_ended(which, answered ? &answer : NULL);
             break;
         }
     }
@@ -262,14 +266,14 @@ static void check_jobs(const struct pollfd *polled, int count) {
         if (!jobs[which].pid || now_ms() < jobs[which].ends_at) continue;
         job_kill(&jobs[which]);
         if (which == JOB_COMMAND) core_log(&core, 'e', LOG_PM_TIMEOUT, 0);
-        job_ended(which, false, NULL);
+        job_ended(which, NULL);
     }
     /* Jobs that could not even start: the phone is out of processes. */
     if (core.running && !jobs[JOB_COMMAND].pid && !leaving) {
         usleep(100000);
-        job_ended(JOB_COMMAND, false, NULL);
+        job_ended(JOB_COMMAND, NULL);
     }
-    if (core.session == SESSION_CALLING && !jobs[JOB_CALL].pid) job_ended(JOB_CALL, false, NULL);
+    if (core.session == SESSION_CALLING && !jobs[JOB_CALL].pid) job_ended(JOB_CALL, NULL);
 }
 
 static void read_session(void) {
@@ -474,7 +478,7 @@ static int serve(run_mode_t mode, const char *start, int signals) {
             job_answer_t answer;
             bool answered = job_end(&jobs[JOB_COMMAND], &answer);
             leaving = true;
-            job_ended(JOB_COMMAND, answered, &answer);
+            job_ended(JOB_COMMAND, answered ? &answer : NULL);
         }
     }
     for (int i = 0; i < JOBS; i++) job_kill(&jobs[i]);
@@ -525,7 +529,7 @@ static int become_the_only_one(bool replace) {
 
 static void close_everything(int keep) {
     int null = open("/dev/null", O_RDWR);
-    for (int fd = 0; fd < 3; fd++) dup2(null, fd);
+    for (int fd = 0; fd < 3 && null >= 0; fd++) dup2(null, fd);
     for (int fd = 3; fd < 1024; fd++)
         if (fd != keep && fd != home.folder) close(fd);
 }

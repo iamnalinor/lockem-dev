@@ -6,7 +6,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../src"
 CC="${CC:-gcc}"
 CFLAGS=(-std=c11 -D_GNU_SOURCE -Wall -Wextra -Wshadow -Wconversion -Werror -g
-  -fsanitize=address,undefined -fno-sanitize-recover=all -I "$SRC")
+  -fsanitize=address -fsanitize=undefined -fno-sanitize-recover=all -I "$SRC")
 
 echo "- compiler: $($CC --version | head -n1)"
 
@@ -26,7 +26,7 @@ check() {
   done
   {
     "$CC" "${CFLAGS[@]}" "$HERE/test_$name.c" "${sources[@]}" "$@" -o "$BIN_DIR/$name" && "$BIN_DIR/$name"
-  } > "$BIN_DIR/$name.log" 2>&1 &
+  } >"$BIN_DIR/$name.log" 2>&1 &
   names+=("$name")
   jobs+=($!)
 }

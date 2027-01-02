@@ -33,6 +33,7 @@ static int known(const keys_t *keys, const char *name) {
 }
 
 static void drop(keys_t *keys, int i) {
+    if (i < 0 || i >= keys->count) return;
     close(keys->devices[i].fd); /* gives the device back too */
     keys->devices[i] = keys->devices[--keys->count];
 }
