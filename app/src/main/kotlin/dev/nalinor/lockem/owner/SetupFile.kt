@@ -162,7 +162,7 @@ private fun validated(text: String): JsonObject {
     val json = readJson(text)
     val full = json["full"]?.jsonObject
     val markers = full?.get("steps")?.jsonObject.orEmpty()
-    markers.values.forEach { require(it.jsonPrimitive.booleanOrNull != null) }
+    markers.values.forEach { requireNotNull(it.jsonPrimitive.booleanOrNull) }
     full?.get("accounts")?.jsonArray?.forEach { previous(it.jsonObject) }
     full?.get("refused")?.jsonArray?.forEach { require(it.jsonPrimitive.isString) }
     return json

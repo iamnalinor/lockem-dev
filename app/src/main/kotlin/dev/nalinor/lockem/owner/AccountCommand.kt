@@ -67,9 +67,10 @@ internal suspend fun PrivilegedShell.removeAccounts(
     for (type in types) {
         val before = current.count { it == type }
         if (before == 0) continue
-        if (type !in packages) return setup.refuse(type)
-        run(policy.removalCommand(type))
-        current = accountTypes()
+        if (type in packages) {
+            run(policy.removalCommand(type))
+            current = accountTypes()
+        }
         if (current.count { it == type } >= before) return setup.refuse(type)
     }
     return setup.recount(current)
