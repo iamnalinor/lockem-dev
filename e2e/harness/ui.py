@@ -16,6 +16,8 @@ class Element:
     package: str
     enabled: bool
     bounds: tuple  # left, top, right, bottom
+    checkable: bool = False  # a switch, a checkbox or a row that works as one
+    checked: bool = False
 
 
 class Ui:
@@ -38,6 +40,8 @@ class Ui:
                 package=node.get("package"),
                 enabled=node.get("enabled") == "true",
                 bounds=tuple(map(int, re.findall(r"-?\d+", node.get("bounds")))),
+                checkable=node.get("checkable") == "true",
+                checked=node.get("checked") == "true",
             )
             for node in tree.iter("node")
         ]
@@ -52,6 +56,29 @@ class Ui:
 
     def wait_gone(self, text=None, description=None, timeout=30):
         self._wait(f"gone: text={text!r} description={description!r}", text, description, timeout, False)
+
+    def wait_switch(self, text, checked=None, timeout=30):
+        """Waits for the switch or checkbox in the row of this text, and for its state if one is given."""
+        last = []
+
+        def probe():
+            nonlocal last
+            try:
+                last = self.elements()
+            except CommandFailed as error:
+                last = [error]
+                return None
+            labels = [element for element in last if element.text == text]
+            if len(labels) != 1:
+                return None
+            _, top, _, bottom = labels[0].bounds
+            row = [e for e in last if e.checkable and e.bounds[1] < bottom and top < e.bounds[3]]
+            return row[0] if len(row) == 1 and checked in (None, row[0].checked) else None
+
+        try:
+            return wait_until(f"a switch next to {text!r}, checked={checked}", probe, timeout)
+        except TimedOut as error:
+            raise TimedOut(f"{error}. Last seen: {last}") from None
 
     def _wait(self, what, text, description, timeout, wanted):
         last = "nothing was read"
@@ -78,7 +105,9 @@ class Ui:
 
     def tap(self, text=None, description=None, timeout=30):
         """Waits for the element and taps its middle. Then wait for what the tap should bring."""
-        element = self.wait_for(text, description, timeout)
+        self.tap_element(self.wait_for(text, description, timeout))
+
+    def tap_element(self, element):
         if not element.enabled:
             raise AssertionError(f"disabled, so a tap does nothing: {element}")
         left, top, right, bottom = element.bounds

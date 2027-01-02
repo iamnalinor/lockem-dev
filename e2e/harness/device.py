@@ -1,5 +1,6 @@
 """The emulator: shell, apps, background commands, screen, reboot, and what to keep after a failure."""
 
+import contextlib
 import os
 import re
 import shlex
@@ -129,6 +130,23 @@ class Device:
     def shell(self, *arguments, timeout=60):
         """Runs one command as the shell user. Every argument arrives as it is, spaces included."""
         return self.adb("shell", "-T", shlex.join(arguments), timeout=timeout)
+
+    def run_adbd_as(self, who):
+        """"root" restarts adbd as root, "unroot" as the shell user again. The emulator's image allows it."""
+        uid = "0" if who == "root" else "2000"
+        if self.shell("id", "-u").strip() == uid:
+            return
+        # adbd restarts at once and may close the connection before it answers.
+        with contextlib.suppress(CommandFailed):
+            self.adb(who)
+
+        def ready():
+            try:
+                return self.shell("id", "-u", timeout=10).strip() == uid
+            except CommandFailed:
+                return False
+
+        wait_until(f"adb came back after {who}", ready)
 
     def background(self, *arguments, terminal=False):
         """terminal: for commands that hold their output back when nobody reads it on a terminal."""

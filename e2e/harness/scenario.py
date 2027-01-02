@@ -1,5 +1,6 @@
 """The base of every end-to-end test, with the emulator ready and cleaned up after each one."""
 
+import re
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,14 +34,15 @@ class Scenario(unittest.TestCase):
 
     def install(self, package):
         """Installs one of the test apps until the end of the test."""
-        self._install(self.config.test_apps[package], package)
+        self.install_apk(self.config.test_apps[package], package)
 
     def install_lockem(self):
         """Returns the package name: it differs between the builds."""
-        self._install(self.config.lockem_apk, self.config.lockem_package)
+        self.install_apk(self.config.lockem_apk, self.config.lockem_package)
         return self.config.lockem_package
 
-    def _install(self, apk, package):
+    def install_apk(self, apk, package):
+        """Installs any APK until the end of the test."""
         if self.device.installed(package):
             raise AssertionError(f"{package} was left by another test")
         self.device.install(apk)
@@ -48,14 +50,22 @@ class Scenario(unittest.TestCase):
 
     def command(self, package, command, /, **extras):
         """Asks a test app to do something and returns when it is done."""
+        answer = self.ask(package, command, **extras)
+        if answer != "ok":
+            raise AssertionError(f"{package} did not {command}: {answer}")
+
+    def ask(self, package, command, /, **extras):
+        """Like command, for a command that answers with something else than ok."""
         words = [word for name, value in extras.items() for word in ("--es", name, value)]
         # 32 is FLAG_INCLUDE_STOPPED_PACKAGES: a fresh app has never run.
         answer = self.device.shell(
             *("am", "broadcast", "-f", "32", "-n", f"{package}/lockem.test.Commands", "--es", "command", command),
             *words,
         )
-        if 'data="ok"' not in answer:
-            raise AssertionError(f"{package} did not {command}: {answer}")
+        found = re.search(r'data="(.*)"', answer, re.DOTALL)
+        if not found:
+            raise AssertionError(f"{package} did not answer {command}: {answer}")
+        return found.group(1)
 
     def add_account(self):
         """Installs the app with an account and adds the account."""

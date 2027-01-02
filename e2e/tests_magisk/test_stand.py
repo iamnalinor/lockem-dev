@@ -1,4 +1,4 @@
-"""The stand itself: Magisk gives root to an app only when the person says so, and survives a reboot."""
+"""The stand itself: Magisk gives root only to an app the person allowed, and is there after a reboot."""
 
 from harness import magisk
 from harness.checks import eventually
@@ -29,12 +29,10 @@ class StandTest(Scenario):
         self.addCleanup(magisk.run_as_root, self.device, f"rm -f {SCRIPT} {MARKER}")
         magisk.run_as_root(
             self.device,
-            "mkdir -p /data/adb/service.d && "
+            f"rm -f {MARKER} && mkdir -p /data/adb/service.d && "
             f"printf '#!/system/bin/sh\\nid -u > {MARKER}\\nchmod 644 {MARKER}\\n' > {SCRIPT} && "
             f"chmod 755 {SCRIPT}",
         )
-        self.assertEqual(self.device.shell("ls", "/data/local/tmp").split().count(MARKER.rsplit("/", 1)[1]), 0)
-
         self.device.reboot()
 
         self.assertEqual(magisk.version(self.device), magisk.VERSION)

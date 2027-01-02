@@ -1,6 +1,5 @@
 """The daemon on a whole Android: trust, sessions, real keys, and what is left when something dies."""
 
-import contextlib
 import os
 import re
 import subprocess
@@ -9,7 +8,7 @@ from pathlib import Path
 
 from harness.checks import App, app_state, eventually, expect_app, expect_no_process
 from harness.daemon import FAILED, NO_LIST, NOT_ALL, STARTED, UNTRUSTED, USAGE, Daemon, set_up
-from harness.device import CommandFailed, wait_until
+from harness.device import wait_until
 from harness.keys import POWER, VOLUME_DOWN, VOLUME_UP, click, sequence, shift
 from harness.scenario import ACCOUNT, PLAIN, Scenario
 
@@ -514,25 +513,10 @@ class RootTest(DaemonScenario):
     hidden = App.DISABLED | App.HIDDEN
 
     def setUp(self):
-        self._become("root")
-        self.addCleanup(self._become, "unroot")
-        super().setUp()
-
-    def _become(self, who):
         device = self.config.device
-        uid = "0" if who == "root" else "2000"
-        if device.shell("id", "-u").strip() == uid:
-            return
-        # adbd restarts at once and may close the connection before it answers.
-        with contextlib.suppress(CommandFailed):
-            device.adb(who)
-
-        def ready():
-            with contextlib.suppress(Exception):
-                return device.shell("id", "-u", timeout=10).strip() == uid
-            return False
-
-        wait_until(f"adb came back after {who}", ready)
+        device.run_adbd_as("root")
+        self.addCleanup(device.run_adbd_as, "unroot")
+        super().setUp()
 
     def test_combos_hide_and_return(self):
         keys = self.plug_in_keys()
