@@ -11,12 +11,12 @@ import dev.nalinor.lockem.daemon.TriggerCause
 /** Called once per verified Ready.session, before listening for requests. */
 suspend fun PersistentLockEngine.connected(session: DaemonConnection.Ready): LockReport =
     disk.operation(LockReport.Pending(false)) {
-        if (ready?.session != session.session || ready?.mode != session.mode) {
+        if (!ready.matches(session.session, session.mode)) {
             return@operation LockReport.Refused(Refusal.STALE)
         }
         val alone =
             session.alone?.let {
-                AloneUnlock(it.cause.reason(), Request(it.id, null) { daemon.acknowledge(it.id) })
+                AloneUnlock(it.cause.reason(), returnRequest(session.session, session.mode, it.id, null))
             }
         val report = accept(DaemonFindings(session.mode, session.held, alone))
         syncReturn(session)
@@ -28,21 +28,35 @@ suspend fun PersistentLockEngine.returnRequested(
     event: DaemonEvent.Trigger,
 ): LockReport =
     disk.operation(LockReport.Pending(false)) {
-        val live = ready
-        val current = live?.session == event.session && live.mode == event.mode
-        if (event.action != TriggerAction.UNLOCK || (!current && event.mode != settings.mode)) {
+        val current = ready?.takeIf { it.session == event.session }
+        val expectedMode = current?.mode ?: settings.mode
+        if (event.action != TriggerAction.UNLOCK || event.mode != expectedMode) {
             return@operation LockReport.Refused(Refusal.STALE)
         }
         val reason = event.cause.reason()
         val turn = if (reason == UnlockReason.COMBO) event.turn else null
-        val request =
-            Request(event.id, turn) {
-                if (ready?.session == event.session) daemon.acknowledge(event.id)
-            }
+        val request = returnRequest(event.session, event.mode, event.id, turn)
         val report = beginReturn(reason, request)
-        if (current && session.session == event.session && session.mode == event.mode) syncReturn(session)
+        if (current != null && session.matches(event.session, event.mode)) syncReturn(session)
         report
     }
+
+private fun DaemonConnection.Ready?.matches(
+    number: Long,
+    expected: Mode,
+): Boolean = this?.session == number && mode == expected
+
+/** A pending answer can outlive its session. A repeat supplies a new callback. */
+private fun PersistentLockEngine.returnRequest(
+    session: Long,
+    mode: Mode,
+    id: RequestId,
+    turn: Long?,
+): Request {
+    return Request(id, turn) {
+        if (ready.matches(session, mode)) daemon.acknowledge(id)
+    }
+}
 
 private fun TriggerCause.reason(): UnlockReason =
     when (this) {
