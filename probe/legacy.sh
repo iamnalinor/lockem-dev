@@ -1,4 +1,5 @@
 set -eu
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
 sdk=$ANDROID_HOME/cmdline-tools/latest/bin
 pkg='system-images;android-30;default;x86_64'
 "$sdk/sdkmanager" "emulator" "platform-tools" "$pkg" >/dev/null
