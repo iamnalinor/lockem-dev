@@ -298,25 +298,3 @@ private fun TitleIcon(painter: Painter) {
 }
 
 private const val TITLE_ICON_CORNER = 6f / 26f
-
-/** Two buttons side by side, or one above the other when large text needs the whole width. */
-@Composable
-fun ButtonPair(
-    modifier: Modifier = Modifier,
-    first: @Composable () -> Unit,
-    second: @Composable () -> Unit,
-) {
-    if (LocalDensity.current.fontScale > LARGEST_TEXT_FOR_PAIR) {
-        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LockemSpacing.buttons)) {
-            first()
-            second()
-        }
-    } else {
-        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(LockemSpacing.buttons)) {
-            Box(Modifier.weight(1f)) { first() }
-            Box(Modifier.weight(1f)) { second() }
-        }
-    }
-}
-
-private const val LARGEST_TEXT_FOR_PAIR = 1.5f

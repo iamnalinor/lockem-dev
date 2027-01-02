@@ -11,7 +11,6 @@ import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
 import java.io.File
-import java.time.Duration
 
 /**
  * Compares every gallery page with its accepted picture in `src/testDev/screens`, pixel by pixel.
@@ -29,7 +28,7 @@ class ScreenshotTest(
         setAnimatorScale(0f)
         look.apply(whole = page.mockup == null)
         openGallery(page).use {
-            passTime(Duration.ofSeconds(1))
+            passSecond()
             captureScreenRoboImage(File("src/testDev/screens/$page-$look.png"), Exact)
         }
     }

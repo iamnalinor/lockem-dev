@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -196,6 +197,7 @@ private fun RowScope.PressText(
 }
 
 @Composable
+@ReadOnlyComposable
 private fun keyNames(block: ComboBlock): String {
     val resources = LocalResources.current
     return block.keys

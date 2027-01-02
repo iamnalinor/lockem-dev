@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.nalinor.lockem.ui.theme.CheckboxMotion
 import dev.nalinor.lockem.ui.theme.LockemTheme
 import dev.nalinor.lockem.ui.theme.Motion
 
@@ -61,24 +62,24 @@ internal fun CheckboxMark(
     val colors = LockemTheme.colors
     val fill by animateColorAsState(
         if (checked) colors.button else colors.button.copy(alpha = 0f),
-        Motion.checkboxColor(),
+        CheckboxMotion.color(),
         label = "checkbox fill",
     )
     val border by animateColorAsState(
         if (checked) colors.button else colors.outline,
-        Motion.checkboxColor(),
+        CheckboxMotion.color(),
         label = "checkbox border",
     )
     val grown by animateFloatAsState(
-        if (checked) 1f else Motion.CHECKBOX_SMALL,
-        Motion.checkboxGrow(),
+        if (checked) 1f else CheckboxMotion.SMALL,
+        CheckboxMotion.grow(),
         label = "check size",
     )
-    val drawn by animateFloatAsState(if (checked) 1f else 0f, Motion.checkboxDraw(), label = "check line")
+    val drawn by animateFloatAsState(if (checked) 1f else 0f, CheckboxMotion.draw(), label = "check line")
     Spacer(
         modifier
             .graphicsLayer {
-                val scale = if (pressed) Motion.CHECKBOX_PRESSED else 1f
+                val scale = if (pressed) CheckboxMotion.PRESSED else 1f
                 scaleX = scale
                 scaleY = scale
             }.size(20.dp)

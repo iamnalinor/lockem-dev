@@ -34,10 +34,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nalinor.lockem.R
+import dev.nalinor.lockem.ui.theme.AppMotion
 import dev.nalinor.lockem.ui.theme.LockemShapes
 import dev.nalinor.lockem.ui.theme.LockemTheme
 import dev.nalinor.lockem.ui.theme.LockemType
-import dev.nalinor.lockem.ui.theme.Motion
 
 /** The icon of an installed app, always next to the name of the app, so it is not spoken. */
 @Composable
@@ -131,12 +131,12 @@ fun AppTile(
             AppTileState.Chosen -> colors.accent
             AppTileState.Hidden -> colors.outline
         },
-        Motion.appBorder(),
+        AppMotion.border(),
         label = "app border",
     )
     val shown by animateFloatAsState(
         if (state == AppTileState.Hidden) 0f else 1f,
-        Motion.hideApp(index),
+        AppMotion.hide(index),
         label = "app",
     )
     Column(
@@ -148,7 +148,7 @@ fun AppTile(
             Modifier.size(46.dp).drawBehind { tileBorder(border, dashed = state == AppTileState.Hidden) },
             contentAlignment = Alignment.Center,
         ) {
-            val small = Motion.HIDDEN_APP
+            val small = AppMotion.HIDDEN
             AppIcon(
                 painter,
                 Modifier.graphicsLayer {

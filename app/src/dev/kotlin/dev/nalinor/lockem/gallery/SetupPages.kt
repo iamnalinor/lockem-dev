@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.nalinor.lockem.R
@@ -84,7 +85,7 @@ private val Modes =
 @Composable
 internal fun ModePage(onBack: () -> Unit) {
     LockemScreen(
-        topBar = { SetupBar(1, onBack) },
+        topBar = { SetupBar(step = 1, onBack) },
         header = { ScreenHeader(stringResource(R.string.gallery_mode_title)) },
     ) {
         blocks(Modes) { ModeBlock(it, first = it === Modes.first()) }
@@ -135,7 +136,7 @@ private fun ScreenScope.doneSteps(steps: List<Int>) = blocks(steps) { SetupStep(
 @Composable
 internal fun SetupPage(onBack: () -> Unit) {
     LockemScreen(
-        topBar = { SetupBar(2, onBack) },
+        topBar = { SetupBar(step = 2, onBack) },
         header = { ScreenHeader(stringResource(R.string.gallery_mode_full_set_up)) },
         staggered = false,
         footer = {
@@ -178,7 +179,7 @@ private fun SignOutStep() {
 @Composable
 internal fun SetupWorkingPage(onBack: () -> Unit) {
     LockemScreen(
-        topBar = { SetupBar(2, onBack) },
+        topBar = { SetupBar(step = 2, onBack) },
         header = { ScreenHeader(stringResource(R.string.gallery_mode_full_set_up)) },
         staggered = false,
     ) {
@@ -197,7 +198,7 @@ internal fun SetupWorkingPage(onBack: () -> Unit) {
 @Composable
 internal fun SignBackPage(onBack: () -> Unit) {
     LockemScreen(
-        topBar = { SetupBar(2, onBack) },
+        topBar = { SetupBar(step = 2, onBack) },
         header = {
             ScreenHeader(
                 stringResource(R.string.gallery_sign_back_title),
@@ -228,7 +229,7 @@ internal fun AppsPage(onBack: () -> Unit) {
     var system by remember { mutableStateOf(false) }
     val found = SampleApp.entries.filter { it.label.contains(search.text, ignoreCase = true) }
     LockemScreen(
-        topBar = { SetupBar(3, onBack) },
+        topBar = { SetupBar(step = 3, onBack) },
         header = {
             Column {
                 ScreenHeader(stringResource(R.string.gallery_apps_title), Modifier.padding(bottom = 16.dp))
@@ -237,7 +238,8 @@ internal fun AppsPage(onBack: () -> Unit) {
         },
         footer = {
             val count = chosen.size + if (self) 1 else 0
-            LockemButton(stringResource(R.string.gallery_apps_next, count), onClick = {}, enabled = count > 0)
+            val text = pluralStringResource(R.plurals.gallery_apps_next, count, count)
+            LockemButton(text, onClick = {}, enabled = count > 0)
         },
     ) {
         block(key = "system") {
@@ -257,7 +259,7 @@ internal fun AppsPage(onBack: () -> Unit) {
 @Composable
 internal fun RecoveryPage(onBack: () -> Unit) {
     LockemScreen(
-        topBar = { SetupBar(SETUP_STEPS, onBack) },
+        topBar = { SetupBar(step = SETUP_STEPS, onBack) },
         header = {
             ScreenHeader(
                 title = stringResource(R.string.gallery_recovery_title),

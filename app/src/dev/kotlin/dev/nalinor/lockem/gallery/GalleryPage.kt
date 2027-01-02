@@ -30,6 +30,8 @@ enum class GalleryPage(
     Problem(R.string.gallery_problem, "75-St-account"),
 }
 
+// One line for every page: there is nothing complex in it.
+@Suppress("CyclomaticComplexMethod")
 @Composable
 internal fun GalleryScreen(
     page: GalleryPage,

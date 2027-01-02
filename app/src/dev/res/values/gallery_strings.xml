@@ -117,7 +117,10 @@
     <string name="gallery_apps_title">Choose apps to lock</string>
     <string name="gallery_apps_search">Search apps</string>
     <string name="gallery_apps_system">Show system apps</string>
-    <string name="gallery_apps_next">Next, %1$d selected</string>
+    <plurals name="gallery_apps_next">
+        <item quantity="one">Next, %1$d selected</item>
+        <item quantity="other">Next, %1$d selected</item>
+    </plurals>
     <string name="gallery_app_self_text">Still visible in Settings as %1$s</string>
     <string name="gallery_recovery_title">If you forget the combo</string>
     <string name="gallery_recovery_text">Remember one of these. While apps are locked, Lockem won’t show any hints. You can find it later in Settings → Recovery or in the Lockem docs.</string>

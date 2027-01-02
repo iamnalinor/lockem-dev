@@ -1,4 +1,5 @@
 import dev.detekt.gradle.extensions.FailOnSeverity
+import java.time.Duration
 
 plugins {
     alias(libs.plugins.android.application)
@@ -135,6 +136,8 @@ fun configureUnitTest(test: Test) {
     require(screens == "verify" || screens == "record") { "lockem.screens is $screens" }
     test.include("dev/nalinor/lockem/screens/**")
     test.maxHeapSize = "3g"
+    // Fails a stuck test before CI cancels the job, which would leave no pictures to look at.
+    test.timeout = Duration.ofMinutes(12)
     test.inputs.files(fileTree("src/testDev/screens"))
     test.outputs.upToDateWhen { screens == "verify" }
     test.outputs.cacheIf { screens == "verify" }

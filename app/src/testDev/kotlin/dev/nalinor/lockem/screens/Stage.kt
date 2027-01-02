@@ -17,6 +17,7 @@ import dev.nalinor.lockem.gallery.GalleryActivity
 import dev.nalinor.lockem.gallery.GalleryPage
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
 
 /** How a phone can look to the app. Two pixels for every dp, like the pictures of the mockup. */
@@ -50,10 +51,20 @@ fun setAnimatorScale(scale: Float) {
     Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, scale)
 }
 
-fun openGallery(page: GalleryPage): ActivityScenario<GalleryActivity> =
-    ActivityScenario.launch(GalleryActivity.intent(ApplicationProvider.getApplicationContext(), page))
+fun openGallery(page: GalleryPage): ActivityScenario<GalleryActivity> {
+    // Otherwise Robolectric draws the next frame as soon as it is asked for. Animations would end
+    // before the test sees them, and the spinner would never let it go on.
+    ShadowChoreographer.setPaused(true)
+    ShadowChoreographer.setFrameDelay(Frame)
+    return ActivityScenario.launch(GalleryActivity.intent(ApplicationProvider.getApplicationContext(), page))
+}
 
-fun passTime(time: Duration) = shadowOf(Looper.getMainLooper()).idleFor(time)
+/** One frame of a 60 Hz screen, in whole milliseconds like Robolectric's clock. */
+private val Frame = Duration.ofMillis(16)
+
+fun nextFrame() = shadowOf(Looper.getMainLooper()).idleFor(Frame)
+
+fun passSecond() = repeat((Duration.ofSeconds(1).toMillis() / Frame.toMillis()).toInt() + 1) { nextFrame() }
 
 /** The windows from the back to the front: the activity, then an open sheet. */
 fun windows(): List<View> = WindowInspector.getGlobalWindowViews()
@@ -71,6 +82,10 @@ fun SemanticsNode.spokenText(): String {
 }
 
 fun press(text: String) {
-    val node = spokenNodes().first { SemanticsActions.OnClick in it.config && text in it.spokenText() }
+    val buttons = spokenNodes().filter { SemanticsActions.OnClick in it.config }
+    val node =
+        checkNotNull(buttons.firstOrNull { text in it.spokenText() }) {
+            "no \"$text\" among ${buttons.map { it.spokenText() }}"
+        }
     node.config[SemanticsActions.OnClick].action?.invoke()
 }
