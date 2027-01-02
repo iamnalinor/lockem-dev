@@ -139,6 +139,10 @@
 
 `allowDependency` привязан к версии, поэтому при обновлении лицензию придётся посмотреть заново. Общего разрешения на LGPL не даём.
 
+- **Источник разрешения.** `libadb-android` и `spake2-android` опубликованы только на JitPack: их POM есть на `jitpack.io` и нет на Maven Central и в Google Maven. `bcprov-jdk15to18` и `conscrypt-android` есть на Maven Central. В [settings.gradle.kts](../settings.gradle.kts) для зависимостей сейчас только `google()` и `mavenCentral()` при `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, поэтому без репозитория JitPack сборка библиотеку не найдёт.
+
+Для шага 9 это три отдельных условия интеграции: репозиторий JitPack в `dependencyResolutionManagement`, записи `licensee` из таблицы выше и суммы новых артефактов в `gradle/verification-metadata.xml`.
+
 - **Страницы 16 КБ.** `libspake2.so` и `libconscrypt_jni.so` этих версий подходят: у всех сегментов LOAD на `arm64-v8a` и `x86_64` выравнивание 0x4000. Проверены сами файлы из AAR, выравнивание внутри нашего APK покажет сборка.
 
 **Найденная ошибка.** В 3.1.1 чтение потока зависает навсегда, если adbd закрыл его до первого чтения. Это случается как раз при сценарии «запустил демон и отключился». Автор знает: [№35](https://github.com/MuntashirAkon/libadb-android/issues/35) закрыт, [№33](https://github.com/MuntashirAkon/libadb-android/issues/33) и [№36](https://github.com/MuntashirAkon/libadb-android/issues/36) про ожидание без предела открыты, версии новее 3.1.1 нет. В опыте обошли меткой конца вывода.
