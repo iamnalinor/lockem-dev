@@ -183,9 +183,11 @@ JNIEXPORT jintArray JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_recorded(
     return pack_combo(env, &out);
 }
 
+/* NOLINTBEGIN(bugprone-easily-swappable-parameters) -- fixed JNI signature */
 JNIEXPORT jintArray JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_parse(JNIEnv *env,
                                                                              jobject thiz,
                                                                              jstring text) {
+    /* NOLINTEND(bugprone-easily-swappable-parameters) */
     (void)thiz;
     if (text == NULL) {
         return NULL;
@@ -211,9 +213,11 @@ JNIEXPORT jintArray JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_parse(JNI
     return pack_combo(env, &parsed);
 }
 
+/* NOLINTBEGIN(bugprone-easily-swappable-parameters) -- fixed JNI signature */
 JNIEXPORT jstring JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_format(JNIEnv *env,
                                                                             jobject thiz,
                                                                             jintArray packed) {
+    /* NOLINTEND(bugprone-easily-swappable-parameters) */
     (void)thiz;
     combo_t combo;
     if (!unpack_combo(env, packed, &combo)) {
@@ -227,9 +231,11 @@ JNIEXPORT jstring JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_format(JNIE
     return (*env)->NewStringUTF(env, buf);
 }
 
+/* NOLINTBEGIN(bugprone-easily-swappable-parameters) -- fixed JNI signature */
 JNIEXPORT jint JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_validate(JNIEnv *env,
                                                                            jobject thiz,
                                                                            jintArray packed) {
+    /* NOLINTEND(bugprone-easily-swappable-parameters) */
     (void)thiz;
     if (packed == NULL) {
         return (jint)combo_validate_presses(NULL, 0);

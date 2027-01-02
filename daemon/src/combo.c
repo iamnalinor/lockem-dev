@@ -143,8 +143,8 @@ static bool combo_structure_valid(const combo_press_t *presses, size_t len) {
                 }
                 /* Once a direct child unit of a pair finishes, check the 300ms/380ms ceiling:
                  * a childless HOLD containing a member of the direct parent pair is impossible. */
-                bool unit_ends = (i + 1u == len) || !presses[i + 1u].with_previous ||
-                                 presses[i + 1u].depth != d;
+                bool unit_ends =
+                    (i + 1u == len) || !presses[i + 1u].with_previous || presses[i + 1u].depth != d;
                 if (unit_ends) {
                     bool has_child = (i + 1u < len) && (presses[i + 1u].depth == (uint8_t)(d + 1u));
                     if (!has_child && cur->kind == COMBO_HOLD) {
