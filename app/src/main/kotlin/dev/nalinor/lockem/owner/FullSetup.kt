@@ -27,12 +27,17 @@ class FullSetup internal constructor(
     /** Only after the person confirms the consequences of signing out. */
     suspend fun signOut(shell: PrivilegedShell): FullState =
         inspect(shell) { setup, state, types ->
-            if (state == FullState.ConfirmSignOut) shell.removeAccounts(policy, setup, types) else state
+            if (state != FullState.ConfirmSignOut) return@inspect state
+            withOriginal(shell, setup) { shell.removeAccounts(policy, setup, types) }
         }
 
     suspend fun assign(shell: PrivilegedShell): FullState =
         inspect(shell) { setup, state, _ ->
-            if (state == FullState.CanAssign) appoint(shell, setup) else state
+            if (state != FullState.CanAssign) return@inspect state
+            withOriginal(shell, setup) {
+                setup.mark(Step.ASSIGN, false)
+                assignAndVerify(shell, setup)
+            }
         }
 
     /** On every opening, including after a lost dpm reply. Null means we are not the owner. */
@@ -64,28 +69,22 @@ class FullSetup internal constructor(
                 shell.blockers()?.let { return@operation it }
                 setup.mark(Step.CHECK, true)
                 val types = shell.accountTypes()
-                if (types.isEmpty() && setup.interruptedRemoval) setup.mark(Step.REMOVE, true)
-                val state =
-                    when {
-                        types.isEmpty() -> FullState.CanAssign
-                        setup.interruptedRemoval -> FullState.OpenSettings
-                        else -> FullState.ConfirmSignOut
-                    }
-                next(setup, state, types)
+                next(setup, setup.recount(types), types)
             },
         )
 
-    private suspend fun appoint(
+    private suspend fun withOriginal(
         shell: PrivilegedShell,
         setup: SetupFile,
+        action: suspend () -> FullState,
     ): FullState {
+        val saved = originals.saved(RestoreAt.RESET) ?: return FullState.Unreadable
         setup.mark(Step.BACKUP, false)
-        val enabled = shell.backupEnabled()
+        val value = if (BACKUP in saved) saved.getValue(BACKUP).value else shell.backupEnabled()?.toString()
         var state: FullState = FullState.NotSaved
-        originals.change(BACKUP, enabled.toString(), RestoreAt.RESET) {
+        originals.change(BACKUP, value, RestoreAt.RESET) {
             setup.mark(Step.BACKUP, true)
-            setup.mark(Step.ASSIGN, false)
-            state = assignAndVerify(shell, setup)
+            state = action()
         }
         return state
     }
@@ -104,30 +103,14 @@ class FullSetup internal constructor(
         return if (policy.owner) restore(setup) else FullState.Refused(reply.output.trim())
     }
 
-    private suspend fun restore(setup: SetupFile): FullState {
-        if (setup.restored) return FullState.Ready(false)
-        setup.mark(Step.ASSIGN, true)
-        val value =
-            originals
-                .saved(RestoreAt.RESET)
-                ?.get(BACKUP)
-                ?.value
-                ?.toBooleanStrictOrNull()
-        setup.mark(Step.RESTORE, false)
-        val restored = value == false || (value == true && restoreBackup())
-        if (restored) setup.mark(Step.RESTORE, true)
+    private fun restore(setup: SetupFile): FullState {
+        setup.noteOwner(Step.ASSIGN, true)
+        val active = policy.serviceActive()
+        if (!active) setup.noteOwner(Step.RESTORE, false)
+        val restored = active || policy.restoreService()
+        if (restored) setup.noteOwner(Step.RESTORE, true)
         return FullState.Ready(!restored)
     }
-
-    // Some devices refuse the call with a service-specific runtime exception.
-    @Suppress("TooGenericExceptionCaught")
-    private fun restoreBackup(): Boolean =
-        try {
-            if (!policy.backup) policy.enableBackup()
-            policy.backup
-        } catch (_: RuntimeException) {
-            false
-        }
 
     // Invalid JSON fields and system service failures must not look like a clean phone.
     @Suppress("TooGenericExceptionCaught")

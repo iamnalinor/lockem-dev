@@ -36,3 +36,22 @@ internal class AndroidOwnerPolicy(
         policy.setBackupServiceEnabled(admin, true)
     }
 }
+
+// Policy calls can fail with vendor-specific runtime exceptions. Check the service again on open.
+@Suppress("TooGenericExceptionCaught")
+internal fun OwnerPolicy.serviceActive(): Boolean =
+    try {
+        backup
+    } catch (_: RuntimeException) {
+        false
+    }
+
+// The owner's ban is independent of the user's backup preference, including when that was off.
+@Suppress("TooGenericExceptionCaught")
+internal fun OwnerPolicy.restoreService(): Boolean =
+    try {
+        enableBackup()
+        backup
+    } catch (_: RuntimeException) {
+        false
+    }

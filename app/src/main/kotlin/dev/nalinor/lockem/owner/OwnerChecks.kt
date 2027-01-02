@@ -64,12 +64,16 @@ internal fun parseAccounts(dump: String): List<MatchResult> {
 internal suspend fun PrivilegedShell.accountTypes(): List<String> =
     parseAccounts(dump("account")).map { it.groupValues[2] }
 
-internal suspend fun PrivilegedShell.backupEnabled(): Boolean {
+internal suspend fun PrivilegedShell.backupEnabled(): Boolean? {
     val result = run(listOf("bmgr", "enabled"))
-    if (result.exitCode != 0) throw Unreadable()
-    return when (result.output.trim()) {
-        "Backup Manager currently enabled" -> true
-        "Backup Manager currently disabled" -> false
-        else -> throw Unreadable()
-    }
+    if (result.exitCode != 0) return null
+    val answers =
+        result.output.lineSequence().mapNotNull { line ->
+            when (line.trim()) {
+                "Backup Manager currently enabled" -> true
+                "Backup Manager currently disabled" -> false
+                else -> null
+            }
+        }
+    return answers.singleOrNull()
 }

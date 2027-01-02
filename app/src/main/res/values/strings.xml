@@ -4,4 +4,5 @@
     <string name="app_name" translatable="false">Lockem</string>
     <!-- The name Android shows: in Settings, installers and system dialogs. -->
     <string name="system_name" translatable="false">Lockem</string>
+    <string name="full_backup_retry">Android blocked Lockem from restoring access to backups. Lockem will try again the next time you open it.</string>
 </resources>

@@ -6,6 +6,7 @@ import dev.nalinor.lockem.core.readJson
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -29,12 +30,8 @@ internal class SetupFile(
     files: File,
 ) {
     private val file = StateFile(files, "setup")
-    private val root =
-        if (file.exists) {
-            file.load(::readJson) ?: throw Unreadable()
-        } else {
-            buildJsonObject { put("version", 1) }
-        }
+    private val loaded = file.load(::validated)
+    private val root = loaded ?: buildJsonObject { put("version", 1) }
     private val progress = root["full"]?.jsonObject
     private val steps =
         progress
@@ -42,6 +39,13 @@ internal class SetupFile(
             ?.jsonObject
             .orEmpty()
             .toMutableMap()
+    private val refused =
+        progress
+            ?.get("refused")
+            ?.jsonArray
+            .orEmpty()
+            .map { it.jsonPrimitive.content }
+            .toMutableSet()
     var accounts =
         progress
             ?.get("accounts")
@@ -50,8 +54,31 @@ internal class SetupFile(
             .map { previous(it.jsonObject) }
         private set
 
-    val interruptedRemoval get() = steps[Step.REMOVE.name]?.jsonPrimitive?.boolean == false
-    val restored get() = steps[Step.RESTORE.name]?.jsonPrimitive?.boolean == true
+    init {
+        if (loaded == null && file.exists) steps["accountsLost"] = JsonPrimitive(true)
+    }
+
+    val accountsLost get() = steps["accountsLost"]?.jsonPrimitive?.boolean == true
+
+    fun recount(types: List<String>): FullState {
+        val changed = refused.retainAll(types.toSet())
+        if (types.isEmpty() && steps[Step.REMOVE.name] == JsonPrimitive(false)) {
+            mark(Step.REMOVE, true)
+        } else if (changed) {
+            save()
+        }
+        return when {
+            types.isEmpty() -> FullState.CanAssign
+            refused.isNotEmpty() -> FullState.OpenSettings
+            else -> FullState.ConfirmSignOut
+        }
+    }
+
+    fun refuse(type: String): FullState {
+        refused += type
+        save()
+        return FullState.OpenSettings
+    }
 
     fun remember(
         types: List<String>,
@@ -62,7 +89,7 @@ internal class SetupFile(
         val known = accounts.associateBy { it.type }.toMutableMap()
         for ((type, count) in counts) {
             val previous = known[type]?.count ?: 0
-            known[type] = PreviousAccount(type, packages[type] ?: throw Unreadable(), maxOf(previous, count))
+            known[type] = PreviousAccount(type, packages[type].orEmpty(), maxOf(previous, count))
         }
         accounts = known.values.toList()
         mark(Step.LIST, true)
@@ -75,6 +102,25 @@ internal class SetupFile(
         if (next != current) mark(Step.RETURN, next)
     }
 
+    fun finishReturn(): Boolean {
+        if (steps[Step.RETURN.name] != JsonPrimitive(true)) return false
+        accounts = emptyList()
+        steps.remove(Step.RETURN.name)
+        save()
+        return true
+    }
+
+    /** The owner already exists. Disk pressure must never prevent lifting the backup ban. */
+    fun noteOwner(
+        step: Step,
+        verified: Boolean,
+    ) {
+        if (steps[step.name] != JsonPrimitive(verified)) {
+            steps[step.name] = JsonPrimitive(verified)
+            write()
+        }
+    }
+
     fun mark(
         step: Step,
         verified: Boolean,
@@ -82,9 +128,18 @@ internal class SetupFile(
         if (step == Step.ASSIGN && !verified) steps.remove(Step.RESTORE.name)
         if (step == Step.REMOVE && !verified) steps.remove(Step.RETURN.name)
         steps[step.name] = JsonPrimitive(verified)
+        save()
+    }
+
+    private fun save() {
+        if (!write()) throw IOException()
+    }
+
+    private fun write(): Boolean {
         val next =
             buildJsonObject {
                 put("steps", JsonObject(steps))
+                putJsonArray("refused") { refused.forEach { add(JsonPrimitive(it)) } }
                 putJsonArray("accounts") {
                     for (row in accounts) {
                         add(
@@ -97,13 +152,23 @@ internal class SetupFile(
                     }
                 }
             }
-        if (!file.write(JsonObject(root + ("full" to next)).toString())) throw IOException()
+        return file.write(JsonObject(root + ("full" to next)).toString())
     }
-
-    private fun previous(row: JsonObject): PreviousAccount =
-        PreviousAccount(
-            row.getValue("type").jsonPrimitive.content,
-            row.getValue("app").jsonPrimitive.content,
-            row.getValue("count").jsonPrimitive.int,
-        )
 }
+
+private fun validated(text: String): JsonObject {
+    val json = readJson(text)
+    val full = json["full"]?.jsonObject
+    val markers = full?.get("steps")?.jsonObject.orEmpty()
+    markers.values.forEach { require(it.jsonPrimitive.booleanOrNull != null) }
+    full?.get("accounts")?.jsonArray?.forEach { previous(it.jsonObject) }
+    full?.get("refused")?.jsonArray?.forEach { require(it.jsonPrimitive.isString) }
+    return json
+}
+
+private fun previous(row: JsonObject): PreviousAccount =
+    PreviousAccount(
+        row.getValue("type").jsonPrimitive.content,
+        row.getValue("app").jsonPrimitive.content,
+        row.getValue("count").jsonPrimitive.int,
+    )

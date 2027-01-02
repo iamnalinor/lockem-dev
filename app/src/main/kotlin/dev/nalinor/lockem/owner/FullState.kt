@@ -1,5 +1,7 @@
 package dev.nalinor.lockem.owner
 
+import dev.nalinor.lockem.R
+
 enum class Obstacle { PRIVATE_SPACE, WORK_PROFILE, CLONE, OTHER_USER, OTHER_OWNER }
 
 sealed interface FullState {
@@ -28,8 +30,10 @@ sealed interface FullState {
 
     /** Owner only. The daemon, Accessibility and battery settings are separate setup steps. */
     data class Ready(
-        val manualBackup: Boolean,
-    ) : FullState
+        val retryBackup: Boolean,
+    ) : FullState {
+        val warning get() = if (retryBackup) R.string.full_backup_retry else null
+    }
 }
 
 data class AccountReturn(

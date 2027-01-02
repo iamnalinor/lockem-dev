@@ -60,19 +60,19 @@ internal suspend fun PrivilegedShell.removeAccounts(
     setup: SetupFile,
     types: List<String>,
 ): FullState {
-    setup.remember(types, policy.authenticators())
+    val packages = policy.authenticators()
+    setup.remember(types, packages)
     setup.mark(Step.REMOVE, false)
-    val remaining = types.toMutableList()
+    var current = types
     for (type in types) {
-        val result = run(policy.removalCommand(type))
-        remaining.remove(type)
-        val actual = accountTypes()
-        val expected = remaining.groupingBy { it }.eachCount()
-        val confirmed = result.exitCode == 0 && result.output.trim() == "removed"
-        if (!confirmed || actual.groupingBy { it }.eachCount() != expected) return FullState.OpenSettings
+        val before = current.count { it == type }
+        if (before == 0) continue
+        if (type !in packages) return setup.refuse(type)
+        run(policy.removalCommand(type))
+        current = accountTypes()
+        if (current.count { it == type } >= before) return setup.refuse(type)
     }
-    setup.mark(Step.REMOVE, true)
-    return FullState.CanAssign
+    return setup.recount(current)
 }
 
 private fun OwnerPolicy.removalCommand(type: String) =
