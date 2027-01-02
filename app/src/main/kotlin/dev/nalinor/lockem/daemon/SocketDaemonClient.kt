@@ -221,6 +221,7 @@ class SocketDaemonClient(
     private fun Message.trigger(session: DaemonSession) =
         DaemonEvent.Trigger(
             session = session.id,
+            mode = session.greeting.mode,
             id = RequestId(daemon(0), number(1, 1..SEQUENCE_MAX)),
             turn = number(2, 0..Long.MAX_VALUE),
             timeMs = number(3, 0..Long.MAX_VALUE),

@@ -111,8 +111,13 @@ class DriverProvider : ContentProvider() {
 
             is DaemonEvent.Trigger -> {
                 events += "trigger ${event.action} ${event.cause} ${event.id.sequence}"
-                // The daemon repeats it in the next session.
-                if (!answers || event.session != currentSession) return
+                // A living daemon repeats a lock in the next session. An unlock may be its last word.
+                val counts =
+                    when (event.action) {
+                        TriggerAction.LOCK -> event.session == currentSession
+                        TriggerAction.UNLOCK -> event.mode == mode
+                    }
+                if (!answers || !counts) return
                 // Without its own list the app leaves this one to the daemon.
                 if (event.cause == TriggerCause.COMPUTER && config() == null) return
                 if (event.action == TriggerAction.LOCK ||
