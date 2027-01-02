@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - name: Build the probe apps
         run: |
-          context/emulator-checks/build.sh > "$RUNNER_TEMP/build.log" 2>&1 || { tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
+          bash context/emulator-checks/build.sh > "$RUNNER_TEMP/build.log" 2>&1 || { tail -40 "$RUNNER_TEMP/build.log"; exit 1; }
           tail -8 "$RUNNER_TEMP/build.log"
       - name: Enable KVM
         run: |
