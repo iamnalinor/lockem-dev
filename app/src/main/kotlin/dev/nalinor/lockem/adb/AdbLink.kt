@@ -40,8 +40,7 @@ interface AdbLink {
 
     /**
      * Turns wireless debugging on if it is off, connects, turns USB debugging on, runs [block] and
-     * disconnects, also when [block] fails. Android shows its debugging notification for exactly that
-     * long.
+     * disconnects, also when [block] fails. There is no timing guarantee for clearing the notification.
      *
      * USB debugging stays on in Full and Light on every version of Android, because without it the
      * daemon can die together with wireless debugging. Both settings are changed only through

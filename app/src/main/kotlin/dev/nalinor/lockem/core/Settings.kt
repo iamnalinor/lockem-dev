@@ -50,11 +50,11 @@ data class Settings(
 enum class SettingsUpdate {
     SAVED,
 
-    /** [LockStatus.mustReturn], and the change would drop an app from the list. */
+    /** A return or exit is pending, and the change would drop an app from the list. */
     MUST_RETURN_FIRST,
 
     /**
-     * The mode can be switched only between [LockEngine.leave] and [LockEngine.stay], when nothing must
+     * Switching requires a verified [LockEngine.giveUpRights] for a mode change and no outstanding
      * return. The first choice of a mode is free.
      */
     MUST_LEAVE_FIRST,
@@ -67,9 +67,8 @@ enum class SettingsUpdate {
 }
 
 /**
- * Shares one lock with [LockEngine], held only for a check and a write, never while apps are being
- * hidden. The engine takes it to read the list and write [LockState.LOCKING], this store to read
- * [LockStatus.mustReturn] and write the settings. So an app cannot leave the list between the two.
+ * Shares the cross-process operation lock with [LockEngine]. Reloads the status under that lock
+ * before checking [LockStatus.mustReturn] and writing. Engine-internal writes use the existing lock.
  */
 interface SettingsStore {
     val settings: StateFlow<Settings>

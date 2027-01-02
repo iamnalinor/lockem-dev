@@ -28,14 +28,16 @@ interface PrivilegedShell {
 interface DaemonStarter {
     /**
      * Returns null when the command ran, or the reason why it did not. Only [DaemonConnection.Ready]
-     * with [DaemonAbility.FULL] means success, so the caller waits for it. With [replace] a daemon that
-     * is already running is stopped first, which takes up to 20 seconds when it is busy.
+     * with [DaemonAbility.FULL] means success, so the caller waits for it. With [replace] a running
+     * daemon of the same mode is stopped first, which takes up to 20 seconds when it is busy.
+     * Never displace a different mode that still has to finish a return.
      */
     suspend fun start(replace: Boolean): AccessProblem?
 
     /**
      * Makes this installation of Lockem the one the daemon trusts, by its signing certificate. Only the
-     * setup calls it, after the person has just paired ADB or granted root.
+     * setup calls it, after the person has just paired ADB or granted root. Never replace trust
+     * or discard the old state until all apps held by the previous installation are back.
      */
     suspend fun trust(): AccessProblem?
 }

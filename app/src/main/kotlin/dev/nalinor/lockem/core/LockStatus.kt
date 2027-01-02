@@ -23,6 +23,12 @@ enum class UnlockReason {
 /** Why Lockem gives up the right to hide apps. While it is set, nothing can be hidden. */
 enum class Leaving { RESET, MODE_CHANGE }
 
+/** Written before the first irreversible action. [verified] expires when the process dies. */
+data class RightsRelease(
+    val from: Mode?,
+    val verified: Boolean = false,
+)
+
 /**
  * One press of the keys seen by one daemon process. It stays the same when the daemon repeats it. Later
  * requests of the same daemon have a greater [sequence].
@@ -43,8 +49,8 @@ class Request(
      * - when the request is refused, after [id] is remembered;
      * - at once when [id] or a later request of the same daemon was answered before.
      *
-     * An unlock that cannot be written to disk runs it at the end instead, so that the daemon takes
-     * over if this process dies. When such an unlock is [LockReport.Pending], it does not run.
+     * An unsaved unlock runs it only after every app is back or a later write accepts the return.
+     * A repeat while pending or partial is still the same return, even after the turn changed.
      */
     val answer: suspend () -> Unit,
 )
@@ -101,7 +107,8 @@ sealed interface LockReport {
 
     /**
      * The process died while it was hiding apps. Nothing more was hidden after that: what is in view
-     * stays in view until the person locks again. Only [LockEngine.resumeInterrupted] finds it.
+     * stays in view until the person locks again. Also reported when reconciliation finds Lockem
+     * still in view after the final state was written with [LockStatus.selfHidden].
      */
     data object Interrupted : LockReport
 
@@ -110,7 +117,7 @@ sealed interface LockReport {
     ) : LockReport
 }
 
-/** Everything about the lock. Only [strays] is not on disk: it is found again at every start. */
+/** [strays] and verification of the released rights are checked afresh at every start. */
 data class LockStatus(
     val state: LockState = LockState.UNLOCKED,
     /** Grows with every change of [state] or [selfHidden]. */
@@ -119,7 +126,7 @@ data class LockStatus(
      * Apps that Lockem may have hidden and has not seen back. It is a duty to return them, not a
      * permission to hide them again. Can be empty while locked.
      */
-    val held: Set<String> = emptySet(),
+    val heldByMode: Map<Mode, Set<String>> = emptyMap(),
     val paused: Boolean = false,
     /** [LockReport.Pending] is the last answer. */
     val waitingForAccess: Boolean = false,
@@ -135,9 +142,15 @@ data class LockStatus(
     val strays: Set<String> = emptySet(),
     /** Set by [LockEngine.leave]. Survives a restart, and only [LockEngine.stay] clears it. */
     val leaving: Leaving? = null,
+    /** Only [LockEngine.giveUpRights] can cross this boundary. Cancellation is then forbidden. */
+    val release: RightsRelease? = null,
     /** How the last lock or unlock ended, until the next one. Null before the first. */
     val lastReport: LockReport? = null,
 ) {
+    /** For display only. Return each debt through its own mode, even for the same package name. */
+    val held: Set<String>
+        get() = heldByMode.values.flatten().toSet()
+
     /**
      * Something may still have to come back. Until it is false, no app leaves the list, the mode does
      * not change, and the right to hide apps is not given up. An empty [held] is not enough.

@@ -8,6 +8,7 @@ import dev.nalinor.lockem.core.KeyChange
 import dev.nalinor.lockem.core.KeyFeed
 import dev.nalinor.lockem.core.KeyInput
 import dev.nalinor.lockem.core.KeySource
+import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.core.RequestId
 import dev.nalinor.lockem.daemon.AccessProblem
 import dev.nalinor.lockem.daemon.ComboTarget
@@ -72,12 +73,15 @@ class FakeDaemonClient :
         ability: DaemonAbility = DaemonAbility.FULL,
         hasKeys: Boolean,
         alone: StandaloneReturn? = null,
+        mode: Mode = Mode.LIGHT,
     ) {
         lastSession += 1
         if (ability == DaemonAbility.FULL) config = configured
+        if (ability == DaemonAbility.RETURN_ONLY) armed = ComboTarget.NONE
         connection.value =
             DaemonConnection.Ready(
                 session = lastSession,
+                mode = mode,
                 ability = ability,
                 versionCode = 1,
                 startedBy = DaemonStart.APP,
@@ -144,6 +148,9 @@ class FakeDaemonClient :
         target: ComboTarget,
     ) {
         if (ready?.session != session) return
+        if (ready?.ability == DaemonAbility.RETURN_ONLY && target != ComboTarget.UNLOCK && target != ComboTarget.NONE) {
+            return
+        }
         armedSession = session
         this.turn = turn
         armed = target
@@ -164,15 +171,18 @@ class FakeDaemonClient :
         return answer(packageName, leaves = setOf(HideResult.Gone))
     }
 
-    override suspend fun show(packageName: String): HideResult {
-        if (ready == null) return HideResult.NoAccess
+    override suspend fun show(
+        mode: Mode,
+        packageName: String,
+    ): HideResult {
+        if (ready?.mode != mode) return HideResult.NoAccess
         return answer(packageName, leaves = setOf(HideResult.Gone, HideResult.Done))
     }
 
     override suspend fun stop(force: Boolean): StopResult {
-        if (ready == null) return StopResult.NoAnswer
-        held.toList().forEach { show(it) }
-        if (held.isNotEmpty() && !force) return StopResult.HoldsApps(held.toSet())
+        val mode = ready?.mode ?: return StopResult.NoAnswer
+        held.toList().forEach { show(mode, it) }
+        if (held.isNotEmpty() && !force) return StopResult.HoldsApps(mode, held.toSet())
         held.clear()
         armed = ComboTarget.NONE
         disconnect()

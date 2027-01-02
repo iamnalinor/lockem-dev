@@ -1,6 +1,7 @@
 package dev.nalinor.lockem.contract
 
 import dev.nalinor.lockem.core.AutoLock
+import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.daemon.ComboTarget
 import dev.nalinor.lockem.daemon.DaemonAbility
 import dev.nalinor.lockem.daemon.DaemonClient
@@ -91,7 +92,7 @@ abstract class DaemonClientContract {
         runBlocking<Unit> {
             rig.connect()
             assertEquals(HideResult.NoAccess, client.hide(A))
-            assertEquals(HideResult.Done, client.show(A))
+            assertEquals(HideResult.Done, client.show(Mode.LIGHT, A))
             client.arm(session, turn = 1, ComboTarget.NONE)
             assertEquals(HideResult.Done, client.hide(A))
         }
@@ -106,9 +107,26 @@ abstract class DaemonClientContract {
             assertNull(rig.config)
             client.arm(session, turn = 1, ComboTarget.LOCK)
             assertEquals(HideResult.NoAccess, client.hide(A))
+            assertFalse(rig.fires(TriggerAction.LOCK, TriggerCause.COMBO))
             rig.disconnect()
             rig.connect()
             assertEquals(CONFIG.copy(revision = 2), rig.config)
+        }
+
+    @Test
+    fun returnOnlyNeverFiresALockEvenAfterAFullSession() =
+        runBlocking<Unit> {
+            rig.connect()
+            client.arm(session, turn = 1, ComboTarget.LOCK)
+            rig.disconnect()
+            rig.connect(DaemonAbility.RETURN_ONLY)
+            assertFalse(rig.fires(TriggerAction.LOCK, TriggerCause.COMBO))
+            client.arm(session, turn = 2, ComboTarget.LOCK)
+            assertFalse(rig.fires(TriggerAction.LOCK, TriggerCause.AUTO))
+            client.arm(session, turn = 2, ComboTarget.BOTH)
+            assertFalse(rig.fires(TriggerAction.LOCK, TriggerCause.COMBO))
+            client.arm(session, turn = 2, ComboTarget.UNLOCK)
+            assertTrue(rig.fires(TriggerAction.UNLOCK, TriggerCause.COMBO))
         }
 
     @Test
@@ -134,8 +152,15 @@ abstract class DaemonClientContract {
         runBlocking<Unit> {
             rig.connect()
             client.keep(session, setOf(A, B))
+            assertEquals(HideResult.NoAccess, client.show(Mode.ROOT, A))
+            assertEquals(setOf(A, B), rig.held)
             rig.failures[A] = HideResult.Failed(null)
-            assertEquals(StopResult.HoldsApps(setOf(A)), client.stop(force = false))
+            assertEquals(StopResult.HoldsApps(Mode.LIGHT, setOf(A)), client.stop(force = false))
+            assertTrue(client.connection.value is DaemonConnection.Ready)
+            assertEquals(setOf(A), rig.held)
+            rig.disconnect()
+            rig.connect()
+            assertEquals(setOf(A), (client.connection.value as DaemonConnection.Ready).held)
             assertEquals(StopResult.Stopped, client.stop(force = true))
         }
 

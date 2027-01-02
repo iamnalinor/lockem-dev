@@ -2,6 +2,7 @@ package dev.nalinor.lockem.fake
 
 import dev.nalinor.lockem.adb.AdbResult
 import dev.nalinor.lockem.contract.DaemonClientContract
+import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.daemon.AccessProblem
 import dev.nalinor.lockem.daemon.ComboTarget
 import dev.nalinor.lockem.daemon.DaemonAbility
@@ -28,7 +29,7 @@ class FakeDaemonClientTest : DaemonClientContract() {
     fun nothingWorksWithoutASession() =
         runBlocking {
             assertEquals(HideResult.NoAccess, client.hide(A))
-            assertEquals(HideResult.NoAccess, client.show(A))
+            assertEquals(HideResult.NoAccess, client.show(Mode.LIGHT, A))
             assertEquals(StopResult.NoAnswer, client.stop(force = true))
             client.arm(session = 1, turn = 1, ComboTarget.LOCK)
             assertNull(client.trigger(TriggerAction.LOCK))
@@ -41,7 +42,7 @@ class FakeDaemonClientTest : DaemonClientContract() {
             client.arm(session, turn = 1, ComboTarget.LOCK)
             client.hide(A)
             client.failures[A] = HideResult.Failed(null)
-            assertEquals(StopResult.HoldsApps(setOf(A)), client.stop(force = false))
+            assertEquals(StopResult.HoldsApps(Mode.LIGHT, setOf(A)), client.stop(force = false))
             assertInstanceOf(DaemonConnection.Ready::class.java, client.connection.value)
             assertEquals(StopResult.Stopped, client.stop(force = true))
             assertEquals(DaemonConnection.Off(), client.connection.value)
@@ -54,10 +55,10 @@ class FakeDaemonClientTest : DaemonClientContract() {
             client.arm(session, turn = 1, ComboTarget.LOCK)
             client.failures[A] = HideResult.Unknown
             client.hide(A)
-            client.show(A)
+            client.show(Mode.LIGHT, A)
             assertEquals(setOf(A), client.held)
             client.failures.clear()
-            client.show(A)
+            client.show(Mode.LIGHT, A)
             assertEquals(emptySet<String>(), client.held)
         }
 
@@ -66,7 +67,7 @@ class FakeDaemonClientTest : DaemonClientContract() {
         runBlocking {
             client.connect(DaemonAbility.RETURN_ONLY)
             assertEquals(HideResult.NoAccess, client.hide(A))
-            assertEquals(HideResult.Done, client.show(A))
+            assertEquals(HideResult.Done, client.show(Mode.LIGHT, A))
         }
 
     @Test

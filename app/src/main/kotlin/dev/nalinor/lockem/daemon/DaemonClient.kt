@@ -4,6 +4,7 @@ import dev.nalinor.lockem.core.AutoLock
 import dev.nalinor.lockem.core.ComboText
 import dev.nalinor.lockem.core.KeyChange
 import dev.nalinor.lockem.core.KeyFeed
+import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.core.RequestId
 import dev.nalinor.lockem.hide.HideResult
 import kotlinx.coroutines.flow.Flow
@@ -31,9 +32,8 @@ enum class DaemonAbility {
     FULL,
 
     /**
-     * A daemon of another version that could not be replaced yet, or one of the previous mode that
-     * still holds apps. It returns apps and listens to combos. It hides nothing, and no settings are
-     * sent to it.
+     * A daemon of another version that could not be replaced yet, or a previous mode needed to
+     * finish a return. Only the unlock combo is available. No settings are sent to it.
      */
     RETURN_ONLY,
 }
@@ -53,6 +53,8 @@ sealed interface DaemonConnection {
          * last one. [hasKeys] can change within a session, and nothing else does.
          */
         val session: Long,
+        /** From hello, checked against the caller's UID before publishing this session. */
+        val mode: Mode,
         val ability: DaemonAbility,
         val versionCode: Int,
         val startedBy: DaemonStart,
@@ -139,6 +141,7 @@ sealed interface StopResult {
      * [dev.nalinor.lockem.core.LockEngine.adopt]. Never the answer to a forced stop.
      */
     data class HoldsApps(
+        val mode: Mode,
         val held: Set<String>,
     ) : StopResult {
         override fun toString(): String = "HoldsApps(${held.size})"
@@ -150,7 +153,8 @@ sealed interface StopResult {
 
 /**
  * One live session with one daemon. A newer session of the same mode replaces the previous one. A daemon
- * of another mode gets a session only while it still holds apps, and then the others wait.
+ * of another mode gets a return-only session if either side has a debt of that mode or the daemon
+ * reports [StandaloneReturn]. Other modes wait until that return is confirmed.
  *
  * Safe to call from any coroutine. Lines are sent in the order of the calls. Nothing here throws when
  * the session breaks: [hide], [show] and [stop] say so in their result, the rest is dropped, and the
@@ -174,7 +178,7 @@ interface DaemonClient {
     suspend fun configure(config: DaemonConfig)
 
     /**
-     * Gives the daemon our list, so that it can return the apps without us. Only adds: an app leaves
+     * Gives the daemon only the debts of its own mode. Only adds: an app leaves
      * the daemon's list when [show] is done. Not needed in Full.
      */
     suspend fun keep(
@@ -182,7 +186,10 @@ interface DaemonClient {
         held: Set<String>,
     )
 
-    /** Chooses what the daemon listens to. Every trigger resets it to [ComboTarget.NONE]. */
+    /**
+     * Every trigger resets the target to [ComboTarget.NONE]. A [DaemonAbility.RETURN_ONLY] session
+     * starts disarmed and accepts only [ComboTarget.NONE] and [ComboTarget.UNLOCK].
+     */
     suspend fun arm(
         session: Long,
         turn: Long,
@@ -204,7 +211,11 @@ interface DaemonClient {
      */
     suspend fun hide(packageName: String): HideResult
 
-    suspend fun show(packageName: String): HideResult
+    /** Reject a different session mode with [HideResult.NoAccess] before sending anything. */
+    suspend fun show(
+        mode: Mode,
+        packageName: String,
+    ): HideResult
 
     /**
      * Makes the daemon return what it holds, delete its files and leave. With [force] it leaves even if

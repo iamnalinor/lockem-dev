@@ -79,16 +79,16 @@ class FakeLockEngineTest : LockEngineContract() {
     @Test
     fun daemonThatActedAloneWinsOverInterruptedLocking() =
         runBlocking {
-            engine.status.value = LockStatus(state = LockState.LOCKING, held = setOf(A))
+            engine.status.value = LockStatus(state = LockState.LOCKING, heldByMode = mapOf(Mode.LIGHT to setOf(A)))
             assertEquals(LockReport.Interrupted, engine.resumeInterrupted())
             assertEquals(LockState.LOCKED, status.state)
             var answers = 0
             val alone = AloneUnlock(UnlockReason.BOOT_KEY, Request(ID, turn = null) { answers++ })
-            engine.adopt(DaemonFindings(held = setOf(B), alone = alone))
+            engine.adopt(DaemonFindings(Mode.LIGHT, held = setOf(B), alone = alone))
             assertEquals(LockState.UNLOCKED, status.state)
             assertTrue(status.paused)
             assertEquals(1, answers)
-            engine.adopt(DaemonFindings(held = emptySet(), alone = alone))
+            engine.adopt(DaemonFindings(Mode.LIGHT, held = emptySet(), alone = alone))
             assertEquals(2, answers)
         }
 
@@ -96,7 +96,7 @@ class FakeLockEngineTest : LockEngineContract() {
     fun appsKnownOnlyToTheDaemonBecomeHeld() =
         runBlocking {
             engine.hidden += C
-            engine.adopt(DaemonFindings(held = setOf(C), alone = null))
+            engine.adopt(DaemonFindings(Mode.LIGHT, held = setOf(C), alone = null))
             assertEquals(LockState.LOCKED, status.state)
             assertEquals(setOf(C), status.held)
         }
@@ -110,7 +110,7 @@ class FakeLockEngineTest : LockEngineContract() {
             assertTrue(status.waitingForAccess)
             assertEquals(LockReport.Refused(Refusal.NOT_NOW), engine.lock(LockReason.COMBO))
             engine.hasAccess = true
-            assertEquals(LockReport.Completed, engine.adopt(DaemonFindings(held = setOf(A, B), alone = null)))
+            assertEquals(LockReport.Completed, engine.adopt(DaemonFindings(Mode.LIGHT, setOf(A, B), null)))
             assertEquals(LockState.UNLOCKED, status.state)
             assertFalse(status.waitingForAccess)
         }
@@ -160,7 +160,7 @@ class FakeLockEngineTest : LockEngineContract() {
             assertEquals(LockReport.Pending(saved = true), engine.endTrial())
             assertEquals(C, status.trial)
             engine.hasAccess = true
-            engine.adopt(DaemonFindings(held = setOf(C), alone = null))
+            engine.adopt(DaemonFindings(Mode.LIGHT, held = setOf(C), alone = null))
             assertNull(status.trial)
         }
 
@@ -180,7 +180,15 @@ class FakeLockEngineTest : LockEngineContract() {
             assertEquals(SettingsUpdate.SAVED, store.update { it.copy(apps = listOf(C)) })
             assertEquals(SettingsUpdate.MUST_LEAVE_FIRST, store.update { it.copy(mode = Mode.FULL) })
             engine.leave(Leaving.MODE_CHANGE)
+            assertEquals(SettingsUpdate.MUST_LEAVE_FIRST, store.update { it.copy(mode = Mode.FULL) })
+            assertTrue(engine.giveUpRights(force = false) { true })
             assertEquals(SettingsUpdate.SAVED, store.update { it.copy(mode = Mode.FULL) })
+            assertFalse(engine.stay())
+            engine.mode = Mode.FULL
+            engine.hasAccess = false
+            assertFalse(engine.stay())
+            engine.hasAccess = true
+            assertTrue(engine.stay())
         }
 
     @Test
