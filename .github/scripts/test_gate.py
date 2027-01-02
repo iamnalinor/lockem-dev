@@ -12,6 +12,7 @@ def needs(**results):
         "daemon-test": "skipped",
         "kotlin": "success",
         "build": "success",
+        "combo": "success",
         "e2e": "success",
         "codeql": "skipped",
     }

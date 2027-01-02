@@ -67,6 +67,21 @@ android {
         compose = true
     }
 
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
+    testOptions {
+        unitTests.all {
+            it.useJUnitPlatform()
+            System.getProperty("lockem.nativeLibDir")?.let { dir ->
+                it.systemProperty("java.library.path", dir)
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -110,4 +125,7 @@ dependencies {
 
     detektPlugins(libs.compose.rules.detekt)
     detektPlugins(project(":lint-rules"))
+
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }

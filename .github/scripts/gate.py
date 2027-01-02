@@ -12,6 +12,7 @@ JOBS = {
     "daemon-test": "daemon",
     "kotlin": "app",
     "build": "app",
+    "combo": "app",
     "e2e": "app",
     "codeql": "codeql",
 }

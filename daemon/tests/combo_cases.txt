@@ -1,0 +1,828 @@
+# Shared test suite for lockem combo recognizer (executed through both C and JNI).
+# Format:
+#   case <name>
+#     mode record
+#     target <combo|none>
+#     reset
+#     down <time_ms> <key> [expect <NONE|MATCH|RECORDED|TOO_LONG>]
+#     up <time_ms> <key> [expect <NONE|MATCH|RECORDED|TOO_LONG>]
+#     recorded <text|empty>
+#     recorded_presses <key:c|h:depth:0|1,...>
+#     validate_recorded <OK|comma-separated flags>
+#     parse_ok <text>
+#     parse_err |<raw_text>|
+#     validate_parsed <text> <OK|comma-separated flags>
+#     validate_presses <empty|key:c|h:depth:0|1,...> <OK|comma-separated flags>
+#   end
+
+# ============================================================================
+# 1. Hold threshold boundary: 499 ms (CLICK) vs 500 ms (HOLD) vs 501 ms (HOLD)
+# ============================================================================
+
+case hold_boundary_499_is_click
+mode record
+down 0 115
+up 499 115 expect RECORDED
+recorded 115c
+recorded_presses 115:c:0:0
+end
+
+case hold_boundary_500_is_hold
+mode record
+down 0 115
+up 500 115 expect RECORDED
+recorded 115h
+recorded_presses 115:h:0:0
+end
+
+case hold_boundary_501_is_hold
+mode record
+down 0 115
+up 501 115 expect RECORDED
+recorded 115h
+recorded_presses 115:h:0:0
+end
+
+case zero_duration_is_click
+mode record
+down 100 115
+up 100 115 expect RECORDED
+recorded 115c
+end
+
+# ============================================================================
+# 2. Together down boundary: 80 ms (together) vs 81 ms (not together)
+# ============================================================================
+
+case together_down_80ms_is_pair
+mode record
+down 0 115
+down 80 114
+up 200 115
+up 200 114 expect RECORDED
+recorded 114c+115c
+recorded_presses 114:c:0:0,115:c:0:1
+end
+
+case together_down_81ms_same_up_is_nested
+mode record
+down 0 115
+down 81 114
+up 200 115
+up 200 114 expect RECORDED
+recorded 115h(114c)
+recorded_presses 115:h:0:0,114:c:1:0
+end
+
+case together_down_81ms_later_up_is_sequential
+mode record
+down 0 115
+down 81 114
+up 200 115
+up 250 114 expect RECORDED
+recorded 115c,114c
+recorded_presses 115:c:0:0,114:c:0:0
+end
+
+# ============================================================================
+# 3. Together up boundary: 300 ms (together) vs 301 ms (not together)
+# ============================================================================
+
+case together_up_300ms_second_later_is_pair
+mode record
+down 0 115
+down 50 114
+up 200 115
+up 500 114 expect RECORDED
+recorded 114c+115c
+recorded_presses 114:c:0:0,115:c:0:1
+end
+
+case together_up_301ms_second_later_is_sequential
+mode record
+down 0 115
+down 50 114
+up 200 115
+up 501 114 expect RECORDED
+recorded 115c,114c
+recorded_presses 115:c:0:0,114:c:0:0
+end
+
+case together_up_300ms_first_later_is_pair_hold
+mode record
+down 0 115
+down 50 114
+up 200 114
+up 500 115 expect RECORDED
+recorded 114h+115h
+recorded_presses 114:h:0:0,115:h:0:1
+end
+
+case together_up_301ms_first_later_is_nested
+mode record
+down 0 115
+down 50 114
+up 200 114
+up 501 115 expect RECORDED
+recorded 115h(114c)
+recorded_presses 115:h:0:0,114:c:1:0
+end
+
+# ============================================================================
+# 4. Pairs in both orders and kind from longer duration
+# ============================================================================
+
+case pair_order_high_then_low
+mode record
+down 0 115
+down 30 114
+up 180 114
+up 200 115 expect RECORDED
+recorded 114c+115c
+end
+
+case pair_order_low_then_high
+mode record
+down 0 114
+down 30 115
+up 180 115
+up 200 114 expect RECORDED
+recorded 114c+115c
+end
+
+case pair_kind_from_longer_first
+mode record
+down 0 115
+down 40 114
+up 450 114
+up 500 115 expect RECORDED
+recorded 114h+115h
+end
+
+case pair_kind_from_longer_second
+mode record
+down 0 114
+down 40 115
+up 450 114
+up 540 115 expect RECORDED
+recorded 114h+115h
+end
+
+case pair_both_under_500_is_click
+mode record
+down 0 115
+down 40 114
+up 450 114
+up 499 115 expect RECORDED
+recorded 114c+115c
+end
+
+case pair_matches_regardless_of_key_order
+target 114c+115c,116c
+down 0 115
+down 40 114
+up 160 115
+up 190 114
+down 300 116
+up 400 116 expect MATCH
+# Now press in opposite order (114 first, 115 second)
+down 500 114
+down 540 115
+up 660 114
+up 690 115
+down 800 116
+up 900 116 expect MATCH
+end
+
+# ============================================================================
+# 5. Reset gap boundary: 4000 ms (kept) vs 4001 ms (reset)
+# ============================================================================
+
+case reset_gap_4000ms_kept_in_recording
+mode record
+down 0 115
+up 100 115 expect RECORDED
+down 4100 114
+up 4200 114 expect RECORDED
+down 8200 116
+up 8300 116 expect RECORDED
+recorded 115c,114c,116c
+end
+
+case reset_gap_4001ms_clears_in_recording
+mode record
+down 0 115
+up 100 115 expect RECORDED
+down 4101 114
+up 4201 114 expect RECORDED
+recorded 114c
+end
+
+case reset_gap_4000ms_matches_4001ms_does_not
+target 115c,114c,115c
+# Exactly 4000 ms gaps -> matches
+down 0 115
+up 100 115
+down 4100 114
+up 4200 114
+down 8200 115
+up 8300 115 expect MATCH
+# 4001 ms gap between 1st and 2nd -> does not match
+down 10000 115
+up 10100 115
+down 14101 114
+up 14201 114
+down 14500 115
+up 14600 115 expect NONE
+end
+
+# ============================================================================
+# 6. Light overlap (sequential presses in one cluster)
+# ============================================================================
+
+case light_overlap_two_clicks
+mode record
+down 0 115
+down 100 114
+up 150 115
+up 250 114 expect RECORDED
+recorded 115c,114c
+recorded_presses 115:c:0:0,114:c:0:0
+end
+
+case light_overlap_chain_of_three
+mode record
+down 0 115
+down 100 114
+up 150 115
+down 200 116
+up 250 114
+up 350 116 expect RECORDED
+recorded 115c,114c,116c
+end
+
+case light_overlap_hold_then_click
+mode record
+down 0 115
+down 500 114
+up 600 115
+up 700 114 expect RECORDED
+recorded 115h,114c
+end
+
+case light_overlap_matches_sequential_target
+target 115c,114c,116c
+down 0 115
+down 100 114
+up 150 115
+up 250 114
+down 300 116
+up 400 116 expect MATCH
+end
+
+# ============================================================================
+# 7. Nesting in both orders, short-outer forced hold, multiple & deep nesting
+# ============================================================================
+
+case nested_115_holds_114
+mode record
+down 0 115
+down 150 114
+up 300 114
+up 600 115 expect RECORDED
+recorded 115h(114c)
+recorded_presses 115:h:0:0,114:c:1:0
+end
+
+case nested_114_holds_115
+mode record
+down 0 114
+down 150 115
+up 300 115
+up 600 114 expect RECORDED
+recorded 114h(115c)
+recorded_presses 114:h:0:0,115:c:1:0
+end
+
+case nested_order_matters_for_matching
+target 115h(114c),115c
+# Wrong outer/inner order: 114h(115c),115c -> no match
+down 0 114
+down 150 115
+up 300 115
+up 600 114
+down 700 115
+up 800 115 expect NONE
+# Right order: 115h(114c),115c -> match
+down 1000 115
+down 1150 114
+up 1300 114
+up 1600 115
+down 1700 115
+up 1800 115 expect MATCH
+end
+
+case nested_short_outer_under_500ms_is_still_hold
+mode record
+down 0 115
+down 100 114
+up 200 114
+up 300 115 expect RECORDED
+recorded 115h(114c)
+end
+
+case nested_hold_inside_hold
+mode record
+down 0 115
+down 150 114
+up 700 114
+up 1200 115 expect RECORDED
+recorded 115h(114h)
+end
+
+case nested_deep_two_levels
+mode record
+down 0 116
+down 150 115
+down 300 114
+up 450 114
+up 800 115
+up 1000 116 expect RECORDED
+recorded 116h(115h(114c))
+recorded_presses 116:h:0:0,115:h:1:0,114:c:2:0
+end
+
+case nested_fast_double_click_same_key_not_paired
+mode record
+down 0 115
+down 100 114
+up 140 114
+down 160 114
+up 200 114
+up 600 115 expect RECORDED
+recorded 115h(114c,114c)
+recorded_presses 115:h:0:0,114:c:1:0,114:c:1:0
+end
+
+case nested_fast_non_overlapping_keys_not_paired
+mode record
+down 0 116
+down 100 115
+up 130 115
+down 150 114
+up 180 114
+up 600 116 expect RECORDED
+recorded 116h(115c,114c)
+recorded_presses 116:h:0:0,115:c:1:0,114:c:1:0
+end
+
+# ============================================================================
+# 8. Three keys: greedy pair, pair with child, pair inside hold, diff parents
+# ============================================================================
+
+case three_keys_together_greedy_pair_then_single
+mode record
+down 0 115
+down 30 114
+down 60 116
+up 200 115
+up 210 114
+up 220 116 expect RECORDED
+recorded 114c+115c,116c
+recorded_presses 114:c:0:0,115:c:0:1,116:c:0:0
+end
+
+case three_keys_together_third_nested_in_short_pair
+mode record
+down 0 115
+down 30 114
+down 60 116
+up 200 116
+up 240 114
+up 250 115 expect RECORDED
+recorded 114h+115h(116c)
+recorded_presses 114:h:0:0,115:h:0:1,116:c:1:0
+end
+
+case three_keys_pair_inside_hold_both_orders
+mode record
+down 0 116
+down 200 115
+down 240 114
+up 340 114
+up 350 115
+up 1000 116 expect RECORDED
+recorded 116h(114c+115c)
+recorded_presses 116:h:0:0,114:c:1:0,115:c:1:1
+reset
+down 0 116
+down 200 114
+down 240 115
+up 340 115
+up 350 114
+up 1000 116 expect RECORDED
+recorded 116h(114c+115c)
+end
+
+case three_keys_child_inside_pair_both_orders
+mode record
+down 0 115
+down 40 114
+down 300 116
+up 450 116
+up 950 114
+up 1000 115 expect RECORDED
+recorded 114h+115h(116c)
+reset
+down 0 114
+down 40 115
+down 300 116
+up 450 116
+up 950 115
+up 1000 114 expect RECORDED
+recorded 114h+115h(116c)
+end
+
+case three_keys_child_released_between_pair_ups
+mode record
+down 0 115
+down 40 114
+down 300 116
+up 950 114
+up 970 116
+up 1000 115 expect RECORDED
+recorded 114h+115h(116h)
+end
+
+case three_keys_different_parents_monotonic
+mode record
+down 0 116
+down 200 115
+down 260 114
+up 350 115
+up 400 116
+up 500 114 expect RECORDED
+recorded 116h(115c),114c
+recorded_presses 116:h:0:0,115:c:1:0,114:c:0:0
+end
+
+# ============================================================================
+# 9. Duplicate downs (autorepeat), missing downs (stray ups), invalid keys, reset
+# ============================================================================
+
+case duplicate_downs_and_stray_ups_ignored
+mode record
+# Stray up before any down
+up 10 115 expect NONE
+# Invalid keys ignored
+down 20 0 expect NONE
+up 30 0 expect NONE
+down 40 -5 expect NONE
+down 50 65536 expect NONE
+# Autorepeat downs must not reset down_ms (0..500 is HOLD, not 450..500)
+down 100 115 expect NONE
+down 300 115 expect NONE
+down 550 115 expect NONE
+up 600 115 expect RECORDED
+# Duplicate up ignored
+up 650 115 expect NONE
+recorded 115h
+end
+
+case reset_recovers_from_lost_up
+target 115c,114c,115c
+down 0 115
+# Up lost for 115; caller calls reset()
+reset
+down 500 115
+up 600 115
+down 700 114
+up 800 114
+down 900 115
+up 1000 115 expect MATCH
+end
+
+# ============================================================================
+# 10. Tail matching, cluster boundary enforcement, long prefix, no target
+# ============================================================================
+
+case tail_matching_ignores_leading_noise
+target 115c,114c,116c
+down 0 114
+up 100 114
+down 200 114
+up 300 114
+down 400 115
+up 500 115
+down 600 114
+up 700 114
+down 800 116
+up 900 116 expect MATCH
+end
+
+case tail_matching_must_start_on_cluster_boundary
+target 115c,114c,116c
+# Cluster 1 is a light overlap [114c, 115c]; 115c is NOT at a cluster boundary.
+down 0 114
+down 100 115
+up 150 114
+up 250 115 expect NONE
+down 300 114
+up 400 114 expect NONE
+down 500 116
+up 600 116 expect NONE
+end
+
+case tail_matching_after_more_than_12_noise_presses
+target 115c,114c,116c
+down 0 114
+up 50 114
+down 100 114
+up 150 114
+down 200 114
+up 250 114
+down 300 114
+up 350 114
+down 400 114
+up 450 114
+down 500 114
+up 550 114
+down 600 114
+up 650 114
+down 700 114
+up 750 114
+down 800 114
+up 850 114
+down 900 114
+up 950 114
+down 1000 114
+up 1050 114
+down 1100 114
+up 1150 114
+down 1200 114
+up 1250 114
+# Now the actual 3-press target
+down 1300 115
+up 1350 115
+down 1400 114
+up 1450 114
+down 1500 116
+up 1550 116 expect MATCH
+end
+
+case no_target_never_matches
+target none
+down 0 115
+up 100 115 expect NONE
+down 200 114
+up 300 114 expect NONE
+down 400 115
+up 500 115 expect NONE
+end
+
+# ============================================================================
+# 11. Identical lock/unlock combos & buffer clear after match
+# ============================================================================
+
+case identical_combos_never_fire_twice
+target 115c,114c,115c
+down 0 115
+up 100 115
+down 200 114
+up 300 114
+down 400 115
+up 500 115 expect MATCH
+# Caller switches target to the identical unlock combo
+target 115c,114c,115c
+down 600 115
+up 700 115 expect NONE
+down 800 114
+up 900 114 expect NONE
+down 1000 115
+up 1100 115 expect MATCH
+end
+
+case repeating_combo_clears_buffer_on_match
+target 115c,115c,115c
+down 0 115
+up 100 115 expect NONE
+down 200 115
+up 300 115 expect NONE
+down 400 115
+up 500 115 expect MATCH
+# 4th click must NOT immediately match using presses 2+3+4
+down 600 115
+up 700 115 expect NONE
+down 800 115
+up 900 115 expect NONE
+down 1000 115
+up 1100 115 expect MATCH
+end
+
+# ============================================================================
+# 12. Target change clears buffer and ignores held keys until all are up
+# ============================================================================
+
+case target_change_with_single_key_down_drains
+target 115c,114c,115c
+down 0 115
+up 100 115
+down 200 114
+# Change target while 114 is held down
+target 114c,115c,114c
+# Releasing 114 must be ignored (not counted as first 114c of new target!)
+up 300 114 expect NONE
+down 400 115
+up 500 115 expect NONE
+down 600 114
+up 700 114 expect NONE
+# Now complete fresh target: 114c, 115c, 114c (114 at 600..700 is press 1!)
+down 800 115
+up 900 115 expect NONE
+down 1000 114
+up 1100 114 expect MATCH
+end
+
+case target_change_with_keys_down_drains_overlapping_new_down
+target 115c,114c,115c
+down 0 115
+# Change target while 115 is down
+target 114c,115c,116c
+# User presses 114 BEFORE releasing 115 -> still draining until ALL keys are up
+down 100 114 expect NONE
+up 200 115 expect NONE
+up 300 114 expect NONE
+# If 114 had been accepted, 115+116 would match; it must NOT match!
+down 400 115
+up 500 115 expect NONE
+down 600 116
+up 700 116 expect NONE
+# Now full fresh target matches
+down 800 114
+up 900 114 expect NONE
+down 1000 115
+up 1100 115 expect NONE
+down 1200 116
+up 1300 116 expect MATCH
+end
+
+case target_change_clears_partial_buffer_when_no_keys_down
+target 115c,114c,116c
+down 0 115
+up 100 115
+down 200 114
+up 300 114
+target 115c,114c,116c
+down 400 116
+up 500 116 expect NONE
+end
+
+# ============================================================================
+# 13. Recording TOO_LONG (13th press) & Validation errors/warnings
+# ============================================================================
+
+case recording_12_ok_13th_reports_too_long
+mode record
+down 0 115
+up 50 115 expect RECORDED
+down 100 114
+up 150 114 expect RECORDED
+down 200 115
+up 250 115 expect RECORDED
+down 300 114
+up 350 114 expect RECORDED
+down 400 115
+up 450 115 expect RECORDED
+down 500 114
+up 550 114 expect RECORDED
+down 600 115
+up 650 115 expect RECORDED
+down 700 114
+up 750 114 expect RECORDED
+down 800 115
+up 850 115 expect RECORDED
+down 900 114
+up 950 114 expect RECORDED
+down 1000 115
+up 1050 115 expect RECORDED
+down 1100 114
+up 1150 114 expect RECORDED
+recorded 115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c
+validate_recorded OK
+# 13th press reports TOO_LONG and preserves the 12 recorded presses
+down 1200 116
+up 1250 116 expect TOO_LONG
+recorded 115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c
+end
+
+case recording_pair_crossing_12_reports_too_long
+mode record
+down 0 115
+up 50 115 expect RECORDED
+down 100 114
+up 150 114 expect RECORDED
+down 200 115
+up 250 115 expect RECORDED
+down 300 114
+up 350 114 expect RECORDED
+down 400 115
+up 450 115 expect RECORDED
+down 500 114
+up 550 114 expect RECORDED
+down 600 115
+up 650 115 expect RECORDED
+down 700 114
+up 750 114 expect RECORDED
+down 800 115
+up 850 115 expect RECORDED
+down 900 114
+up 950 114 expect RECORDED
+down 1000 115
+up 1050 115 expect RECORDED
+# 11 presses so far; a 2-key pair makes 13 -> TOO_LONG
+down 1100 114
+down 1120 115
+up 1200 114
+up 1220 115 expect TOO_LONG
+recorded 115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c
+end
+
+case validation_errors_and_warnings
+validate_presses empty TOO_SHORT
+validate_presses 115:c:0:0 TOO_SHORT
+validate_presses 115:c:0:0,115:c:0:0 TOO_SHORT
+validate_presses 114:c:0:0,116:c:0:1 TOO_SHORT,SCREENSHOT
+validate_presses 115:c:0:0,114:c:0:0,115:c:0:0,114:c:0:0,115:c:0:0,114:c:0:0,115:c:0:0,114:c:0:0,115:c:0:0,114:c:0:0,115:c:0:0,114:c:0:0,115:c:0:0 TOO_LONG
+validate_presses 115:c:0:0,115:c:0:0,115:c:0:0,115:c:0:0,115:c:0:0,115:c:0:0,115:c:0:0,115:c:0:0,115:c:0:0,115:c:0:0,115:c:0:0,115:c:0:0,115:c:0:0 TOO_LONG,SAME_KEY_CLICKS
+validate_parsed 115c,115c,115c SAME_KEY_CLICKS
+validate_parsed 115c,115h,115c OK
+validate_parsed 115c,114c,115c OK
+validate_parsed 114c+116c,115c SCREENSHOT
+validate_parsed 116h(114c),115c SCREENSHOT
+validate_parsed 114h(116c),115c SCREENSHOT
+validate_parsed 116h(115h(114c)) SCREENSHOT
+validate_parsed 115h+116h(114c) SCREENSHOT
+validate_parsed 114h+115h(116c) SCREENSHOT
+validate_parsed 115h(114c+116c) SCREENSHOT
+validate_parsed 116c,114c,115c OK
+validate_parsed 115h(116c,114c) OK
+validate_parsed 115c+116c,114c OK
+end
+
+# ============================================================================
+# 14. Strict text parser: canonical accepted, everything else rejected
+# ============================================================================
+
+case text_parser_valid_canonical
+parse_ok 115c,114c,115c
+parse_ok 115h(114c),114c+115c
+parse_ok 114h+115h(116c)
+parse_ok 116h(115h(114c))
+parse_ok 116h(114c+115c)
+parse_ok 1c,2h,65535c
+parse_ok 115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c
+end
+
+case text_parser_rejects_invalid_and_non_canonical
+# Empty and length bounds
+parse_err ||
+parse_err |115c|
+parse_err |114c+115c|
+parse_err |115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c|
+# Non-canonical pair ordering, same-key pair, triple, mixed kinds
+parse_err |115c+114c,116c|
+parse_err |114c+114c,115c|
+parse_err |114c+115c+116c|
+parse_err |114c+115h,116c|
+parse_err |114h+115c,116c|
+# Click with children, children before +
+parse_err |115c(114c),116c|
+parse_err |114c+115c(116c)|
+parse_err |114h(116c)+115h|
+# Self-nesting (physically impossible)
+parse_err |115h(115c),114c|
+parse_err |115h(114h(115c))|
+parse_err |114h+115h(115c)|
+# Bad key syntax / range / kind case
+parse_err |0c,114c,115c|
+parse_err |0115c,114c,115c|
+parse_err |65536c,114c,115c|
+parse_err |-115c,114c,115c|
+parse_err |115C,114c,115c|
+parse_err |115H(114c),115c|
+parse_err |115,114c,115c|
+# Whitespace and malformed punctuation
+parse_err | 115c,114c,115c|
+parse_err |115c,114c,115c |
+parse_err |115c, 114c,115c|
+parse_err |115h(),114c,115c|
+parse_err |115h(114c,115c|
+parse_err |115h(114c)),115c|
+parse_err |,115c,114c,115c|
+parse_err |115c,114c,115c,|
+parse_err |115c,,114c,115c|
+parse_err |115c+116c+|
+parse_err |(115c,114c,116c)|
+# Bounded length (> 127 bytes)
+parse_err |115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c,114c,115c|
+end
