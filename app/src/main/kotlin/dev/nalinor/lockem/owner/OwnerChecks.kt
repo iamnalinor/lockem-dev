@@ -4,6 +4,7 @@ import dev.nalinor.lockem.daemon.PrivilegedShell
 
 private val ownerComponent = Regex("""Device Owner:\s+admin=ComponentInfo\{([^/\s]+)/""")
 private val user = Regex("""UserInfo\{(\d+):.*""")
+private val accountCount = Regex("""Accounts: (\d+)""")
 private val accountRow = Regex("""Account \{name=(.+), type=([^{}]+)}""")
 
 internal class Unreadable : Exception()
@@ -52,9 +53,9 @@ private fun profile(line: String?): Obstacle =
 internal fun parseAccounts(dump: String): List<MatchResult> {
     val lines = dump.lines().map(String::trim)
     val start = lines.indexOfFirst { it.startsWith("User UserInfo{0:") }
-    val header = lines.getOrNull(start + 1) ?: throw Unreadable()
-    val count = header.removePrefix("Accounts: ").toIntOrNull() ?: throw Unreadable()
-    if (start < 0 || count !in 0..(lines.size - start - 2)) throw Unreadable()
+    val header = accountCount.matchEntire(lines.getOrNull(start + 1).orEmpty())
+    val count = header?.groupValues?.get(1)?.toIntOrNull()
+    if (start < 0 || count == null || count !in 0..(lines.size - start - 2)) throw Unreadable()
     return List(count) { offset ->
         accountRow.matchEntire(lines[start + 2 + offset]) ?: throw Unreadable()
     }

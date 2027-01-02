@@ -27,7 +27,7 @@ class FullSetup internal constructor(
     /** Only after the person confirms the consequences of signing out. */
     suspend fun signOut(shell: PrivilegedShell): FullState =
         inspect(shell) { setup, state, types ->
-            if (state == FullState.ConfirmSignOut) remove(shell, setup, types) else state
+            if (state == FullState.ConfirmSignOut) shell.removeAccounts(policy, setup, types) else state
         }
 
     suspend fun assign(shell: PrivilegedShell): FullState =
@@ -72,29 +72,6 @@ class FullSetup internal constructor(
             },
         )
 
-    private suspend fun remove(
-        shell: PrivilegedShell,
-        setup: SetupFile,
-        types: List<String>,
-    ): FullState {
-        setup.remember(types, policy.authenticators())
-        setup.mark(Step.REMOVE, false)
-        val remaining = types.toMutableList()
-        for (type in types) {
-            val result = shell.run(removalCommand(type))
-            remaining.remove(type)
-            val actual = shell.accountTypes()
-            val expected = remaining.groupingBy { it }.eachCount()
-            val confirmed = result.exitCode == 0 && result.output.trim() == "removed"
-            if (!confirmed || actual.groupingBy { it }.eachCount() != expected) return FullState.OpenSettings
-        }
-        setup.mark(Step.REMOVE, true)
-        return FullState.CanAssign
-    }
-
-    private fun removalCommand(type: String) =
-        listOf("env", "CLASSPATH=${policy.apk}", "app_process", "/system/bin", AccountCommand::class.java.name, type)
-
     private suspend fun appoint(
         shell: PrivilegedShell,
         setup: SetupFile,
@@ -133,9 +110,8 @@ class FullSetup internal constructor(
                 ?.get(BACKUP)
                 ?.value
                 ?.toBooleanStrictOrNull()
-        if (value == null) return FullState.Ready(true)
         setup.mark(Step.RESTORE, false)
-        val restored = !value || restoreBackup()
+        val restored = value == false || (value == true && restoreBackup())
         if (restored) setup.mark(Step.RESTORE, true)
         return FullState.Ready(!restored)
     }

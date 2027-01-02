@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import dev.nalinor.lockem.owner.LockemAdmin
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -16,6 +17,7 @@ private const val FLAGS = PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageMa
 
 class OwnerHider(
     context: Context,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : Hider {
     private val app = context.applicationContext
     private val admin = ComponentName(app, LockemAdmin::class.java)
@@ -80,7 +82,7 @@ class OwnerHider(
         unknown: T,
         action: (DevicePolicyManager) -> T,
     ): T =
-        withContext(NonCancellable + Dispatchers.IO) {
+        withContext(NonCancellable + io) {
             queue.withLock {
                 try {
                     action(checkNotNull(app.getSystemService(DevicePolicyManager::class.java)))
