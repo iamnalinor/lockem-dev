@@ -241,7 +241,7 @@ static void courier_argv(const char *const *arguments, const char **argv) {
     *argv++ = APP_PROCESS;
     *argv++ = "/system/bin";
     *argv++ = COURIER_CLASS;
-    for (int i = 0; arguments[i] && i < COURIER_ARGUMENTS; i++) *argv++ = arguments[i];
+    for (int i = 0; i < COURIER_ARGUMENTS && arguments[i]; i++) *argv++ = arguments[i];
     *argv = NULL;
 }
 

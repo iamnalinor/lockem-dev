@@ -104,6 +104,10 @@ android {
                 .file(file("src/main/cpp/combo_jni.c"))
                 .withPropertyName("comboJniSource")
                 .withPathSensitivity(PathSensitivity.RELATIVE)
+            task.inputs
+                .file(rootProject.file("daemon/src/protocol.h"))
+                .withPropertyName("protocolHeader")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
             System.getProperty("lockem.daemonRig")?.let { rig ->
                 task.systemProperty("lockem.daemonRig", rig)
                 task.inputs

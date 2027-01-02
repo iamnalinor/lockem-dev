@@ -411,20 +411,22 @@ class SocketDaemonClient(
         val ACTIONS = mapOf("lock" to TriggerAction.LOCK, "unlock" to TriggerAction.UNLOCK)
         val KEYS = PhoneKey.entries.associateBy { it.code.toString() }
         val LEVELS = mapOf("i" to LogLevel.INFO, "w" to LogLevel.WARNING, "e" to LogLevel.ERROR)
-        val LOG_EVENTS =
-            mapOf(
-                "started" to LogEvent.DAEMON_STARTED,
-                "acted-alone" to LogEvent.DAEMON_ACTED_ALONE,
-                "courier-failed" to LogEvent.DAEMON_COULD_NOT_CALL,
-                "grab-failed" to LogEvent.DAEMON_KEYS_TAKEN,
-                "held-overflow" to LogEvent.DAEMON_LIST_FULL,
-                "pm-timeout" to LogEvent.DAEMON_COMMAND_TIMEOUT,
-                "state-damaged" to LogEvent.STATE_FILE_DAMAGED,
-                "state-not-saved" to LogEvent.STATE_NOT_SAVED,
-                "untrusted" to LogEvent.DAEMON_UNTRUSTED,
-            )
     }
 }
+
+/** `LOG_*` of the protocol. */
+internal val LOG_EVENTS =
+    mapOf(
+        "started" to LogEvent.DAEMON_STARTED,
+        "acted-alone" to LogEvent.DAEMON_ACTED_ALONE,
+        "courier-failed" to LogEvent.DAEMON_COULD_NOT_CALL,
+        "grab-failed" to LogEvent.DAEMON_KEYS_TAKEN,
+        "held-overflow" to LogEvent.DAEMON_LIST_FULL,
+        "pm-timeout" to LogEvent.DAEMON_COMMAND_TIMEOUT,
+        "state-damaged" to LogEvent.STATE_FILE_DAMAGED,
+        "state-not-saved" to LogEvent.STATE_NOT_SAVED,
+        "untrusted" to LogEvent.DAEMON_UNTRUSTED,
+    )
 
 /** `config`, and right after it a line for every app. */
 private fun DaemonConfig.lines(): String {
