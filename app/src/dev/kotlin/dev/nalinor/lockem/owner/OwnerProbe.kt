@@ -38,7 +38,7 @@ class OwnerProbe : Instrumentation() {
         val setup = FullSetup(targetContext)
         val shell = EmulatorShell()
         return when (action) {
-            "signOut" -> setup.signOut(shell).toString()
+            "signOut" -> "${setup.signOut(shell)}/${shell.removal}"
             "accounts" -> account(requireNotNull(setup.accounts(shell)).single())
             "check" -> status(setup.check(shell))
             else -> error("Unexpected action")
@@ -53,10 +53,14 @@ class OwnerProbe : Instrumentation() {
     // API 30 exposes stdout only. The test commands have fixed, whitespace-free arguments and
     // require positive evidence on stdout as well as a fresh query of the resulting state.
     private inner class EmulatorShell : PrivilegedShell {
+        var removal = "missing"
+            private set
+
         override suspend fun run(command: List<String>): ShellResult {
             check(command.none { it.any(Char::isWhitespace) })
             val pipe = uiAutomation.executeShellCommand(command.joinToString(" "))
             val output = ParcelFileDescriptor.AutoCloseInputStream(pipe).bufferedReader().use { it.readText() }
+            if (command.first() == "env" && output.trim() in setOf("removed", "refused")) removal = output.trim()
             return ShellResult(if (output.isBlank()) 1 else 0, output)
         }
     }
