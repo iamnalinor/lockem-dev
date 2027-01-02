@@ -207,7 +207,7 @@ class Recorder:
         self._events = device.background("getevent", "-t", keys.node, terminal=True)
         self._from = 0
         try:
-            wait_until("getevent reads the keys", self._mark_arrives)
+            wait_until("getevent reads the keys", self.sees_the_keys)
         except Exception:
             self._events.close()
             raise
@@ -219,7 +219,8 @@ class Recorder:
                 seconds, micros, *numbers = match.groups()
                 yield int(seconds) * 1000 + int(micros) / 1000, *(int(number, 16) for number in numbers)
 
-    def _mark_arrives(self):
+    def sees_the_keys(self):
+        """False while another program holds them."""
         mark = self._keys.mark()
         try:
             self._wait_for_mark(mark, timeout=2)

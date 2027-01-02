@@ -21,6 +21,7 @@ def manifest(
 <manifest xmlns:android="{ANDROID}" package="{package}">
     <permission android:name="{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="0x2" />
     <uses-permission android:name="{permission}" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <application {application}>
         <activity android:name="dev.nalinor.lockem.MainActivity" android:exported="true">
             <intent-filter>
@@ -31,6 +32,8 @@ def manifest(
         <provider android:name="androidx.startup.InitializationProvider" android:exported="false" />
         <receiver android:name="androidx.profileinstaller.ProfileInstallReceiver"
             android:exported="true" android:permission="android.permission.DUMP" />
+        <provider android:name="dev.nalinor.lockem.daemon.LinkProvider"
+            android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         {extra}
     </application>
 </manifest>
@@ -46,24 +49,26 @@ def badging(system="Quick Gestures", launcher="Lockem"):
     )
 
 
-def elf(align, machine=62):
-    """A 64-bit little-endian ELF header with one loadable segment."""
+def elf(align, machine=62, kind=3, interpreter=True):
+    """A 64-bit little-endian ELF header with one loadable segment and the name of the loader."""
     header = bytearray(64)
     header[:6] = b"\x7fELF\x02\x01"
-    struct.pack_into("<H", header, 18, machine)
+    struct.pack_into("<HH", header, 16, kind, machine)
     struct.pack_into("<Q", header, 32, 64)  # program header offset
-    struct.pack_into("<HH", header, 54, 56, 1)  # entry size, count
+    struct.pack_into("<HH", header, 54, 56, 2)  # entry size, count
     segment = bytearray(56)
     struct.pack_into("<I", segment, 0, 1)  # PT_LOAD
     struct.pack_into("<Q", segment, 48, align)
-    return bytes(header + segment)
+    loader = bytearray(56)
+    struct.pack_into("<I", loader, 0, 3 if interpreter else 4)  # PT_INTERP or PT_NOTE
+    return bytes(header + segment + loader)
 
 
 MACHINES = {"arm64-v8a": 183, "x86_64": 62}
 
 
 def libs(align=0x4000, abis=("arm64-v8a", "x86_64")):
-    return {f"lib/{abi}/libpath.so": elf(align, MACHINES.get(abi, 40)) for abi in abis}
+    return {f"lib/{abi}/liblockemd.so": elf(align, MACHINES.get(abi, 40)) for abi in abis}
 
 
 def signed(*digests):
@@ -160,6 +165,29 @@ class ProblemsTest(unittest.TestCase):
         found = self.check(xml=xml)
         self.assertTrue(any("ProfileInstallReceiver" in problem for problem in found), found)
 
+    def test_rejects_a_link_without_its_guard(self):
+        xml = manifest().replace("INTERACT_ACROSS_USERS_FULL", "INTERNET")
+        self.assertOneProblem(self.check(xml=xml), "LinkProvider is guarded by android.permission.INTERNET")
+
+    def test_driver_of_the_tests_is_only_in_dev(self):
+        driver = (
+            '<provider android:name="dev.nalinor.lockem.dev.DriverProvider"'
+            ' android:exported="true" android:permission="android.permission.DUMP" />'
+        )
+        self.assertEqual(self.check(xml=manifest(extra=driver)), [])
+        found = self.check(build="release", xml=manifest(application="", extra=driver))
+        self.assertOneProblem(found, "DriverProvider")
+
+    def test_needs_the_daemon(self):
+        native = {path.replace("lockemd", "other"): data for path, data in libs().items()}
+        found = self.check(native=native)
+        self.assertEqual(found, ["no daemon for arm64-v8a", "no daemon for x86_64"])
+
+    def test_daemon_must_be_a_position_independent_program(self):
+        for wrong in ({"kind": 2}, {"interpreter": False}):
+            native = libs() | {"lib/x86_64/liblockemd.so": elf(0x4000, MACHINES["x86_64"], **wrong)}
+            self.assertOneProblem(self.check(native=native), "the daemon for x86_64 is not a program")
+
     def test_dev_must_be_signed_with_the_committed_key(self):
         self.assertOneProblem(self.check(certificates=signed(OTHER_CERTIFICATE)), OTHER_CERTIFICATE)
 
@@ -185,7 +213,7 @@ class ProblemsTest(unittest.TestCase):
         self.assertOneProblem(self.check(native=native), "armeabi-v7a")
 
     def test_rejects_a_library_built_for_the_other_abi(self):
-        native = libs() | {"lib/arm64-v8a/libpath.so": elf(0x4000, MACHINES["x86_64"])}
+        native = libs() | {"lib/arm64-v8a/liblockemd.so": elf(0x4000, MACHINES["x86_64"])}
         self.assertOneProblem(self.check(native=native), "arm64-v8a")
 
     def test_needs_16_kb_segments(self):

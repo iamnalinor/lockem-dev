@@ -77,6 +77,7 @@ def in_launcher(device, package):
 @dataclass(frozen=True)
 class Process:
     pid: int
+    parent: int
     user: str
     command: str
 
@@ -87,10 +88,10 @@ def processes(device, command):
     A dead one that nobody collected is not live.
     """
     found = []
-    for line in device.shell("ps", "-A", "-o", "PID,USER,S,CMDLINE").splitlines()[1:]:
-        pid, user, status, *arguments = line.split(maxsplit=3)
+    for line in device.shell("ps", "-A", "-o", "PID,PPID,USER,S,CMDLINE").splitlines()[1:]:
+        pid, parent, user, status, *arguments = line.split(maxsplit=4)
         if arguments and arguments[0].strip() == command and status != "Z":
-            found.append(Process(int(pid), user, command))
+            found.append(Process(int(pid), int(parent), user, command))
     return found
 
 
