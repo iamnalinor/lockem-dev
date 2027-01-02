@@ -35,6 +35,7 @@ class HeaderToneTest {
             val picture = nextFrame().last()
             val pixels = IntArray(picture.width * picture.height)
             picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
+            picture.recycle()
             val found = listOf(DarkColors.red, DarkColors.amber).filter { it.toArgb() in pixels }
             assertEquals(expected, found)
         }

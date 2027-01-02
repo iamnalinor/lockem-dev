@@ -2,6 +2,7 @@ package dev.nalinor.lockem.screens
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Bundle
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
@@ -54,9 +55,10 @@ fun setAnimatorScale(scale: Float) {
     Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, scale)
 }
 
-/** Runs [test] while [page] is open. */
+/** Runs [test] while [page] is open, or while the screens that an earlier gallery [saved] are. */
 fun <T> onGallery(
     page: GalleryPage,
+    saved: Bundle? = null,
     test: (ActivityController<GalleryActivity>) -> T,
 ): T {
     // Otherwise Robolectric draws the next frame as soon as it is asked for. Animations would end
@@ -64,15 +66,16 @@ fun <T> onGallery(
     ShadowChoreographer.setPaused(true)
     ShadowChoreographer.setFrameDelay(Frame)
     val intent = GalleryActivity.intent(RuntimeEnvironment.getApplication(), page)
-    val gallery = Robolectric.buildActivity(GalleryActivity::class.java, intent).setup()
+    val gallery = Robolectric.buildActivity(GalleryActivity::class.java, intent)
+    if (saved == null) gallery.setup() else gallery.setup(saved)
     // The window is there only after its first frame, and without a window there is no focus.
-    nextFrame()
+    passFrame()
     return try {
         gallery.windowFocusChanged(true).use { test(it) }
     } finally {
         // Compose has one frame loop for all tests in the process. If Robolectric threw away a frame
         // that it still waits for, every test after this one would see a screen that never changes.
-        repeat(FRAMES_TO_CLOSE) { nextFrame() }
+        repeat(FRAMES_TO_CLOSE) { passFrame() }
     }
 }
 
@@ -94,7 +97,10 @@ fun nextFrame(): List<Bitmap> {
         .map { window -> createBitmap(window.width, window.height).also { window.draw(Canvas(it)) } }
 }
 
-fun passSecond() = repeat((Duration.ofSeconds(1).toMillis() / Frame.toMillis()).toInt() + 1) { nextFrame() }
+/** A picture lives outside of the Java heap, so many forgotten ones would use up the memory of the machine. */
+private fun passFrame() = nextFrame().forEach(Bitmap::recycle)
+
+fun passSecond() = repeat((Duration.ofSeconds(1).toMillis() / Frame.toMillis()).toInt() + 1) { passFrame() }
 
 /** The windows from the back to the front: the activity, then an open sheet. */
 fun windows(): List<View> = WindowInspector.getGlobalWindowViews()

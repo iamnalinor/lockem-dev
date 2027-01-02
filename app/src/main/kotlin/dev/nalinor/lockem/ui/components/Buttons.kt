@@ -80,6 +80,7 @@ internal fun SmallButtonMark(
         modifier =
             modifier
                 .heightIn(min = 34.dp)
+                .clip(LockemShapes.control)
                 .border(1.dp, LockemTheme.colors.outline, LockemShapes.control)
                 .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,

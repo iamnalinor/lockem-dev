@@ -68,7 +68,8 @@ class SpokenTest {
             assertTrue("no row among $names", "Telegram Open" in names)
             assertTrue("a finished row can be pressed: $names", names.none { "Google" in it })
             val row = spokenNodes().single { it.spokenText() == "Telegram Open" }
-            val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
+            val resources = RuntimeEnvironment.getApplication().resources
+            val density = resources.displayMetrics.density
             assertTrue("the row is ${row.size.height / density} dp high", row.size.height >= 48 * density)
         }
     }

@@ -59,7 +59,9 @@ class MotionTest(
             }
             if (pressed != null) press(pressed)
             val frames = List(FRAMES) { nextFrame() }
-            (FRAMES_TO_SETTLE until FRAMES).filter { !same(frames[it], frames[it - 1]) }
+            val late = (FRAMES_TO_SETTLE until FRAMES).filter { !same(frames[it], frames[it - 1]) }
+            frames.flatten().forEach(Bitmap::recycle)
+            late
         }
     }
 
