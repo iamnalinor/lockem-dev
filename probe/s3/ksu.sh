@@ -21,5 +21,8 @@ look
 title 'KernelSU ramdisk'
 python3 -I ramdisk.py "$ANDROID_HOME/system-images/android-$api/default/x86_64/ramdisk.img" out/ksu.img out/ksuinit-x86_64 out/lkm-x86_64-android14-6.1_kernelsu.ko || exit 1
 adb emu kill; wait "$pid"
-launch -ramdisk "$PWD/out/ksu.img" -feature -SystemAsRoot -show-kernel
+launch -ramdisk "$PWD/out/ksu.img" -feature -SystemAsRoot -show-kernel -verbose
 if await 240 up; then s getenforce; look; else echo 'did not boot'; grep -iE 'kernelsu|panic|Kernel|init:' boot.log | tail -60; fi
+echo '-- which ramdisk the emulator used'; grep -iE 'ramdisk|initrd' boot.log | tail -8 | cut -c1-400
+echo '-- kernel console'; grep -aiE 'Linux version|kernelsu|ksu|init\.real|unpack|initramfs|version magic|disagrees|Unknown symbol|module' boot.log | head -60 | cut -c1-250
+echo '-- ring buffer start'; s dmesg | head -2

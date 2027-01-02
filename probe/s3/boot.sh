@@ -5,10 +5,10 @@ cd "$(dirname "$0")"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 sdk=$ANDROID_HOME/cmdline-tools/latest/bin
 pkg="system-images;android-$api;$image;x86_64"
-"$sdk/sdkmanager" emulator platform-tools "$pkg" >/dev/null
+"$sdk/sdkmanager" emulator platform-tools "$pkg" >sdk.log 2>&1 || { tail -5 sdk.log; exit 1; }
 export ANDROID_AVD_HOME=$RUNNER_TEMP/avd
 mkdir -p "$ANDROID_AVD_HOME"
-echo no | "$sdk/avdmanager" create avd -n lab -k "$pkg" >/dev/null
+echo no | "$sdk/avdmanager" create avd -n lab -k "$pkg" >avd.log 2>&1 || { tail -5 avd.log; exit 1; }
 export ANDROID_SERIAL=emulator-5582
 launch(){ "$ANDROID_HOME/emulator/emulator" @lab -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -memory 3072 -port 5582 "$@" >>boot.log 2>&1 & pid=$!; }
 launch
