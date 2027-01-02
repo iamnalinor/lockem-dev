@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.PowerManager;
+import android.service.notification.StatusBarNotification;
 
 final class Nt {
     private Nt() {}
@@ -48,12 +49,13 @@ final class Nt {
                 ? (c.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED ? "granted" : "denied")
                 : "n/a(api " + Build.VERSION.SDK_INT + ")");
         sb.append(" active=[");
-        for (NotificationManager.ActiveNotification a : nm.getActiveNotifications()) {
+        for (StatusBarNotification a : nm.getActiveNotifications()) {
             sb.append(a.getId()).append(' ');
         }
         sb.append("] channels=[");
         for (NotificationChannel ch : nm.getNotificationChannels()) {
-            sb.append(ch.getId()).append(':').append(ch.getImportance()).append(ch.isBlocked() ? " BLOCKED" : "").append(' ');
+            sb.append(ch.getId()).append(':').append(ch.getImportance())
+                    .append(ch.getImportance() == NotificationManager.IMPORTANCE_NONE ? " BLOCKED" : "").append(' ');
         }
         sb.append("] ignoringBattery=").append(c.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName()));
         sb.append(' ').append(L.stamp(c));
