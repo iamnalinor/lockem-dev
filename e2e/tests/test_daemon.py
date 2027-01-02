@@ -10,7 +10,7 @@ from pathlib import Path
 from harness.checks import App, app_state, eventually, expect_app, expect_no_process
 from harness.daemon import FAILED, NO_LIST, NOT_ALL, STARTED, UNTRUSTED, USAGE, Daemon, set_up
 from harness.device import CommandFailed, wait_until
-from harness.keys import POWER, VOLUME_DOWN, VOLUME_UP, click, sequence, shift
+from harness.keys import POWER, VOLUME_DOWN, VOLUME_UP, click, hold, sequence, shift
 from harness.scenario import ACCOUNT, PLAIN, Scenario
 
 # Short presses of one key are also Android's own, so each combo has something Android ignores.
@@ -409,9 +409,10 @@ class KeysTest(DaemonScenario):
             raise AssertionError("Android no longer reports the volume in dumpsys audio")
         return int(found.group(1))
 
-    def _set_volume(self, level):
-        self.device.shell("cmd", "media_session", "volume", "--stream", "3", "--set", str(level))
-        wait_until("the volume is set", lambda: self._volume() == level)
+    def _silence(self, keys):
+        """Leaves room to turn the volume up. Android 17 sometimes ignores the command that sets it."""
+        keys.play(hold(VOLUME_DOWN, 2000))
+        wait_until("the volume is at its lowest", lambda: self._volume() == 0)
 
     def test_keys_plugged_in_later_work(self):
         self.connect()
@@ -431,29 +432,29 @@ class KeysTest(DaemonScenario):
     def test_grabbed_keys_reach_only_the_app(self):
         keys = self.plug_in_keys()
         recorder = self.record(keys)
+        self._silence(keys)
         self.connect()
-        self._set_volume(5)
         self._grab(recorder)
         self._change_volume(keys)
         eventually(self.daemon.expect_event, "key VOLUME_UP false")
-        self.assertEqual(self._volume(), 5)
+        self.assertEqual(self._volume(), 0)
         self.daemon.drive("feed", "OFF")
         wait_until("Android has the keys", recorder.sees_the_keys)
         self._change_volume(keys)
-        wait_until("the volume changed", lambda: self._volume() != 5)
+        wait_until("the volume changed", lambda: self._volume() != 0)
 
     def test_stopped_daemon_gives_the_keys_back(self):
         """A stopped process gets no signal but SIGKILL, so another one has to watch it."""
         keys = self.plug_in_keys()
         recorder = self.record(keys)
+        self._silence(keys)
         self.connect()
         self._grab(recorder)
         self.device.shell("kill", "-STOP", str(self.daemon.pid()))
         wait_until("Android has the keys", recorder.sees_the_keys)
         eventually(self.daemon.expect_gone)
-        volume = self._volume()
         self._change_volume(keys)
-        wait_until("the volume changed", lambda: self._volume() != volume)
+        wait_until("the volume changed", lambda: self._volume() != 0)
         keys.play(shift(click(POWER), 500))
         wait_until("the power key works", lambda: not self.device.screen_is_on())
 
