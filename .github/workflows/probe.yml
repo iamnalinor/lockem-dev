@@ -13,8 +13,8 @@ jobs:
       matrix:
         # Finished questions are removed here; earlier runs are linked from context/decisions.md.
         include:
-          - {check: wifi, api: '30', image: google_apis}
-          - {check: wifi, api: '36', image: google_apis_playstore}
+          - {check: wifi, api: '32', image: google_apis}
+          - {check: wifi, api: '32', image: google_apis_playstore}
     name: ${{ matrix.check }} ${{ matrix.api }} ${{ matrix.image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

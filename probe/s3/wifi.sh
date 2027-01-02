@@ -82,6 +82,7 @@ if ! lab | grep 'adb: connect result' | tail -1 | grep -q true; then
 fi
 echo '-- notification while connected'; notes
 
+echo '-- what the framework and adbd say about keys'; s ls -lZ /data/misc/adb 2>&1 | tail -4; s logcat -d | grep -iE 'writing key|adb_keys|Pairing succeeded|avc.*adb' | sed -E 's/(key=.{12})[^ ]*/\1.../' | cut -c1-200 | tail -12
 title 'start the daemon and disconnect'
 op app adb,open; notes
 W=40 op app adb,close
