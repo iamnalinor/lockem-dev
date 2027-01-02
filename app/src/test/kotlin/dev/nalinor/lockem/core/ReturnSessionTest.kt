@@ -2,7 +2,9 @@ package dev.nalinor.lockem.core
 
 import dev.nalinor.lockem.daemon.DaemonAbility
 import dev.nalinor.lockem.daemon.DaemonConnection
+import dev.nalinor.lockem.daemon.DaemonEvent
 import dev.nalinor.lockem.daemon.StandaloneReturn
+import dev.nalinor.lockem.daemon.TriggerAction
 import dev.nalinor.lockem.daemon.TriggerCause
 import dev.nalinor.lockem.hide.HideResult
 import kotlinx.coroutines.runBlocking
@@ -111,6 +113,93 @@ class ReturnSessionTest : LogOwner {
             assertEquals(LockReport.Pending(true), engine.unlock(UnlockReason.BUTTON))
             assertTrue(debts(Mode.LIGHT).isEmpty())
             assertEquals(setOf(A, B), debts(Mode.ROOT))
+        }
+
+    private val session get() = daemon.connection.value as DaemonConnection.Ready
+
+    private fun event(
+        action: TriggerAction = TriggerAction.UNLOCK,
+        cause: TriggerCause = TriggerCause.COMBO,
+    ) = DaemonEvent.Trigger(session.session, session.mode, RequestId("00000000000000d1", 1), engine.now.turn, 1, action, cause)
+
+    @Test
+    fun computerWithoutSettingsLeavesTheListToTheDaemonThenAcceptsAlone() =
+        runBlocking<Unit> {
+            rig.hidden += B
+            rig.loseSettings()
+            val trigger = event(cause = TriggerCause.COMPUTER)
+            assertEquals(LockReport.Pending(false), engine.returnRequested(session, trigger))
+            assertTrue(daemon.acknowledged.isEmpty())
+            assertNull(daemon.config)
+            val id = trigger.id.copy(sequence = 2)
+            daemon.held += B
+            daemon.connect(hasKeys = true, alone = StandaloneReturn(id, TriggerCause.COMPUTER))
+            rig.phone.afterMove = { _, _ ->
+                assertEquals(listOf(id), daemon.acknowledged)
+                assertTrue(files.resolve("lock").isFile)
+            }
+            engine.connected(session)
+            assertTrue(rig.hidden.isEmpty())
+            assertNull(daemon.config)
+        }
+
+    @Test
+    fun incompleteSetupIsNotAnEmptyConfirmedList() =
+        runBlocking<Unit> {
+            engine.store.update { it.copy(setupDone = false) }
+            val trigger = event(cause = TriggerCause.COMPUTER)
+            assertEquals(LockReport.Pending(false), engine.returnRequested(session, trigger))
+            assertTrue(daemon.acknowledged.isEmpty())
+            assertNull(daemon.config)
+        }
+
+    @Test
+    fun staleLockIsNotAnsweredOnANewerSession() =
+        runBlocking<Unit> {
+            val trigger = event(TriggerAction.LOCK)
+            daemon.connect()
+            assertEquals(LockReport.Refused(Refusal.STALE), engine.returnRequested(session, trigger))
+            assertTrue(daemon.acknowledged.isEmpty())
+            assertEquals(LockState.UNLOCKED, engine.now.state)
+        }
+
+    @Test
+    fun staleReturnOfTheSameModeWorksOffline() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            engine.lock(LockReason.BUTTON)
+            val old = session
+            val trigger = event()
+            daemon.disconnect()
+            assertEquals(LockReport.Pending(true), engine.returnRequested(old, trigger))
+            assertEquals(LockState.UNLOCKING, engine.now.state)
+            daemon.connect()
+            engine.connected(session)
+            assertTrue(rig.hidden.isEmpty())
+        }
+
+    @Test
+    fun staleReturnOfAnotherModeDoesNotTouchCurrentDebts() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            engine.lock(LockReason.BUTTON)
+            val trigger = event().copy(mode = Mode.ROOT)
+            daemon.connect()
+            assertEquals(LockReport.Refused(Refusal.STALE), engine.returnRequested(session, trigger))
+            assertEquals(setOf(A), rig.hidden)
+            assertTrue(daemon.acknowledged.isEmpty())
+        }
+
+    @Test
+    fun staleReturnWithLostModeDoesNotGuess() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            engine.lock(LockReason.BUTTON)
+            val trigger = event()
+            rig.loseSettings()
+            daemon.connect()
+            assertEquals(LockReport.Refused(Refusal.STALE), engine.returnRequested(session, trigger))
+            assertEquals(setOf(A), rig.hidden)
         }
 
     private companion object {

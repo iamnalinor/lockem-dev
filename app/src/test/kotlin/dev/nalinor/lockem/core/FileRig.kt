@@ -16,6 +16,8 @@ class FileRig(
     private val files: File,
     initialMode: Mode = Mode.LIGHT,
 ) : LockRig {
+    var owner = false
+    override val extras = mutableListOf<LockExtra>()
     val phone = FakeHider(setOf("app.a", "app.b", "app.c", "app.other"))
     val daemon = FakeDaemonClient().apply { connect(hasKeys = true, mode = initialMode) }
     private val catalog =
@@ -65,6 +67,22 @@ class FileRig(
         }
     }
 
+    override fun unknownPresence(app: String) {
+        phone.apps[app] = Presence.UNKNOWN
+    }
+
+    override fun configure(
+        hideSelf: Boolean,
+        sameCombos: Boolean,
+    ) {
+        runBlocking {
+            val result = engine.store.update {
+                it.copy(hideSelf = hideSelf, unlockCombo = if (sameCombos) it.lockCombo else it.unlockCombo)
+            }
+            check(result == SettingsUpdate.SAVED)
+        }
+    }
+
     override var mode: Mode
         get() = requireNotNull(engine.store.settings.value.mode)
         set(value) {
@@ -92,7 +110,7 @@ class FileRig(
 
     fun open() =
         runBlocking {
-            PersistentLockEngine.open(files, catalog, Mode.entries.associateWith { phone }, daemon)
+            PersistentLockEngine.open(files, catalog, Mode.entries.associateWith { phone }, daemon, extras)
         }
 
     override fun restart(onDisk: LockStatus?) {

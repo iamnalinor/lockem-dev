@@ -5,6 +5,7 @@ import dev.nalinor.lockem.core.AloneUnlock
 import dev.nalinor.lockem.core.DaemonFindings
 import dev.nalinor.lockem.core.Leaving
 import dev.nalinor.lockem.core.LockEngine
+import dev.nalinor.lockem.core.LockExtra
 import dev.nalinor.lockem.core.LockReason
 import dev.nalinor.lockem.core.LockReport
 import dev.nalinor.lockem.core.LockState
@@ -18,6 +19,7 @@ import dev.nalinor.lockem.core.UnlockReason
 import dev.nalinor.lockem.hide.HideResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -51,6 +53,15 @@ interface LockRig {
 
     /** The settings cannot be read any more, and [apps] with them. What [engine] saved is intact. */
     fun loseSettings()
+
+    val extras: MutableList<LockExtra>
+
+    fun unknownPresence(app: String)
+
+    fun configure(
+        hideSelf: Boolean = true,
+        sameCombos: Boolean = false,
+    )
 }
 
 /**
@@ -668,6 +679,78 @@ abstract class LockEngineContract {
             assertEquals(2, answers)
             assertFalse(status.paused)
             assertEquals(setOf(A, B), rig.hidden)
+        }
+
+    @Test
+    fun stayingWithoutLeavingAndForcingAModeChangeAreRefused() =
+        runBlocking<Unit> {
+            assertFalse(engine.stay())
+            engine.leave(Leaving.MODE_CHANGE)
+            assertFalse(engine.giveUpRights(true) { error("Only reset may force") })
+        }
+
+    @Test
+    fun repeatLockNeedsDistinctCombosAndTheOptionEnabled() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            rig.configure(hideSelf = false)
+            assertEquals(LockReport.Completed, engine.lock(LockReason.BUTTON))
+            assertEquals(LockReport.Refused(Refusal.NOT_NOW), engine.lock(LockReason.COMBO))
+            engine.unlock(UnlockReason.BUTTON)
+            rig.configure(sameCombos = true)
+            assertEquals(LockReport.Completed, engine.lock(LockReason.BUTTON))
+            assertEquals(LockReport.Refused(Refusal.NOT_NOW), engine.lock(LockReason.COMBO))
+        }
+
+    @Test
+    fun unknownPresenceNeverAuthorizesAChange() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A, B)
+            rig.unknownPresence(A)
+            assertEquals(LockReport.Partial(mapOf(A to HideResult.Unknown)), engine.lock(LockReason.BUTTON))
+            assertEquals(setOf(B), rig.hidden)
+            assertEquals(setOf(B), status.held)
+        }
+
+    @Test
+    fun theLimitIncludesDebtsOutsideTheCurrentList() =
+        runBlocking<Unit> {
+            rig.apps = setOf(B)
+            val debts = (1..1000).map { "old.app$it" }.toSet()
+            rig.restart(LockStatus(state = LockState.LOCKED, heldByMode = mapOf(Mode.LIGHT to debts)))
+            assertEquals(LockReport.Refused(Refusal.TOO_MANY), engine.lock(LockReason.COMBO))
+            assertTrue(rig.hidden.isEmpty())
+            assertEquals(debts, status.held)
+        }
+
+    @Test
+    fun failedExtrasAndTimedOutPreparationDoNotStrandApps() =
+        runBlocking<Unit> {
+            val calls = mutableListOf<Set<String>>()
+            rig.apps = setOf(A, B)
+            rig.extras +=
+                object : LockExtra {
+                    override suspend fun prepare(hiding: Set<String>) {
+                        calls += hiding
+                        awaitCancellation()
+                    }
+
+                    override suspend fun onLock() = error("Unavailable")
+
+                    override suspend fun onUnlock(returned: Set<String>) {
+                        calls += returned
+                        error("Unavailable")
+                    }
+                }
+            assertEquals(LockReport.Completed, engine.lock(LockReason.BUTTON))
+            rig.failures[B] = HideResult.Unknown
+            engine.unlock(UnlockReason.BUTTON)
+            engine.unlock(UnlockReason.BUTTON)
+            assertEquals(listOf(setOf(A, B), setOf(A)), calls)
+            assertEquals(setOf(B), status.held)
+            rig.failures.clear()
+            assertEquals(LockReport.Completed, engine.unlock(UnlockReason.BUTTON))
+            assertEquals(setOf(B), calls.last())
         }
 
     private companion object {

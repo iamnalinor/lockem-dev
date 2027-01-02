@@ -5,6 +5,7 @@ import dev.nalinor.lockem.contract.LockRig
 import dev.nalinor.lockem.core.DaemonFindings
 import dev.nalinor.lockem.core.Leaving
 import dev.nalinor.lockem.core.LockEngine
+import dev.nalinor.lockem.core.LockExtra
 import dev.nalinor.lockem.core.LockReason
 import dev.nalinor.lockem.core.LockReport
 import dev.nalinor.lockem.core.LockState
@@ -43,7 +44,23 @@ class FakeLockEngine(
     override val protection = mutableMapOf<String, Protection>()
     override var hasAccess = true
     override var diskWorks = true
+    override val extras = mutableListOf<LockExtra>()
+    val unknown = mutableSetOf<String>()
+    var same = false
     var hideSelf = true
+
+    override fun unknownPresence(app: String) {
+        unknown += app
+    }
+
+    override fun configure(
+        hideSelf: Boolean,
+        sameCombos: Boolean,
+    ) {
+        this.hideSelf = hideSelf
+        same = sameCombos
+    }
+
     override var mode = Mode.LIGHT
     private var connectedMode = mode
     private val queue = Mutex()
