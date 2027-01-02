@@ -51,6 +51,16 @@ public class Adb extends AbsAdbConnectionManager {
   a.cert=CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(Files.readAllBytes(c)));
   return one=a;
  }
+ /** mDNS keeps the service of a closed port next to the new one, so only a port that accepts a connection counts. */
+ static void resolve(NsdManager n,NsdServiceInfo s,CompletableFuture<InetSocketAddress> f){
+  n.resolveService(s,new NsdManager.ResolveListener(){
+   public void onResolveFailed(NsdServiceInfo r,int e){ // 3: another resolve is running, older versions allow one at a time
+    if(e!=NsdManager.FAILURE_ALREADY_ACTIVE){log("resolve error "+e);return;}
+    new Thread(()->{try{Thread.sleep(200);}catch(InterruptedException x){return;}if(!f.isDone())resolve(n,s,f);}).start();}
+   public void onServiceResolved(NsdServiceInfo r){new Thread(()->{
+    InetSocketAddress a=new InetSocketAddress(r.getHost(),r.getPort());
+    try(Socket k=new Socket()){k.connect(a,1000);f.complete(a);}catch(IOException x){log("stale port "+a);}}).start();}});
+ }
  /** Own discovery, so a miss is visible as "no service" and not as a library timeout. */
  static InetSocketAddress find(String type)throws Exception{
   NsdManager n=ctx.getSystemService(NsdManager.class);
@@ -63,9 +73,7 @@ public class Adb extends AbsAdbConnectionManager {
    public void onServiceLost(NsdServiceInfo s){}
    public void onServiceFound(NsdServiceInfo s){
     log("found "+s.getServiceName().replaceAll("adb-.*-","adb-*-"));
-    n.resolveService(s,new NsdManager.ResolveListener(){
-     public void onResolveFailed(NsdServiceInfo r,int e){log("resolve error "+e);}
-     public void onServiceResolved(NsdServiceInfo r){f.complete(new InetSocketAddress(r.getHost(),r.getPort()));}});}
+    resolve(n,s,f);}
   };
   long t=System.nanoTime();
   n.discoverServices(type,NsdManager.PROTOCOL_DNS_SD,l);
