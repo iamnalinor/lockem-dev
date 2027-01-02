@@ -1,4 +1,5 @@
 import dev.detekt.gradle.extensions.FailOnSeverity
+import org.gradle.api.tasks.testing.Test
 
 plugins {
     alias(libs.plugins.android.application)
@@ -108,6 +109,13 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
 
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
+
     detektPlugins(libs.compose.rules.detekt)
     detektPlugins(project(":lint-rules"))
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
 }
