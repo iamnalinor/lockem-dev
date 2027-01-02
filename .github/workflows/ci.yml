@@ -175,6 +175,9 @@ jobs:
           restore-keys: gradle-kotlin-
       - name: Tests of Lockem's lint rules
         run: ./gradlew :lint-rules:test
+      - name: App unit tests
+        if: ${{ !cancelled() }}
+        run: ./gradlew :app:testGithubDevUnitTest :app:testPlayDevUnitTest
       - name: detekt
         if: ${{ !cancelled() }}
         run: >
@@ -293,7 +296,7 @@ jobs:
       - name: Record the checksum of everything the other jobs resolve
         run: >
           ./gradlew --write-verification-metadata sha256 -Plockem.warningsAsErrors=false --continue
-          assemble :lint-rules:test
+          assemble :lint-rules:test :app:testGithubDevUnitTest :app:testPlayDevUnitTest
           detektGithubDev detektPlayDev detektGithubRelease detektPlayRelease
           :lint-rules:detektMain :lint-rules:detektTest
           :app:lintGithubDev :app:lintPlayDev :app:lintGithubRelease :app:lintPlayRelease :app:licensee
