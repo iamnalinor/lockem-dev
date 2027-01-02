@@ -26,10 +26,6 @@ static const char *FAKE_SH =
     "line=$n; for a in \"$@\"; do line=\"$line|$a\"; done; printf '%s\\n' \"$line\" >> " CALLS "\n"
     "if [ -n \"$FAKE_FAIL\" ]; then case \"$n $*\" in \"$FAKE_FAIL\"*) exit 7;; esac; fi\n"
     "case \"$n $*\" in\n"
-    "  'cmd notification list') echo \"$FAKE_LIST\";;\n"
-    "  'lockemd --notifications all')\n"
-    "    [ -n \"$FAKE_CANCEL_SLEEP\" ] && sleep \"$FAKE_CANCEL_SLEEP\"\n"
-    "    echo cancel-verified >> " CALLS ";;\n"
     "  'dumpsys power') echo \"$FAKE_POWER\";;\n"
     "  'cmd vibrator'*)\n"
     "    case \" $* \" in *\" $FAKE_CMD_REJECT \"*) [ -n \"$FAKE_CMD_REJECT\" ] && exit 1;; esac\n"
@@ -50,8 +46,7 @@ static long ms(void) {
 static void setup_fakes(void) {
     mkdir(LOCKEM_DIR, 0755);
     mkdir(FAKEBIN, 0755);
-    const char *tools[] = {"pm",      "am",      "settings", "cmd", "su",
-                           "telecom", "dumpsys", "lockemd",  NULL};
+    const char *tools[] = {"pm", "am", "settings", "cmd", "su", "telecom", "dumpsys", NULL};
     for (int i = 0; tools[i]; i++) {
         char path[512];
         snprintf(path, sizeof(path), "%s/%s", FAKEBIN, tools[i]);
@@ -76,8 +71,6 @@ static void reset(void) {
     remove(STATE_FILE);
     unsetenv("FAKE_CMD_REJECT");
     unsetenv("FAKE_CMD_SLEEP");
-    unsetenv("FAKE_CANCEL_SLEEP");
-    unsetenv("FAKE_LIST");
     unsetenv("FAKE_DEVOPTS");
     unsetenv("FAKE_USERS");
     unsetenv("FAKE_FAIL");
@@ -144,8 +137,6 @@ static void test_lock_hides_and_stops_each_pkg(void) {
     add_pkg(&c, "com.b");
     CHECK(act_lock(&c) == 0);
     CHECK(count("marker-present") == 2 && pos("marker-present") < pos("pm|disable|com.a"));
-    CHECK(pos("cmd|notification|list") > pos("am|force-stop|--user|0|com.b"));
-    CHECK(pos("lockemd|--notifications|all") < 0);
     CHECK(access(LOCKED_FILE, F_OK) == 0);
     CHECK(pos("pm|disable|com.a") >= 0);
     CHECK(pos("pm|hide|com.a") >= 0);
@@ -156,61 +147,13 @@ static void test_lock_hides_and_stops_each_pkg(void) {
     CHECK(pos("pm|disable-user|--user|0|com.a") < 0); /* DISABLED accepted */
 }
 
-static void test_notification_barrier(void) {
-    config_t c = base_cfg();
-    add_pkg(&c, "com.a");
-    /* A different user, package or tag must not force a cold runtime start. */
-    reset();
-    setenv("FAKE_LIST",
-           "10|com.android.shell|1138|lockem.boot_escape|2000\n"
-           "0|other.app|2020|lockem.combo_reminder|2000\n"
-           "0|com.android.shell|1|lockem.combo_reminder.extra|2000",
-           1);
-    act_lock(&c);
-    CHECK(pos("cmd|notification|list") > pos("pm|hide|com.a") &&
-          pos("lockemd|--notifications|all") < 0);
-    const char *cases[] = {"0|com.android.shell|19|lockem.combo_reminder|2000",
-                           "0|com.android.shell|87654|lockem.boot_escape|2000",
-                           "unrecognized output", "0|com.android.shell|bad|other|2000", NULL};
-    for (int i = 0; i < 5; i++) {
-        reset();
-        if (cases[i])
-            setenv("FAKE_LIST", cases[i], 1);
-        else
-            setenv("FAKE_FAIL", "cmd notification list", 1);
-        act_lock(&c);
-        CHECK(pos("lockemd|--notifications|all") > 0);
-        CHECK(pos("cancel-verified") > 0 &&
-              pos("cancel-verified") > pos("am|force-stop|--user|0|com.a"));
-    }
-
-    /* Even an empty list is inconclusive after a post whose cancellation failed. */
-    reset();
-    FILE *marker = fopen(LOCKEM_DIR "/combo_notice", "w");
-    if (!marker) abort();
-    fclose(marker);
-    setenv("FAKE_FAIL", "lockemd", 1);
-    act_lock(&c);
-    CHECK(pos("lockemd|--notifications|all") > pos("pm|hide|com.a") &&
-          !access(LOCKEM_DIR "/combo_notice", F_OK));
-    reset();
-    setenv("FAKE_CANCEL_SLEEP", "0.5", 1);
-    c.opt_vibrate = 1;
-    act_lock(&c);
-    CHECK(pos("cmd-done") >= 0 && pos("cmd-done") < pos("cancel-verified"));
-    CHECK(pos("cancel-verified") > pos("am|force-stop|--user|0|com.a"));
-    CHECK(access(LOCKEM_DIR "/combo_notice", F_OK));
-}
-
 static void test_marker_failure(void) {
     reset();
     config_t c = base_cfg();
     add_pkg(&c, "com.a");
     strcpy(c.lock_cmd, "settings put custom lock");
     CHECK(!symlink(STATE_FILE, LOCKED_FILE));
-    setenv("FAKE_LIST", "unknown", 1);
     CHECK(act_lock(&c) == -1);
-    CHECK(pos("cancel-verified") > pos("cmd|notification|list"));
     CHECK(!strstr(calls(), "com.a") && !strstr(calls(), "custom"));
     CHECK(access(STATE_FILE, F_OK) != 0);
     remove(LOCKED_FILE);
@@ -304,7 +247,6 @@ static void test_custom_lock_cmd_runs_after_builtins(void) {
     c.opt_disable_devopts = c.opt_private_space = c.opt_lockdown = 1;
     setenv("FAKE_USERS",
            "Users:\n  UserInfo{11:X:1} parent=0 type=android.os.usertype.profile.PRIVATE", 1);
-    setenv("FAKE_LIST", "0|com.android.shell|19|lockem.combo_reminder|2000", 1);
     CHECK(act_lock(&c) == 0);
     const char *order[] = {
         "marker-present",
@@ -314,9 +256,6 @@ static void test_custom_lock_cmd_runs_after_builtins(void) {
         "settings|put|global|development_settings_enabled|0",
         "am|stop-user|-f|11",
         "cmd|lock_settings|require-strong-auth|STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN",
-        "cmd|notification|list",
-        "lockemd|--notifications|all",
-        "cancel-verified",
         "settings|put|custom|lock"};
     long previous = -1;
     for (size_t i = 0; i < sizeof(order) / sizeof(*order); i++) {
@@ -628,7 +567,6 @@ int main(void) {
     RUN(test_devopts_errors_and_emergency);
     RUN(test_profile_isolation);
     RUN(test_lock_hides_and_stops_each_pkg);
-    RUN(test_notification_barrier);
     RUN(test_marker_failure);
     RUN(test_lock_uses_saved_packages_without_role_queries);
     RUN(test_unlock_restores_each_pkg);

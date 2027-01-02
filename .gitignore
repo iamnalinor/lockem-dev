@@ -1,23 +1,11 @@
 # native build artifacts
-src/obj/
-src/libs/
-bin/lockemd
-bin/lockemd-arm64
-bin/lockemd-x86_64
-bin/labeldump.dex
-src/labeldump/classes/
-src/labeldump/dexout/
 *.o
 
 # host test binaries
-tests/*.out
-tests/run
-tests/run_*
-tests/*.bin
-
-# packaged module
-dist/
-*.zip
+daemon/tests/*.out
+daemon/tests/run
+daemon/tests/run_*
+daemon/tests/*.bin
 
 # editor / OS
 .DS_Store
