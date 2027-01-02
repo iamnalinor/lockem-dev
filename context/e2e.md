@@ -8,34 +8,36 @@
 | `e2e/harness/scenario.py` | `Scenario`, от него наследуется каждый тест: установка, аккаунт, Device Owner, кнопки |
 | `e2e/harness/device.py` | shell, приложения, фоновые программы, экран, перезагрузка |
 | `e2e/harness/keys.py` | нажатия и запись того, что пришло из `/dev/input` |
+| `e2e/harness/daemon.py` | демон: доверие, запуск, процесс, файлы и то, что видит приложение |
 | `e2e/harness/ui.py` | экраны: найти, нажать, дождаться |
 | `e2e/harness/checks.py` | проверки по самому Android |
 | `e2e/apps/` | тестовые приложения, отдельный модуль Gradle: в APK Lockem не попадают |
 | `e2e/tools/keys.c` | виртуальная клавиатура на uinput |
-| `e2e/tests/` | сценарии, по файлу `test_*.py` на тему. Сейчас там тесты самой основы |
+| `e2e/tests/` | сценарии, по файлу `test_*.py` на тему. Сейчас там тесты самой основы и демона |
 
 ## Новый сценарий
 
-Положить файл `e2e/tests/test_<тема>.py`. Правка CI не нужна, он найдётся сам. Пример, который ждёт шагов 6 и 7 (`start_daemon` и настройка комбинации ещё не существуют):
+Положить файл `e2e/tests/test_<тема>.py`. Правка CI не нужна, он найдётся сам. Пример, как он выглядит до шага 7 (полные примеры в `e2e/tests/test_daemon.py`):
 
 ```python
-from harness import checks
-from harness.checks import App, eventually
-from harness.keys import VOLUME_DOWN, VOLUME_UP, click, hold, sequence
+from harness.checks import App, eventually, expect_app
+from harness.daemon import Daemon, set_up
+from harness.keys import VOLUME_DOWN, VOLUME_UP, click, sequence
 from harness.scenario import PLAIN, Scenario
 
 
 class LightTest(Scenario):
     def test_combo_hides_the_app(self):
         self.install(PLAIN)
-        package = self.install_lockem()
-        keys = self.plug_in_keys()  # до запуска демона
-        command = start_daemon(self, package)  # вернёт командную строку процесса
-        checks.expect_app(self.device, PLAIN, App.VISIBLE)
-        keys.play(sequence(click(VOLUME_UP), click(VOLUME_UP), hold(VOLUME_DOWN)))
-        eventually(checks.expect_app, self.device, PLAIN, App.DISABLED)
-        checks.expect_one_process(self.device, command)
-        checks.expect_no_notifications(self.device, package)
+        daemon = Daemon(self.device, self.install_lockem(), "light")
+        self.addCleanup(daemon.clean_up)
+        keys = self.plug_in_keys()
+        set_up(daemon, lock="114c,115c,114c", unlock="115c,114c,115c", apps=[PLAIN])
+        daemon.trust()
+        daemon.start()
+        daemon.wait_until_connected()
+        keys.play(sequence(click(VOLUME_DOWN), click(VOLUME_UP), click(VOLUME_DOWN)))
+        eventually(expect_app, self.device, PLAIN, App.DISABLED)
 ```
 
 Правила:
@@ -88,6 +90,8 @@ class LightTest(Scenario):
 gh workflow run ci.yml --ref <ветка> -f full_matrix=false
 ```
 
+Root в эмуляторе: `RootTest` на время теста переключает adb через `adb root`. Менеджеров root там нет, они в шаге 13.
+
 20 раз подряд, до первого падения, на каждом из двух эмуляторов:
 
 ```bash
@@ -102,7 +106,7 @@ gh workflow run ci.yml --ref <ветка> -f full_matrix=false -f e2e_repeat=20
 
 ## На чём легко обжечься
 
-- **Клавиатура подключается до демона.** Если демон читает список `/dev/input` один раз при старте, новое устройство он не увидит.
+- **Движка в приложении до шага 7 нет.** В сборке `dev` за него отвечает `DriverProvider`: `daemon.drive(...)` задаёт настройки и читает события. В `release` его нет, это проверяет CI. В шаге 7 его заменяет `LockEngine`.
 - **Клавиатура живёт, пока живо подключение adb.** Выключение отладки или перезагрузка её отключает.
 - **`adb reboot` теряет последние изменения.** Android записывает, какие приложения отключены, не сразу. При резком обрыве приложение, отключённое несколько секунд назад, снова включено. `device.reboot()` перезагружает штатно, как кнопка в меню.
 - **`uiautomator` на время чтения экрана отключает службы Accessibility.** Пока проверяешь службу Lockem, экран через `ui` не читай.

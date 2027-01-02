@@ -81,6 +81,17 @@ class StartTest(DaemonScenario):
                 self.assertEqual(self.daemon.run(*arguments)[0], USAGE)
         self.assertIsNone(self.daemon.files())
 
+    def test_two_starts_at_once_give_one_daemon(self):
+        set_up(self.daemon, LOCK, UNLOCK, [PLAIN])
+        self.daemon.trust()
+        program = self.daemon.program
+        both = [self.device.background(program, "daemon", "light", self.package, "app") for _ in range(2)]
+        for command in both:
+            self.addCleanup(command.close)
+            self.assertEqual(command.wait_for_exit(), [])
+        self.daemon.pid()
+        self.daemon.wait_until_connected()
+
     def test_start_survives_the_end_of_adb(self):
         set_up(self.daemon, LOCK, UNLOCK, [PLAIN])
         self.daemon.trust()
@@ -177,6 +188,21 @@ class SessionTest(DaemonScenario):
         self.assertIn(f"held=[{PLAIN}]", self.daemon.state())
         expect_app(self.device, PLAIN, self.hidden)
         self.unhide(keys)
+
+    def test_settings_changed_without_a_daemon(self):
+        keys = self.plug_in_keys()
+        session = self.connect()
+        self.daemon.kill()
+        set_up(self.daemon, UNLOCK, LOCK, [PLAIN])
+        self.daemon.start()
+        self.daemon.wait_until_connected(after=session)
+        keys.play(LOCK_KEYS)
+        # The old combo does nothing. By the time the new one works, it would have.
+        keys.play(shift(UNLOCK_KEYS, 4500))
+        eventually(expect_app, self.device, PLAIN, self.hidden)
+        eventually(self.daemon.expect_event, f"hide {PLAIN} Done")
+        found = [event for event in self.daemon.events() if event.startswith("trigger")]
+        self.assertEqual(len(found), 1, found)
 
     def test_update_of_lockem_replaces_the_daemon(self):
         keys = self.plug_in_keys()

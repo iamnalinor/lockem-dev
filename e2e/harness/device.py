@@ -78,6 +78,17 @@ class Background:
                 if not self._changed.wait(deadline - time.monotonic()):
                     raise TimedOut(f"{self._arguments}: no line {pattern!r} within {timeout} s: {self._lines}")
 
+    def wait_for_exit(self, timeout=60):
+        """Returns everything it printed. An error code is an error."""
+        try:
+            code = self._process.wait(timeout)
+        except subprocess.TimeoutExpired as error:
+            raise TimedOut(f"{self._arguments} did not finish in {timeout} s: {self.lines}") from error
+        self._reader.join(timeout=10)
+        if code != 0:
+            raise CommandFailed(f"{self._arguments} returned {code}: {self.lines}")
+        return self.lines
+
     def close(self):
         """Closes its input and ends the connection. The command on the emulator gets a hangup."""
         try:
