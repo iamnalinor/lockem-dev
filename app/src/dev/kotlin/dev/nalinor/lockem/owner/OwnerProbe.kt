@@ -39,27 +39,25 @@ class OwnerProbe : Instrumentation() {
         val shell = EmulatorShell()
         return when (action) {
             "signOut" -> setup.signOut(shell).toString()
-            "accounts" -> {
-                val row = requireNotNull(setup.accounts(shell)).single()
-                "${row.packageName}=${row.returned}"
-            }
-            "check" -> {
-                val result = setup.check(shell)
-                if (result is FullState.Blocked) "owner=${result.ownerPackage}" else result.toString()
-            }
+            "accounts" -> account(requireNotNull(setup.accounts(shell)).single())
+            "check" -> status(setup.check(shell))
             else -> error("Unexpected action")
         }
     }
 
+    private fun account(row: AccountReturn) = "${row.packageName}=${row.returned}"
+
+    private fun status(state: FullState): String =
+        if (state is FullState.Blocked) "owner=${state.ownerPackage}" else state.toString()
+
+    // API 30 exposes stdout only. The test commands have fixed, whitespace-free arguments and
+    // require positive evidence on stdout as well as a fresh query of the resulting state.
     private inner class EmulatorShell : PrivilegedShell {
         override suspend fun run(command: List<String>): ShellResult {
-            val pipes = uiAutomation.executeShellCommandRw("sh")
-            ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]).bufferedWriter().use { writer ->
-                writer.appendLine(command.joinToString(" ") { "'${it.replace("'", "'\\''")}'" })
-                writer.appendLine("echo \$?")
-            }
-            val lines = ParcelFileDescriptor.AutoCloseInputStream(pipes[0]).bufferedReader().use { it.readLines() }
-            return ShellResult(lines.last().toInt(), lines.dropLast(1).joinToString("\n"))
+            check(command.none { it.any(Char::isWhitespace) })
+            val pipe = uiAutomation.executeShellCommand(command.joinToString(" "))
+            val output = ParcelFileDescriptor.AutoCloseInputStream(pipe).bufferedReader().use { it.readText() }
+            return ShellResult(if (output.isBlank()) 1 else 0, output)
         }
     }
 }

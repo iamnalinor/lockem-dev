@@ -291,11 +291,13 @@ private class Phone :
             broken -> "Permission denied"
             "user" -> "Users:\n  UserInfo{0:Owner:13} serialNo=0\n    Type: android.os.usertype.full.SYSTEM\n$users"
             "device_policy" -> "Current Device Policy Manager state:\n$other"
-            "account" ->
-                "User UserInfo{0:Owner:13}:\n  Accounts: ${types.size}\n" +
-                    types.joinToString("\n") { "    Account {name=private-name, type=$it}" }
+            "account" -> accountDump()
             else -> error("Unexpected dump")
         }
+
+    private fun accountDump(): String =
+        "User UserInfo{0:Owner:13}:\n  Accounts: ${types.size}\n" +
+            types.joinToString("\n") { "    Account {name=private-name, type=$it}" }
 
     private fun remove(type: String): ShellResult {
         changes += type

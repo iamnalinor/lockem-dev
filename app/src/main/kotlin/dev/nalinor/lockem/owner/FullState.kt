@@ -1,0 +1,41 @@
+package dev.nalinor.lockem.owner
+
+enum class Obstacle { PRIVATE_SPACE, WORK_PROFILE, CLONE, OTHER_USER, OTHER_OWNER }
+
+sealed interface FullState {
+    data class Blocked(
+        val reasons: Set<Obstacle>,
+        val ownerPackage: String?,
+    ) : FullState {
+        override fun toString(): String = "Blocked"
+    }
+
+    data object ConfirmSignOut : FullState
+
+    data object OpenSettings : FullState
+
+    data object CanAssign : FullState
+
+    data object NotSaved : FullState
+
+    data object Unreadable : FullState
+
+    data class Refused(
+        val message: String,
+    ) : FullState {
+        override fun toString(): String = "Refused"
+    }
+
+    /** Owner only. The daemon, Accessibility and battery settings are separate setup steps. */
+    data class Ready(
+        val manualBackup: Boolean,
+    ) : FullState
+}
+
+data class AccountReturn(
+    val type: String,
+    val packageName: String,
+    val returned: Boolean,
+) {
+    override fun toString(): String = "AccountReturn"
+}
