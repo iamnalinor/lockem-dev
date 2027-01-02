@@ -49,14 +49,21 @@ class Daemon:
         if code != STARTED:
             raise AssertionError(f"the daemon did not start, {code}: {output}")
 
-    def processes(self):
-        """Daemons only. A command it waits for runs in a child with the same name."""
+    def _commands(self):
+        """By PID, daemons only. A command it waits for runs in a child with the same name."""
         found = re.findall(
             r"^ *(\d+) +1 +\S+ +[^Z] +(\S*(?:liblockemd\.so|lockemd) daemon .*)$",
             self.device.shell("ps", "-A", "-o", "PID,PPID,USER,S,CMDLINE"),
             re.MULTILINE,
         )
-        return [int(pid) for pid, command in found if f" {self.package} " in command]
+        return {int(pid): command for pid, command in found if f" {self.package} " in command}
+
+    def processes(self):
+        return list(self._commands())
+
+    def command(self):
+        """The command line of the only one."""
+        return self._commands()[self.pid()]
 
     def pid(self):
         """Exactly one, because two daemons are as wrong as none."""

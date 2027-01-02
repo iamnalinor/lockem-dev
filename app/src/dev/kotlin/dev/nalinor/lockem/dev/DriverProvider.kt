@@ -55,7 +55,7 @@ class DriverProvider : ContentProvider() {
                 events += "log $event $code"
             }
         }
-    private val client = SocketDaemonClient(VERSION, { mode }, { if (it == mode) held else emptySet() }, log, scope)
+    private val client = SocketDaemonClient(VERSION, { mode }, { if (it == heldBy) held else emptySet() }, log, scope)
     private val saved: SharedPreferences by lazy {
         requireNotNull(context).getSharedPreferences("driver", Context.MODE_PRIVATE)
     }
@@ -66,6 +66,9 @@ class DriverProvider : ContentProvider() {
 
     /** Written before an app is hidden, as `LockEngine` does. */
     private val held get() = names("held")
+
+    /** The mode that has hidden them, and the only one that can return them. */
+    private val heldBy get() = Mode.valueOf(text("heldBy") ?: Mode.LIGHT.name)
 
     override fun onCreate(): Boolean {
         DaemonLink.listen(client)
@@ -108,6 +111,7 @@ class DriverProvider : ContentProvider() {
                     event.cause == TriggerCause.COMPUTER
                 ) {
                     save("held", held + apps)
+                    mode?.let { save("heldBy", listOf(it.name)) }
                 }
                 if (event.cause == TriggerCause.COMPUTER) {
                     config()?.let { client.configure(it) }
@@ -124,7 +128,7 @@ class DriverProvider : ContentProvider() {
 
     private suspend fun unlock() =
         held.forEach {
-            val result = client.show(mode ?: Mode.LIGHT, it)
+            val result = client.show(heldBy, it)
             events += "show $it $result"
             if (result == HideResult.Done || result == HideResult.Gone) save("held", held - it)
         }
@@ -157,7 +161,7 @@ class DriverProvider : ContentProvider() {
             "events" -> events.joinToString("; ")
             "held" -> held.joinToString(",")
             "hide" -> client.hide(arg).toString()
-            "show" -> client.show(mode ?: Mode.LIGHT, arg).toString()
+            "show" -> client.show(heldBy, arg).toString()
             "presence" -> hider.presence(arg).toString()
             "feed" -> client.setFeed(KeyFeed.valueOf(arg)).let { "ok" }
             "stop" -> client.stop(force = arg == "force").toString()
@@ -169,7 +173,7 @@ class DriverProvider : ContentProvider() {
     private fun DaemonConnection.describe() =
         when (this) {
             is DaemonConnection.Ready -> {
-                "ready $session $ability $startedBy $revision keys=$hasKeys " +
+                "ready $session $mode $ability $startedBy $revision keys=$hasKeys " +
                     "held=${held.sorted()} alone=${alone?.cause}"
             }
 

@@ -382,6 +382,36 @@ class KeysTest(DaemonScenario):
         wait_until("the power key works", lambda: not self.device.screen_is_on())
 
 
+class ModeTest(DaemonScenario):
+    """Light and Full share a folder, and what Light has hidden only Light returns."""
+
+    def test_other_mode_neither_returns_nor_forgets_what_light_has_hidden(self):
+        keys = self.plug_in_keys()
+        session = self.connect()
+        self.hide(keys)
+        self.daemon.kill()
+
+        full = Daemon(self.device, self.package, "full")
+        self.daemon.drive("mode", "FULL")
+        full.start()
+        session = full.wait_until_connected(after=session)
+        self.assertIn(" FULL FULL ", full.state())
+        self.assertIn("state", full.files())
+        expect_app(self.device, PLAIN, self.hidden)
+
+        self.daemon.start()
+        session = self.daemon.wait_until_connected(after=session)
+        self.assertIn(" LIGHT RETURN_ONLY ", self.daemon.state())
+        self.assertIn(f"held=[{PLAIN}]", self.daemon.state())
+        full.start()  # has to wait, because Light is not done yet
+        self.assertIn(" light ", self.daemon.command())
+        self.unhide(keys)
+        eventually(self.daemon.expect_gone)
+        full.start()
+        full.wait_until_connected(after=session)
+        self.assertIn(" FULL FULL ", full.state())
+
+
 class RootTest(DaemonScenario):
     """The same program as root. Root managers and their own rules are step 13."""
 

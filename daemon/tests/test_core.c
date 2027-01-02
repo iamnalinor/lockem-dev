@@ -454,13 +454,25 @@ static void test_both_and_which_one_wins(void) {
         snprintf(text, sizeof text, "> trigger " ME " 1 1 1600 %s combo; hold", cases[i].winner);
         DID(text);
     }
-    /* Both end with the same press: the longer one was meant. */
-    ready(MODE_IS_LIGHT, NULL, "arm 1 both");
-    line("config 6 114c,115c,115c,115c 115c,115c,115c 0 never 0");
-    forget_steps();
-    click(VOLUME_DOWN);
-    type(VOLUME_UP);
-    DID("> trigger " ME " 1 1 1800 lock combo; hold");
+    /* Both end with the same press: the longer one was meant, and nothing else happens. */
+    static const struct {
+        const char *combos;
+        const char *winner;
+    } suffixes[] = {
+        {"114c,115c,115c,115c 115c,115c,115c", "lock"},
+        {"115c,115c,115c 114c,115c,115c,115c", "unlock"},
+    };
+    for (size_t i = 0; i < sizeof suffixes / sizeof suffixes[0]; i++) {
+        ready(MODE_IS_LIGHT, NULL, "arm 1 both");
+        char text[PROTO_LINE_MAX];
+        snprintf(text, sizeof text, "config 6 %s 0 never 0", suffixes[i].combos);
+        line(text);
+        forget_steps();
+        click(VOLUME_DOWN);
+        type(VOLUME_UP);
+        snprintf(text, sizeof text, "> trigger " ME " 1 1 1800 %s combo; hold", suffixes[i].winner);
+        DID(text);
+    }
 }
 
 static void test_combo_works_without_a_session(void) {
