@@ -28,6 +28,13 @@ typedef struct {
     combo_t *out;
 } parser_t;
 
+typedef struct {
+    int32_t key1;
+    int32_t key2;
+    uint8_t count;
+    int32_t re_pressed;
+} ancestor_frame_t;
+
 /* NOLINTBEGIN(bugprone-easily-swappable-parameters) -- monotonic delta (later, earlier) */
 static uint64_t time_diff_u64(int64_t later, int64_t earlier) {
     /* NOLINTEND(bugprone-easily-swappable-parameters) */
@@ -80,9 +87,7 @@ static bool combo_structure_valid(const combo_press_t *presses, size_t len) {
         return false;
     }
 
-    int32_t anc_key1[VALIDATE_STACK_MAX] = {0};
-    int32_t anc_key2[VALIDATE_STACK_MAX] = {0};
-    uint8_t anc_count[VALIDATE_STACK_MAX] = {0};
+    ancestor_frame_t stack[VALIDATE_STACK_MAX] = {0};
     uint8_t prev_depth = 0;
 
     for (size_t i = 0; i < len; i++) {
@@ -119,42 +124,43 @@ static bool combo_structure_valid(const combo_press_t *presses, size_t len) {
         }
 
         if (cur->with_previous) {
-            anc_key2[d] = cur->key;
-            anc_count[d] = 2u;
+            stack[d].key2 = cur->key;
+            stack[d].count = 2u;
         } else {
-            anc_key1[d] = cur->key;
-            anc_key2[d] = 0;
-            anc_count[d] = 1u;
+            stack[d] = (ancestor_frame_t){
+                .key1 = cur->key,
+                .key2 = 0,
+                .count = 1u,
+                .re_pressed = 0,
+            };
         }
 
-        if (d > 0u) {
-            uint8_t parent = (uint8_t)(d - 1u);
-            if (anc_count[parent] == 1u) {
-                /* A single parent stays held across all of its direct children. */
-                if (cur->key == anc_key1[parent]) {
+        for (uint8_t a = 0; a < d; a++) {
+            if (stack[a].count == 1u) {
+                /* A single-key ancestor stays held across its entire subtree. */
+                if (cur->key == stack[a].key1) {
                     return false;
                 }
-            } else {
-                int32_t p1 = anc_key1[parent];
-                int32_t p2 = anc_key2[parent];
-                /* Both members of a pair cannot be simultaneously re-pressed inside it. */
-                if (cur->with_previous && presses[i - 1u].key == p1 && cur->key == p2) {
+            } else if (cur->key == stack[a].key1 || cur->key == stack[a].key2) {
+                /* At most one member of an enclosing pair can be re-pressed in its subtree. */
+                if (stack[a].re_pressed == 0) {
+                    stack[a].re_pressed = cur->key;
+                } else if (stack[a].re_pressed != cur->key) {
                     return false;
                 }
-                /* Once a direct child unit of a pair finishes, check the 300ms/380ms ceiling:
-                 * a childless HOLD containing a member of the direct parent pair is impossible. */
-                bool unit_ends =
-                    (i + 1u == len) || !presses[i + 1u].with_previous || presses[i + 1u].depth != d;
-                if (unit_ends) {
-                    bool has_child = (i + 1u < len) && (presses[i + 1u].depth == (uint8_t)(d + 1u));
-                    if (!has_child && cur->kind == COMBO_HOLD) {
-                        bool reuses_parent = (anc_key1[d] == p1 || anc_key1[d] == p2);
-                        if (anc_count[d] == 2u && (anc_key2[d] == p1 || anc_key2[d] == p2)) {
-                            reuses_parent = true;
-                        }
-                        if (reuses_parent) {
-                            return false;
-                        }
+            }
+        }
+
+        bool unit_ends =
+            (i + 1u == len) || !presses[i + 1u].with_previous || presses[i + 1u].depth != d;
+        if (unit_ends) {
+            bool has_child = (i + 1u < len) && (presses[i + 1u].depth == (uint8_t)(d + 1u));
+            if (!has_child && cur->kind == COMBO_HOLD) {
+                /* Once any enclosing pair has had a member re-pressed, the partner releases
+                 * within <= 300 ms, so no childless HOLD (>= 500 ms) can occur at or after it. */
+                for (uint8_t a = 0; a < d; a++) {
+                    if (stack[a].count == 2u && stack[a].re_pressed != 0) {
+                        return false;
                     }
                 }
             }
@@ -463,12 +469,10 @@ static int8_t find_enclosing_unit(const cluster_ctx_t *ctx, uint8_t raw_idx) {
     for (int k = (int)ctx->unit_count - 1; k >= 0; k--) {
         uint8_t a = ctx->units[k].first_raw;
         uint8_t b = ctx->units[k].second_raw;
-        if (ctx->raw[raw_idx].down_seq < ctx->raw[a].up_seq &&
-            ctx->raw[a].up_ms >= ctx->raw[raw_idx].up_ms) {
+        if (ctx->raw[raw_idx].up_seq < ctx->raw[a].up_seq) {
             return (int8_t)k;
         }
-        if (b != UNIT_NONE && ctx->raw[raw_idx].down_seq < ctx->raw[b].up_seq &&
-            ctx->raw[b].up_ms >= ctx->raw[raw_idx].up_ms) {
+        if (b != UNIT_NONE && ctx->raw[raw_idx].up_seq < ctx->raw[b].up_seq) {
             return (int8_t)k;
         }
     }

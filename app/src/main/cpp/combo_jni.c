@@ -262,7 +262,18 @@ JNIEXPORT jint JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_validate(JNIEn
         }
     }
     (*env)->ReleaseIntArrayElements(env, packed, elems, JNI_ABORT);
-    uint32_t result = ok ? combo_validate_presses(presses, count) : COMBO_ERR_TOO_LONG;
+    uint32_t result;
+    if (ok) {
+        result = combo_validate_presses(presses, count);
+    } else {
+        result = COMBO_ERR_INVALID;
+        if (count < COMBO_MIN_PRESSES) {
+            result |= COMBO_ERR_TOO_SHORT;
+        }
+        if (count > COMBO_MAX_PRESSES) {
+            result |= COMBO_ERR_TOO_LONG;
+        }
+    }
     free(presses);
     return (jint)result;
 }
