@@ -27,6 +27,7 @@ PERMISSIONS = {"android.permission.QUERY_ALL_PACKAGES"}
 # Every component another app or the shell can reach, with the permission that guards it.
 EXPORTED = {
     ("activity", MAIN_ACTIVITY): None,
+    ("receiver", "dev.nalinor.lockem.owner.LockemAdmin"): "android.permission.BIND_DEVICE_ADMIN",
     # From androidx: lets Android's tools install the compiled-code profile.
     ("receiver", "androidx.profileinstaller.ProfileInstallReceiver"): "android.permission.DUMP",
 }
