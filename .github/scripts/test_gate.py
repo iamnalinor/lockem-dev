@@ -2,22 +2,17 @@ import unittest
 
 import gate
 
-SELECTION = {"app": True, "module": False, "module_android": False, "codeql": False}
+SELECTION = {"app": True, "daemon": False, "codeql": False}
 
 
 def needs(**results):
     jobs = {
         "plan": "success",
         "lint": "success",
+        "daemon-test": "skipped",
         "kotlin": "success",
         "build": "success",
         "e2e": "success",
-        "module-test": "skipped",
-        "webui-browser": "skipped",
-        "module-build": "skipped",
-        "android-emulator": "skipped",
-        "android-arm64": "skipped",
-        "magisk-upgrade": "skipped",
         "codeql": "skipped",
     }
     jobs.update({name.replace("_", "-"): result for name, result in results.items()})

@@ -2,8 +2,6 @@
 #include "autolock.h"
 #include "input.h"
 #include "pattern.h"
-#include "notifications.h"
-#include "reminders.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,15 +69,6 @@ static int boot_escape(input_t *in, const config_t *c) {
     return 0;
 }
 
-/* The daemon is the only writer of reminders, including CLI recordings.
-   A check-in needs two matches from one WebUI session and one config. */
-static reminders_t history;
-static char checked_lock[64];
-static long next_probe;
-static int64_t boot_epoch;
-static int boot_notice;
-
-static int pending_enable;
 static int locked_clean;
 static dev_t locked_dev;
 static ino_t locked_ino;
@@ -94,23 +83,6 @@ static int still_locked_clean(void) {
            !stat(LOCKED_FILE, &st) && st.st_dev == locked_dev && st.st_ino == locked_ino;
 }
 
-/* Account for a finished post before applying a newer user action. */
-static void reap_notify(notify_task which, time_t now, long elapsed, int stop) {
-    notify_result result = stop ? notification_stop(which) : notification_poll();
-    if (result == NOTIFY_POSTED && now >= MIN_VALID_EPOCH) {
-        reminders_delivered(&history, now);
-        reminders_save(&history);
-    } else if (result == NOTIFY_FAILED) {
-        next_probe = elapsed + DAY_SECONDS * 1000L;
-    }
-}
-
-static void clear_combo_notice(void) {
-    next_probe = 0;
-    reap_notify(NOTIFY_COMBO, time(NULL), boottime_ms(), 1);
-    notifications_cancel(NOTIFY_COMBO);
-}
-
 static void emergency_recovery(const config_t *cfg) {
     locked_clean = 0;
     const char *tmp = PAUSED_FILE ".tmp";
@@ -123,16 +95,8 @@ static void emergency_recovery(const config_t *cfg) {
         ok = 0;
     }
     log_msg("boot-escape: paused, restoring packages and Developer Options");
-    clear_combo_notice();
-    history.reminder_due = 0;
-    reminders_save(&history);
     act_unlock_emergency(cfg);
-    if (!ok)
-        g_stop = 1;
-    else if (boot_paused()) {
-        boot_notice = 1;
-        notification_start(NOTIFY_BOOT);
-    }
+    if (!ok) g_stop = 1;
 }
 
 static void clear_live_events(void) {
@@ -146,11 +110,6 @@ static void request_lock(const config_t *cfg) {
     if (is_paused()) {
         log_msg("paused: ignored lock request");
         return;
-    }
-    reap_notify(NOTIFY_ALL, time(NULL), boottime_ms(), 1);
-    if (history.reminder_due) {
-        history.reminder_due = 0;
-        reminders_save(&history);
     }
     struct stat st;
     locked_clean = !act_lock(cfg) && !stat(LOCKED_FILE, &st);
@@ -166,129 +125,20 @@ static void auto_lock(const config_t *cfg, int why) {
     request_lock(cfg);
 }
 
-static int changed(const pattern_t *a, const pattern_t *b) {
-    return a->n != b->n || memcmp(a->toks, b->toks, a->n * sizeof(token_t));
-}
-
-static void enable_reminders(time_t now) {
-    history.disabled = 1;
-    reminders_set_disabled(&history, 0, now);
-    if (now >= MIN_VALID_EPOCH) pending_enable = 0;
-}
-
 static void reload_config(config_t *c) {
     locked_clean = 0;
-    pattern_t lock = c->lock_pat, unlock = c->unlock_pat;
-    int threshold = c->hold_ms;
-    int enabled = c->opt_combo_reminders;
     config_load(c);
-    int l = changed(&lock, &c->lock_pat), u = changed(&unlock, &c->unlock_pat);
-    if (l || u || threshold != c->hold_ms) checked_lock[0] = 0;
-    if (!boot_epoch) {
-        /* The first valid tick must load the saved successes before rescheduling. */
-        if (!c->opt_combo_reminders)
-            pending_enable = 0;
-        else if (!enabled)
-            pending_enable = 1;
-        return;
-    }
-    int restart = c->opt_combo_reminders && (!enabled || history.disabled || pending_enable);
-    if (!l && !u && enabled == c->opt_combo_reminders && !restart) return;
-    clear_combo_notice();
-    time_t now = time(NULL);
-    if (now < MIN_VALID_EPOCH) boot_epoch = 0;
-    if (now >= MIN_VALID_EPOCH && (!c->opt_combo_reminders || restart)) {
-        if (l) history.last_lock_ok = now;
-        if (u) history.last_unlock_ok = now;
-    }
-    if (!c->opt_combo_reminders) {
-        reminders_set_disabled(&history, 1, now);
-        pending_enable = 0;
-    } else if (now < MIN_VALID_EPOCH) {
-        if (!enabled) pending_enable = 1;
-        return;
-    } else if (restart) {
-        enable_reminders(now);
-    } else {
-        reminders_changed(&history, l, u, now);
-    }
-    reminders_save(&history);
-}
-
-/* A stopped daemon misses inotify signals. Merge only WebUI edits newer than
-   our actual successes, without persisting another copy of either recipe. */
-static void startup_reminders(const config_t *c, time_t now, long elapsed) {
-    reminders_load(&history, now);
-    boot_epoch = now >= MIN_VALID_EPOCH ? now - elapsed / 1000 : 0;
-    next_probe = 0;
-    boot_notice = boot_paused();
-    int lock = c->lock_saved_at > history.last_lock_ok && c->lock_saved_at <= now;
-    int unlock = c->unlock_saved_at > history.last_unlock_ok && c->unlock_saved_at <= now;
-    int locked = is_locked();
-    int restart = history.disabled || pending_enable;
-    if (!locked && !boot_notice && c->opt_combo_reminders && !restart && !lock && !unlock) return;
-    notifications_cancel(locked ? NOTIFY_ALL : NOTIFY_COMBO);
-    if (lock) history.last_lock_ok = c->lock_saved_at;
-    if (unlock) history.last_unlock_ok = c->unlock_saved_at;
-    if (!c->opt_combo_reminders) {
-        reminders_set_disabled(&history, 1, now);
-        pending_enable = 0;
-    } else {
-        if (restart)
-            enable_reminders(now);
-        else if (lock || unlock)
-            reminders_changed(&history, 0, 0, now);
-        if (locked || boot_notice) history.reminder_due = 0;
-    }
-    reminders_save(&history);
-}
-
-static void tick_reminders(const config_t *c, time_t now, long elapsed) {
-    if (now < MIN_VALID_EPOCH) {
-        boot_epoch = 0;
-        return;
-    }
-    if (!boot_epoch) {
-        /* Time has become usable. Re-read the on-disk history that we left intact. */
-        startup_reminders(c, now, elapsed);
-    } else if (llabs(now - elapsed / 1000 - boot_epoch) > DAY_SECONDS) {
-        /* RTC corrections can be large even above the floor. Suspend advances
-           CLOCK_BOOTTIME too, so genuine time asleep does not restart a cycle. */
-        boot_epoch = now - elapsed / 1000;
-        /* Discard any result from the old timeline. */
-        notification_stop(NOTIFY_COMBO);
-        notifications_cancel(NOTIFY_COMBO);
-        next_probe = 0;
-        reminders_changed(&history, 1, 1, now);
-        reminders_save(&history);
-        return;
-    }
-    reap_notify(NOTIFY_ALL, now, elapsed, 0);
-    if (elapsed < next_probe) return;
-    next_probe = elapsed + 60000;
-    if (!c->opt_combo_reminders || !c->lock_pat.n || !c->unlock_pat.n || is_locked() ||
-        boot_paused())
-        return;
-    if (now < reminders_due_at(&history)) return;
-    struct tm tm;
-    if (!localtime_r(&now, &tm) || tm.tm_hour < 10 || tm.tm_hour >= 21) return;
-    notification_start(NOTIFY_COMBO);
 }
 
 static void live_key(const config_t *c, matcher_t *ml, matcher_t *mu, const rawev_t *ev) {
     int lock = matcher_feed(ml, ev->key, ev->dir, ev->t);
     int unlock = matcher_feed(mu, ev->key, ev->dir, ev->t);
     if (!lock && !unlock) return;
-    time_t now = time(NULL);
-    reap_notify(NOTIFY_COMBO, now, boottime_ms(), 1);
-    int refreshed = reminders_live(&history, !unlock, unlock, now);
     if (unlock) {
         locked_clean = 0;
         act_unlock(c);
     } else
         request_lock(c);
-    if (refreshed && !is_locked()) clear_combo_notice();
-    reminders_save(&history);
 }
 
 /* ---- record mode ---- */
@@ -332,7 +182,7 @@ static void write_rec_result(const char *id, const char *status, const char *det
 /* The main loop and the in-flight capture must interpret a request identically.
    In particular, never truncate distinct session IDs into the same ID. */
 typedef struct {
-    char id[64], session[64], action[32];
+    char id[64], action[32];
 } request_t;
 
 static int read_request(FILE *f, request_t *req) {
@@ -348,9 +198,6 @@ static int read_request(FILE *f, request_t *req) {
         if (!strcmp(line, "id")) {
             if (strlen(value) >= sizeof(req->id)) return 0;
             strcpy(req->id, value);
-        } else if (!strcmp(line, "session")) {
-            if (strlen(value) >= sizeof(req->session)) return 0;
-            strcpy(req->session, value);
         } else if (!strcmp(line, "action")) {
             if (strlen(value) >= sizeof(req->action)) return 0;
             strcpy(req->action, value);
@@ -390,7 +237,7 @@ static enum capture_command capture_control(int cfd, const char *id) {
 
 /* Shared, bounded grab for recording and practice. Only recordings can return
    a recipe. Practice runs a private matcher without dispatching live actions. */
-static void do_capture(input_t *in, const char *action, const char *id, const char *session) {
+static void do_capture(input_t *in, const char *action, const char *id) {
     clear_live_events();
     config_t tmp;
     config_load(&tmp);
@@ -476,10 +323,7 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
                 held += ev.dir ? 1 : -1;
                 evs[n++] = ev;
                 if (id && *id) publish_capture(id, NULL, NULL, evs, n);
-                if (verify && !matched) {
-                    matched = matcher_feed(&matcher, ev.key, ev.dir, ev.t);
-                    if (matched && n != matcher.nexp) reminders_assisted(&history, 0, time(NULL));
-                }
+                if (verify && !matched) matched = matcher_feed(&matcher, ev.key, ev.dir, ev.t);
                 deadline = held ? hard_stop : now_ms() + idle_ms;
                 if (deadline > hard_stop) deadline = hard_stop;
             }
@@ -503,28 +347,11 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
             return;
         }
         if (!matched) {
-            reminders_assisted(&history, 0, time(NULL));
-            reminders_save(&history);
             publish_capture(id, "mismatch", NULL, evs, n);
             return;
         }
         if (tmp.opt_vibrate) verify_buzz();
-        int complete = !lock && session[0] && !strcmp(checked_lock, session);
-        if (lock) {
-            history.last_lock_ok = time(NULL);
-            snprintf(checked_lock, sizeof(checked_lock), "%s", session);
-        } else {
-            history.last_unlock_ok = time(NULL);
-            if (complete) {
-                checked_lock[0] = 0;
-                clear_combo_notice();
-                reminders_complete(&history);
-            }
-        }
-        char details[64];
-        snprintf(details, sizeof(details), "complete=%d\ninterval_days=%d", complete,
-                 history.interval_days);
-        publish_capture(id, reminders_save(&history) ? "error" : "matched", details, evs, n);
+        publish_capture(id, "matched", NULL, evs, n);
         return;
     }
 
@@ -569,10 +396,10 @@ static void do_capture(input_t *in, const char *action, const char *id, const ch
 }
 
 static void do_record(input_t *in, const char *action, const char *id) {
-    do_capture(in, action, id, "");
+    do_capture(in, action, id);
 }
 
-/* Read + parse the WebUI's atomic request file (content: id=…, action=…), dedup by id,
+/* Read + parse the atomic request file (content: id=..., action=...), dedup by id,
    and dispatch. Keeps a one-shot dedup so a stray re-delivery can't double-record. */
 static void handle_request(input_t *in, int *dirty) {
     static char last_id[64] = "";
@@ -587,7 +414,7 @@ static void handle_request(input_t *in, int *dirty) {
     int ok = read_request(f, &req);
     fclose(f);
     if (!ok) return;
-    const char *id = req.id, *action = req.action, *session = req.session;
+    const char *id = req.id, *action = req.action;
     if (id[0] && strcmp(id, last_id) == 0) return; /* dedup repeats */
     if (id[0]) {
         strncpy(last_id, id, sizeof(last_id) - 1);
@@ -598,20 +425,7 @@ static void handle_request(input_t *in, int *dirty) {
         do_record(in, action, id[0] ? id : NULL);
         if (!id[0]) *dirty = 1;
     } else if (!strcmp(action, "verify_lock") || !strcmp(action, "verify_unlock")) {
-        reap_notify(NOTIFY_COMBO, time(NULL), boottime_ms(), 1);
-        do_capture(in, action, id, session);
-    } else if (!strcmp(action, "hint")) {
-        time_t now = time(NULL);
-        reap_notify(NOTIFY_COMBO, now, boottime_ms(), 1);
-        reminders_assisted(&history, 1, now);
-        write_rec_result(id, reminders_save(&history) ? "error" : "ok", NULL);
-    } else if (!strcmp(action, "defer")) {
-        clear_combo_notice();
-        time_t now = time(NULL);
-        if (history.reminder_due && now >= MIN_VALID_EPOCH && history.due_at <= now)
-            reminders_delivered(&history, now);
-        history.reminder_due = 0;
-        write_rec_result(id, reminders_save(&history) ? "error" : "ok", NULL);
+        do_capture(in, action, id);
     } else if (!strcmp(action, "cancel")) {
         write_rec_result(id, "cancelled", NULL);
     }
@@ -635,7 +449,7 @@ static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *m
                 } else if (!strcmp(nm, "lock_now")) {
                     lock_now = 1;
                 } else if (!strcmp(nm, "request")) {
-                    /* WebUI record handshake: content carries id + action */
+                    /* Atomic record handshake: content carries id + action */
                     handle_request(in, &dirty);
                     matcher_init(ml, &c->lock_pat, c->hold_ms);
                     matcher_init(mu, &c->unlock_pat, c->hold_ms);
@@ -649,9 +463,8 @@ static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *m
                     handled = 0;
                 }
                 /* Consume (delete) only recognized signal files. Never remove an
-                   unrecognized name — in particular the WebUI's `request.ui.tmp`, which
-                   gets an IN_CLOSE_WRITE before its `mv` into place: deleting it here
-                   would race the rename and silently break recording. */
+                   unrecognized name — in particular a staging tmp file, which gets
+                   an IN_CLOSE_WRITE before its rename into place. */
                 if (handled && strcmp(nm, "request")) {
                     char path[300];
                     snprintf(path, sizeof(path), "%s/%s", CTL_DIR, nm);
@@ -663,7 +476,6 @@ static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *m
     }
     if (dirty) {
         reload_config(c);
-        if (!boot_epoch) tick_reminders(c, time(NULL), boottime_ms());
         matcher_init(ml, &c->lock_pat, c->hold_ms);
         matcher_init(mu, &c->unlock_pat, c->hold_ms);
         autolock_init(al);
@@ -674,7 +486,7 @@ static void drain_ctl_and_handle(int ifd, input_t *in, config_t *c, matcher_t *m
 }
 
 int main(int argc, char **argv) {
-    if (argc == 3 && !strcmp(argv[1], "--notifications")) return exec_notification_helper(argv[2]);
+    (void)argv;
     if (argc != 1) return 1;
     signal(SIGTERM, on_sig);
     signal(SIGINT, on_sig);
@@ -688,7 +500,6 @@ int main(int argc, char **argv) {
 
     config_t cfg;
     config_load(&cfg);
-    startup_reminders(&cfg, time(NULL), boottime_ms());
     log_msg("config: %d pkgs, hold_ms=%d", cfg.npkgs, cfg.hold_ms);
 
     input_t in;
@@ -699,20 +510,18 @@ int main(int argc, char **argv) {
     log_msg("opened %d input device(s)", in.nfds);
 
     int ifd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    /* IN_CLOSE_WRITE catches `: > ctl/<name>` (CLI name-signals); IN_MOVED_TO catches the
-       WebUI's atomic rename of the `request` file. We deliberately do NOT watch IN_CREATE:
-       a single `: >` fires BOTH create and close-write, which used to run each signal twice
-       (e.g. a stray 15s record grab that overwrote a good pattern). */
+    /* IN_CLOSE_WRITE catches direct writes; IN_MOVED_TO catches an atomic rename
+       of the `request` file. Do NOT watch IN_CREATE so a single write never fires twice. */
     if (ifd >= 0) inotify_add_watch(ifd, CTL_DIR, IN_MOVED_TO | IN_CLOSE_WRITE);
 
-    /* Watch before the escape window so Save & apply during startup isn't lost. */
+    /* Watch before the escape window so a config reload during startup isn't lost. */
     if (boot_escape(&in, &cfg)) {
         emergency_recovery(&cfg);
         /* Discard the escape press so it cannot also trigger an unlock command. */
         input_close(&in);
         input_open(&in);
     }
-    if (is_paused()) log_msg("locking off until enabled in the WebUI");
+    if (is_paused()) log_msg("locking paused until resumed");
 
     matcher_t ml, mu;
     matcher_init(&ml, &cfg.lock_pat, cfg.hold_ms);
@@ -723,12 +532,6 @@ int main(int argc, char **argv) {
 
     struct pollfd pfd[MAX_INPUT_FDS + 1];
     while (!stop_requested()) {
-        if (boot_notice && !boot_paused()) {
-            notifications_cancel(NOTIFY_BOOT);
-            boot_notice = 0;
-            next_probe = 0;
-        }
-        tick_reminders(&cfg, time(NULL), boottime_ms());
         input_retry(&in, 0);
         int np = 0;
         for (int i = 0; i < in.nfds; i++) {
@@ -788,7 +591,6 @@ int main(int argc, char **argv) {
     }
 
     clear_live_events();
-    reap_notify(NOTIFY_ALL, time(NULL), boottime_ms(), 1);
     log_msg("lockemd stopping");
     if (ifd >= 0) close(ifd);
     input_close(&in);

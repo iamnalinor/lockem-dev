@@ -33,11 +33,9 @@ jobs:
       actions: read # find the last green run of this branch
     outputs:
       app: ${{ steps.select.outputs.app }}
-      module: ${{ steps.select.outputs.module }}
-      module_android: ${{ steps.select.outputs.module_android }}
+      daemon: ${{ steps.select.outputs.daemon }}
       codeql: ${{ steps.select.outputs.codeql }}
       checksums: ${{ steps.select.outputs.checksums }}
-      module_matrix: ${{ steps.select.outputs.module_matrix }}
       e2e_matrix: ${{ steps.select.outputs.e2e_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,60 +128,27 @@ jobs:
       - name: The app code does not name its disguise
         if: ${{ !cancelled() }}
         run: |
-          if git grep -niIE 'quick[ _.-]?gestures' -- app/src lint-rules e2e ':!app/src/github/res'; then
+          if git grep -niIE 'quick[ _.-]?gestures' -- app/src lint-rules e2e daemon ':!app/src/github/res'; then
             echo "::error::Only app/src/github/res may say Quick Gestures"
             exit 1
           fi
       - name: Tests of the CI scripts
         if: ${{ !cancelled() }}
         run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
-      - name: shellcheck (new scripts)
+      - name: shellcheck
         if: ${{ !cancelled() }}
-        run: shellcheck e2e/*.sh
+        run: shellcheck e2e/*.sh daemon/tests/*.sh
       - name: shfmt
         if: ${{ !cancelled() }}
-        run: shfmt -d e2e
-      # Below: the old Magisk module, until step 2 removes it.
-      - name: Validate Magisk update metadata
-        if: ${{ !cancelled() }}
-        shell: python
-        run: |
-          import json
-          from pathlib import Path
-
-          props = dict(line.split("=", 1) for line in Path("module.prop").read_text().splitlines()
-                       if "=" in line and not line.startswith("#"))
-          raw = "https://raw.githubusercontent.com/iamnalinor/lockem-dev/main"
-          version = props["version"]
-          update = json.loads(Path("update.json").read_text())
-          if props.get("updateJson") != f"{raw}/update.json":
-              raise SystemExit("Incorrect module.prop updateJson")
-          if type(update.get("versionCode")) is not int or update["versionCode"] != int(props["versionCode"]):
-              raise SystemExit("Expected an integer versionCode matching module.prop")
-          if update.get("version") != version or update.get("zipUrl") != (
-              f"https://github.com/iamnalinor/lockem-dev/releases/download/{version}/lockem-{version}.zip"
-          ):
-              raise SystemExit("Incorrect update.json version or release URL")
-          if update.get("changelog") != f"{raw}/CHANGELOG.md":
-              raise SystemExit("Missing or incorrect Magisk changelog URL")
-          if not Path("CHANGELOG.md").read_text().startswith(f"## {version}\n"):
-              raise SystemExit("Add the current version to the top of CHANGELOG.md")
+        run: shfmt -d e2e daemon/tests
       - name: clang-format
         if: ${{ !cancelled() }}
-        run: clang-format --dry-run --Werror src/*.c src/*.h tests/*.c tests/*.h
+        run: clang-format --dry-run --Werror daemon/src/*.c daemon/src/*.h daemon/tests/*.c daemon/tests/*.h
       - name: cppcheck
         if: ${{ !cancelled() }}
         run: >
           cppcheck --enable=warning,portability --std=c11 --error-exitcode=1
-          --inline-suppr --suppress=missingIncludeSystem -I src src/*.c tests/*.c
-      - name: shellcheck (module, sh)
-        if: ${{ !cancelled() }}
-        run: shellcheck -s sh customize.sh service.sh uninstall.sh action.sh system/bin/lockem
-      - name: shellcheck (module, bash)
-        if: ${{ !cancelled() }}
-        run: >
-          shellcheck -s bash build.sh pack.sh tests/run_tests.sh tests/test_scripts.sh
-          tests/verify_elf.sh tests/android_*.sh
+          --inline-suppr --suppress=missingIncludeSystem -I daemon/src daemon/src/*.c daemon/tests/*.c
 
   # Analysis compiles with warnings allowed, so that one warning does not hide the linters.
   # The build job compiles with them as errors.
@@ -378,7 +343,12 @@ jobs:
           --no-build-cache --no-daemon -Pkotlin.compiler.execution.strategy=in-process
       - name: Compile the C
         if: matrix.language == 'c-cpp'
-        run: bash build.sh
+        run: |
+          mkdir -p "$RUNNER_TEMP/c-obj"
+          for src in daemon/src/*.c; do
+            cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -I daemon/src -c "$src" \
+              -o "$RUNNER_TEMP/c-obj/$(basename "$src" .c).o"
+          done
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
@@ -386,10 +356,9 @@ jobs:
       - name: Fail on any finding
         run: python3 -B .github/scripts/fail_on_sarif.py sarif
 
-  # The old Magisk module, until step 2 removes it.
-  module-test:
+  daemon-test:
     needs: plan
-    if: needs.plan.outputs.module == 'true'
+    if: needs.plan.outputs.daemon == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -399,164 +368,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Host unit tests (ASan + UBSan)
+      - name: Host C unit tests (ASan + UBSan)
         env:
           CC: ${{ matrix.cc }}
-        run: bash tests/run_tests.sh
-      - name: Test shipped scripts with BusyBox ash
-        if: matrix.cc == 'gcc'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y busybox
-          TEST_SH="busybox sh" bash tests/test_scripts.sh
-
-  webui-browser:
-    needs: plan
-    if: needs.plan.outputs.module == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Test WebUI with the runner's Chrome
-        run: |
-          npm ci --prefix tests/webui --no-audit --no-fund --ignore-scripts
-          NODE_PATH="$PWD/tests/webui/node_modules" node tests/test_webui_browser.mjs
-
-  module-build:
-    needs: [plan, lint, module-test]
-    if: needs.plan.outputs.module == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build daemon (arm64-v8a + x86_64) and DEX helper
-        run: bash build.sh
-      - name: Package module zip
-        run: bash pack.sh
-      - name: Verify module zip
-        run: |
-          set -eu
-          test -s bin/labeldump.dex
-          set -- dist/lockem-*.zip
-          [ "$#" -eq 1 ] && [ -f "$1" ]
-          zip_file="$1"
-          bash tests/verify_elf.sh --zip "$zip_file"
-          entries=$(unzip -Z1 "$zip_file")
-          for entry in \
-            module.prop \
-            customize.sh \
-            service.sh \
-            uninstall.sh \
-            action.sh \
-            sepolicy.rule \
-            default-config \
-            bin/lockemd-arm64 \
-            bin/lockemd-x86_64 \
-            bin/labeldump.dex \
-            system/bin/lockem \
-            webroot/*; do
-            grep -Fxq "$entry" <<<"$entries" || {
-              echo "::error::missing $entry in $zip_file"
-              exit 1
-            }
-          done
-      - name: Upload module artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: lockem-module
-          path: dist/lockem-*.zip
-          if-no-files-found: error
-
-  android-emulator:
-    needs: [plan, module-build]
-    if: needs.plan.outputs.module_android == 'true'
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.module_matrix) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: lockem-module
-          path: dist
-      - name: Extract packaged module and enable KVM
-        run: |
-          unzip -q dist/lockem-*.zip -d module
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        env:
-          EXPECT_SDK: ${{ matrix.api }}
-          EXPECT_PAGESIZE: ${{ matrix.pagesize }}
-        with:
-          api-level: ${{ matrix.api }}
-          arch: x86_64
-          target: ${{ matrix.target }}
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
-          disable-animations: true
-          script: bash tests/android_smoke.sh
-
-  android-arm64:
-    needs: [plan, module-build]
-    if: needs.plan.outputs.module_android == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: lockem-module
-          path: dist
-      - name: Run packaged ARM64 daemon with Android Bionic
-        run: |
-          test "$(uname -m)" = aarch64
-          curl -fsSL --retry 3 https://dl.google.com/android/repository/sys-img/android/arm64-v8a-28_r02.zip -o arm.zip
-          echo '86844d2edf6ba7c7f11261f6be3fb37788c985cfcf3b8924cfe9f57a1ccbc0a9  arm.zip' | sha256sum -c
-          unzip -p arm.zip arm64-v8a/system.img > system.img
-          bash tests/android_arm64.sh dist/lockem-*.zip system.img
-
-  magisk-upgrade:
-    needs: [plan, module-build]
-    if: needs.plan.outputs.module_android == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: lockem-module
-          path: dist
-      - name: Download the last published Lockem ZIP
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/iamnalinor/lockem-dev/releases/latest" > release.json
-          version=$(jq -er .tag_name release.json)
-          echo "Testing upgrade from $version"
-          asset=$(jq -ce '.tag_name as $v | .assets[] | select(.name == "lockem-" + $v + ".zip")' release.json)
-          curl -fsSL --retry 3 "$(jq -er .browser_download_url <<< "$asset")" -o previous.zip
-          digest=$(jq -er '.digest | capture("^sha256:(?<hash>[0-9a-f]{64})$").hash' <<< "$asset")
-          echo "$digest  previous.zip" | sha256sum -c
-      - name: Prepare disposable Android 14 emulator
-        run: |
-          sudo chown "$(id -u)" /dev/kvm
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
-      - name: Install through Magisk and reboot across the upgrade
-        run: bash tests/android_magisk.sh previous.zip dist/lockem-*.zip
+        run: bash daemon/tests/run_tests.sh
 
   ci-ok:
     # always(): a skipped required check would count as passed.
@@ -564,15 +379,10 @@ jobs:
     needs:
       - plan
       - lint
+      - daemon-test
       - kotlin
       - build
       - e2e
-      - module-test
-      - webui-browser
-      - module-build
-      - android-emulator
-      - android-arm64
-      - magisk-upgrade
       - codeql
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -594,86 +404,3 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -B .github/scripts/gate.py "$RUNNER_TEMP/jobs.json"
-
-  # A push to main that changes update.json's version publishes a release for it:
-  # the tag (= that version) is created by `gh release create` on the pushed commit.
-  release-check:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      version: ${{ steps.check.outputs.version }}
-      release: ${{ steps.check.outputs.release }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Detect version bump in update.json
-        id: check
-        env:
-          BEFORE: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          version="$(jq -r .version update.json)"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          old=""
-          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            old="$(git show "$BEFORE:update.json" 2>/dev/null | jq -r .version || true)"
-          fi
-          if [ "$version" = "$old" ]; then
-            echo "update.json version unchanged ($version); no release"
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release $version already exists; no release"
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # update.json, module.prop and the zip URL must all agree before publishing
-          code="$(jq -r .versionCode update.json)"
-          url="$(jq -r .zipUrl update.json)"
-          prop_version="$(sed -n 's/^version=//p' module.prop)"
-          prop_code="$(sed -n 's/^versionCode=//p' module.prop)"
-          want_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${version}/lockem-${version}.zip"
-          [ "$prop_version" = "$version" ] || { echo "::error::module.prop version=$prop_version != update.json $version"; exit 1; }
-          [ "$prop_code" = "$code" ] || { echo "::error::module.prop versionCode=$prop_code != update.json $code"; exit 1; }
-          [ "$url" = "$want_url" ] || { echo "::error::update.json zipUrl=$url, expected $want_url"; exit 1; }
-          echo "releasing $version (was ${old:-none})"
-          echo "release=true" >> "$GITHUB_OUTPUT"
-
-  release:
-    if: needs.release-check.outputs.release == 'true'
-    needs: [module-build, release-check, webui-browser, android-emulator, android-arm64, magisk-upgrade]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write        # create the release
-      id-token: write        # attestation OIDC
-      attestations: write    # write provenance
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Download module artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: lockem-module
-          path: dist
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
-        with:
-          subject-path: dist/lockem-*.zip
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.release-check.outputs.version }}
-        run: >
-          gh release create "${VERSION}"
-          dist/lockem-*.zip
-          --repo "${GITHUB_REPOSITORY}"
-          --target "${GITHUB_SHA}"
-          --title "lockem ${VERSION}"
-          --generate-notes
