@@ -34,8 +34,8 @@ class FileOriginalValues(
     override suspend fun saved(until: RestoreAt): Map<String, OriginalValue>? =
         files.exclusive {
             read()
-                ?.filterValues { it.jsonObject.getValue("until").jsonPrimitive.content == until.name }
-                ?.mapValues { OriginalValue(it.value.jsonObject.getValue("value").jsonPrimitive.contentOrNull) }
+                ?.filterValues { it.jsonObject.field("until") == until.name }
+                ?.mapValues { OriginalValue(it.value.jsonObject.field("value")) }
         }
 
     override suspend fun forget(key: String) {
@@ -44,6 +44,8 @@ class FileOriginalValues(
             if (key in values) save(JsonObject(values - key))
         }
     }
+
+    private fun JsonObject.field(name: String): String? = getValue(name).jsonPrimitive.contentOrNull
 
     private fun read(): JsonObject? =
         if (file.exists) {

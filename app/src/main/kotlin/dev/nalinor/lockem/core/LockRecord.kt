@@ -88,10 +88,10 @@ private fun MutableList<String>.addReport(
         LockReport.Interrupted -> add("$key interrupted")
         is LockReport.Pending -> add("$key pending ${report.saved}")
         is LockReport.Refused -> add("$key refused ${report.refusal}")
-        is LockReport.Partial -> {
-            add("$key partial")
-            report.failed.forEach { (app, value) -> add("${failureKey(key)} $app ${value.encode()}") }
-        }
+        is LockReport.Partial -> add("$key partial")
+    }
+    if (report is LockReport.Partial) {
+        report.failed.forEach { (app, value) -> add("${failureKey(key)} $app ${value.encode()}") }
     }
 }
 

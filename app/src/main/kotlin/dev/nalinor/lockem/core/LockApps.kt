@@ -95,12 +95,18 @@ private class LockBatch(
                 }
             failures.remove(app)
             when (result) {
-                HideResult.Done -> Unit
+                HideResult.Done -> {
+                    Unit
+                }
+
                 HideResult.Gone -> {
                     gone += app
                     engine.store.forgetGone(app)
                 }
-                else -> failures[app] = result
+
+                else -> {
+                    failures[app] = result
+                }
             }
             stopped = stopped || result == HideResult.NoAccess || (result == HideResult.Unknown && mode != Mode.FULL)
         }
@@ -112,7 +118,8 @@ private class LockBatch(
         val debt = if (missed) emptySet() else targets - gone
         val state = if (trial != null && debt.isEmpty()) LockState.UNLOCKED else LockState.LOCKED
         val outcome = if (failures.isEmpty()) LockReport.Completed else LockReport.Partial(failures)
-        val next = engine.now.withHeld(mode, debt).transition(state).copy(lastReport = outcome)
+        val held = engine.now.withHeld(mode, debt)
+        val next = held.transition(state).copy(lastReport = outcome)
         val notice = outcome as? LockReport.Partial ?: engine.record.failure
         val end = engine.record.copy(status = next, failure = notice)
         val saved = engine.disk.save(end, keepOnFailure = true)

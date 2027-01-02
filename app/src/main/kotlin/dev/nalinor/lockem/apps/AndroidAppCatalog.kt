@@ -36,8 +36,7 @@ class AndroidAppCatalog(
                         .getInstalledApplications(FLAGS)
                         .filter {
                             it.packageName != app.packageName && it.flags and ApplicationInfo.FLAG_INSTALLED != 0
-                        }
-                        .map {
+                        }.map {
                             val name = it.packageName
                             AppEntry(
                                 name,

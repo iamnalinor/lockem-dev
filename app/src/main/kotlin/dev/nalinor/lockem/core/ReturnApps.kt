@@ -51,7 +51,8 @@ internal suspend fun PersistentLockEngine.returnHeld(
         val hider = hiders[mode].takeIf { available }
         returns.show(mode, held, hider, this) { mode == Mode.FULL || ready?.session == session }
     }
-    if (now.trial == null) runExtras { onUnlock(returns.done - returns.remaining.values.flatten().toSet()) }
+    val remaining = returns.remaining.values.flatten()
+    if (now.trial == null) runExtras { onUnlock(returns.done - remaining.toSet()) }
     return finishReturn(returns, launcher, saved, retain)
 }
 
@@ -72,8 +73,14 @@ private class Returns {
         for (app in held) {
             val result = if (connected()) hider?.show(app) ?: HideResult.NoAccess else HideResult.NoAccess
             when (result) {
-                HideResult.Done -> done += app
-                HideResult.Gone -> engine.store.forgetGone(app)
+                HideResult.Done -> {
+                    done += app
+                }
+
+                HideResult.Gone -> {
+                    engine.store.forgetGone(app)
+                }
+
                 else -> {
                     left += app
                     failed[app] = result

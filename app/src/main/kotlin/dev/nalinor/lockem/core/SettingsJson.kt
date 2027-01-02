@@ -35,6 +35,7 @@ internal fun Settings.encode(): String =
 
 internal fun readSettings(text: String): Settings {
     val json = readJson(text)
+
     fun field(key: String) = json.getValue(key).jsonPrimitive
     return Settings(
         revision = field("revision").long,

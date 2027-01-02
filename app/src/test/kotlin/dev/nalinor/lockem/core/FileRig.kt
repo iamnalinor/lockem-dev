@@ -64,7 +64,10 @@ class FileRig(
     }
 
     override var apps: Set<String>
-        get() = engine.store.settings.value.apps.toSet()
+        get() {
+            val saved = engine.store.settings.value
+            return saved.apps.toSet()
+        }
         set(value) {
             runBlocking {
                 check(engine.store.update { it.copy(apps = value.toList()) } == SettingsUpdate.SAVED)
