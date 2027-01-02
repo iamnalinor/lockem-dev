@@ -9,15 +9,10 @@ from datetime import datetime
 JOBS = {
     "plan": None,
     "lint": None,
+    "daemon-test": "daemon",
     "kotlin": "app",
     "build": "app",
     "e2e": "app",
-    "module-test": "module",
-    "webui-browser": "module",
-    "module-build": "module",
-    "android-emulator": "module_android",
-    "android-arm64": "module_android",
-    "magisk-upgrade": "module_android",
     "codeql": "codeql",
 }
 

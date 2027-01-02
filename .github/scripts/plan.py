@@ -6,68 +6,20 @@ import subprocess
 from pathlib import Path
 
 # Files that cannot change the app. Anything not listed here counts for the app.
-NOT_APP_DIRS = ("context/", "docs/", "src/", "system/", "webroot/", "tests/")
-NOT_APP_FILES = {
-    "README.md",
-    "CHANGELOG.md",
-    "LICENSE",
-    "action.sh",
-    "build.sh",
-    "customize.sh",
-    "default-config",
-    "module.prop",
-    "pack.sh",
-    "sepolicy.rule",
-    "service.sh",
-    "uninstall.sh",
-    "update.json",
-}
+NOT_APP_DIRS = ("context/", "docs/", "daemon/tests/")
+NOT_APP_FILES = {"README.md", "CHANGELOG.md", "LICENSE", ".clang-format"}
 
-# The old Magisk module, removed in step 2 of the plan.
-MODULE_DIRS = ("src/", "system/", "webroot/", "tests/", ".github/")
-MODULE_FILES = {"default-config", "module.prop", "sepolicy.rule", "update.json"}
-
-
-def _module_shell_script(path):
-    return "/" not in path and path.endswith(".sh")
-
-
-def _module_unit(path):
-    return path.startswith(MODULE_DIRS) or path in MODULE_FILES or _module_shell_script(path)
-
-
-def _module_full(path):
-    """Changes that can break any Android version, so the module boots all four images."""
-    return (
-        path in {".github/workflows/ci.yml", "tests/RemoveSentinel.java", "tests/verify_elf.sh", "build.sh", "pack.sh"}
-        or path.startswith("src/jni/")
-        or (path.startswith("tests/android_") and path.endswith(".sh"))
-    )
-
-
-def _module_android(path):
-    return (
-        _module_full(path)
-        or path.startswith(("src/", "system/"))
-        or path in {"default-config", "sepolicy.rule", "module.prop"}
-        or _module_shell_script(path)
-    )
+# Files that can affect the C daemon or its host tests.
+DAEMON_DIRS = ("daemon/", ".github/")
+DAEMON_FILES = {".clang-format"}
 
 
 def _app(path):
     return not (path.startswith(NOT_APP_DIRS) or path in NOT_APP_FILES)
 
 
-def _module_images(full):
-    images = [
-        {"api": 29, "target": "default", "pagesize": 4096},
-        {"api": 34, "target": "default", "pagesize": 4096},
-        {"api": 35, "target": "default", "pagesize": 4096},
-        {"api": 35, "target": "google_apis_ps16k", "pagesize": 16384},
-    ]
-    if not full:
-        images = [i for i in images if i["target"] == "default" and i["api"] in (29, 35)]
-    return {"include": images}
+def _daemon(path):
+    return path.startswith(DAEMON_DIRS) or path in DAEMON_FILES
 
 
 def _e2e_images(full):
@@ -88,20 +40,15 @@ def select(event, files, labels, since_green, full_dispatch):
         if notes_only and not full:
             files = []
         app = full or any(map(_app, files))
-        module = full or any(map(_module_unit, files))
-        module_android = full or any(map(_module_android, files))
-        module_full = full or any(map(_module_full, files))
+        daemon = full or any(map(_daemon, files))
         e2e_full = codeql = full
     else:
-        app = module = module_android = codeql = True
+        app = daemon = codeql = True
         e2e_full = event != "workflow_dispatch" or full_dispatch
-        module_full = e2e_full
     return {
         "app": app,
-        "module": module,
-        "module_android": module_android,
+        "daemon": daemon,
         "codeql": codeql,
-        "module_matrix": _module_images(module_full),
         "e2e_matrix": _e2e_images(e2e_full),
     }
 
