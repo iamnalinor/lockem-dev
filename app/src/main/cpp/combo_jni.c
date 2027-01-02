@@ -3,7 +3,6 @@
 #include <jni.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 
 enum {
     JNI_PRESS_STRIDE = 4,
@@ -36,7 +35,7 @@ static bool unpack_press(const jint *src, combo_press_t *dst) {
 }
 
 static bool unpack_combo(JNIEnv *env, jintArray packed, combo_t *out) {
-    memset(out, 0, sizeof(*out));
+    *out = (combo_t){0};
     if (packed == NULL) {
         return false;
     }
@@ -104,8 +103,7 @@ JNIEXPORT jlong JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_create(JNIEnv
     return (jlong)(uintptr_t)r;
 }
 
-JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_destroy(JNIEnv *env,
-                                                                          jobject thiz,
+JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_destroy(JNIEnv *env, jobject thiz,
                                                                           jlong handle) {
     (void)env;
     (void)thiz;
@@ -113,8 +111,7 @@ JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_destroy(JNIEnv
     free(r);
 }
 
-JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_reset(JNIEnv *env,
-                                                                        jobject thiz,
+JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_reset(JNIEnv *env, jobject thiz,
                                                                         jlong handle) {
     (void)env;
     (void)thiz;
@@ -124,8 +121,10 @@ JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_reset(JNIEnv *
     }
 }
 
-JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_setTarget(
-    JNIEnv *env, jobject thiz, jlong handle, jintArray packed) {
+JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_setTarget(JNIEnv *env,
+                                                                            jobject thiz,
+                                                                            jlong handle,
+                                                                            jintArray packed) {
     (void)thiz;
     combo_recognizer_t *r = from_handle(handle);
     if (r == NULL) {
@@ -143,8 +142,9 @@ JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_setTarget(
     combo_recognizer_set_target(r, &target);
 }
 
-JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_startRecording(
-    JNIEnv *env, jobject thiz, jlong handle) {
+JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_startRecording(JNIEnv *env,
+                                                                                 jobject thiz,
+                                                                                 jlong handle) {
     (void)env;
     (void)thiz;
     combo_recognizer_t *r = from_handle(handle);
@@ -153,8 +153,10 @@ JNIEXPORT void JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_startRecording
     }
 }
 
-JNIEXPORT jint JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_feed(
-    JNIEnv *env, jobject thiz, jlong handle, jlong time_ms, jint key_code, jboolean is_down) {
+JNIEXPORT jint JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_feed(JNIEnv *env, jobject thiz,
+                                                                       jlong handle, jlong time_ms,
+                                                                       jint key_code,
+                                                                       jboolean is_down) {
     (void)env;
     (void)thiz;
     combo_recognizer_t *r = from_handle(handle);
@@ -166,12 +168,12 @@ JNIEXPORT jint JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_feed(
     return (jint)ev;
 }
 
-JNIEXPORT jintArray JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_recorded(
-    JNIEnv *env, jobject thiz, jlong handle) {
+JNIEXPORT jintArray JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_recorded(JNIEnv *env,
+                                                                                jobject thiz,
+                                                                                jlong handle) {
     (void)thiz;
     combo_recognizer_t *r = from_handle(handle);
-    combo_t out;
-    memset(&out, 0, sizeof(out));
+    combo_t out = {0};
     if (r != NULL) {
         combo_recognizer_recorded(r, &out);
     }
@@ -202,8 +204,9 @@ JNIEXPORT jintArray JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_parse(JNI
     return pack_combo(env, &parsed);
 }
 
-JNIEXPORT jstring JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_format(
-    JNIEnv *env, jobject thiz, jintArray packed) {
+JNIEXPORT jstring JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_format(JNIEnv *env,
+                                                                            jobject thiz,
+                                                                            jintArray packed) {
     (void)thiz;
     combo_t combo;
     if (!unpack_combo(env, packed, &combo)) {
@@ -231,7 +234,7 @@ JNIEXPORT jint JNICALL Java_dev_nalinor_lockem_daemon_ComboNative_validate(JNIEn
     size_t count = (size_t)(total / JNI_PRESS_STRIDE);
     jint *elems = (*env)->GetIntArrayElements(env, packed, NULL);
     if (elems == NULL) {
-        return (jint)COMBO_ERR_TOO_SHORT;
+        return (jint)combo_validate_presses(NULL, 0);
     }
     combo_press_t *presses = (combo_press_t *)calloc(count, sizeof(*presses));
     if (presses == NULL) {

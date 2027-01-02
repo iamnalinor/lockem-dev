@@ -19,8 +19,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     /* Strict parser invariant: accepted text must be the unique canonical spelling. */
     char formatted[COMBO_TEXT_MAX];
     int formatted_len = combo_format(&parsed, formatted, sizeof(formatted));
-    if (formatted_len < 0 || (size_t)formatted_len != size ||
-        memcmp(formatted, data, size) != 0) {
+    if (formatted_len < 0 || (size_t)formatted_len != size || memcmp(formatted, data, size) != 0) {
         abort();
     }
 

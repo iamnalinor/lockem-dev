@@ -1,7 +1,5 @@
 #include "combo.h"
 
-#include <string.h>
-
 /* Stub implementation for the initial red test run. */
 
 bool combo_equal(const combo_t *a, const combo_t *b) {
@@ -22,7 +20,7 @@ bool combo_parse(const char *text, size_t text_len, combo_t *out) {
     (void)text;
     (void)text_len;
     if (out != NULL) {
-        memset(out, 0, sizeof(*out));
+        *out = (combo_t){0};
     }
     return false;
 }
@@ -40,7 +38,7 @@ uint32_t combo_validate(const combo_t *combo) {
 
 void combo_recognizer_init(combo_recognizer_t *r) {
     if (r != NULL) {
-        memset(r, 0, sizeof(*r));
+        *r = (combo_recognizer_t){0};
     }
 }
 
@@ -69,6 +67,6 @@ combo_event_t combo_recognizer_feed(combo_recognizer_t *r, int64_t time_ms, int3
 void combo_recognizer_recorded(const combo_recognizer_t *r, combo_t *out) {
     (void)r;
     if (out != NULL) {
-        memset(out, 0, sizeof(*out));
+        *out = (combo_t){0};
     }
 }

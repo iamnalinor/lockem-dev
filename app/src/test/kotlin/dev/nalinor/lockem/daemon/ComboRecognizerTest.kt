@@ -1,13 +1,13 @@
 package dev.nalinor.lockem.daemon
 
-import java.nio.file.Files
-import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
+import java.nio.file.Files
+import java.nio.file.Path
 
 class ComboRecognizerTest {
     @TestFactory
@@ -100,10 +100,8 @@ class ComboRecognizerTest {
             line.startsWith("down ") -> handleFeed(loc, line.removePrefix("down "), true, recognizer)
             line.startsWith("up ") -> handleFeed(loc, line.removePrefix("up "), false, recognizer)
             line.startsWith("recorded ") -> handleRecorded(loc, line.removePrefix("recorded "), recognizer)
-            line.startsWith("recorded_presses ") ->
-                handleRecordedPresses(loc, line.removePrefix("recorded_presses "), recognizer)
-            line.startsWith("validate_recorded ") ->
-                handleValidateRecorded(loc, line.removePrefix("validate_recorded "), recognizer)
+            line.startsWith("recorded_presses ") -> handleRecordedPresses(loc, line, recognizer)
+            line.startsWith("validate_recorded ") -> handleValidateRecorded(loc, line, recognizer)
             line.startsWith("parse_ok ") -> handleParseOk(loc, line.removePrefix("parse_ok "))
             line.startsWith("validate_parsed ") -> handleValidateParsed(loc, line.removePrefix("validate_parsed "))
             line.startsWith("validate_presses ") -> handleValidatePresses(loc, line.removePrefix("validate_presses "))
@@ -163,19 +161,19 @@ class ComboRecognizerTest {
 
     private fun handleRecordedPresses(
         loc: String,
-        arg: String,
+        line: String,
         recognizer: ComboRecognizer,
     ) {
-        val expected = parsePressList(arg)
+        val expected = parsePressList(line.removePrefix("recorded_presses "))
         assertEquals(expected, recognizer.recordedCombo().presses, "$loc: recorded_presses")
     }
 
     private fun handleValidateRecorded(
         loc: String,
-        arg: String,
+        line: String,
         recognizer: ComboRecognizer,
     ) {
-        val expected = parseValidation(arg)
+        val expected = parseValidation(line.removePrefix("validate_recorded "))
         assertEquals(expected, recognizer.recordedCombo().validate(), "$loc: validate_recorded")
     }
 

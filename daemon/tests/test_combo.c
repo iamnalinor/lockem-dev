@@ -292,8 +292,9 @@ int main(int argc, char **argv) {
                 }
             }
             if (!match) {
-                fail_line(case_name, line_no, "recorded_presses mismatch (got len=%u, expected %zu)",
-                          (unsigned)got.len, exp_len);
+                fail_line(case_name, line_no,
+                          "recorded_presses mismatch (got len=%u, expected %zu)", (unsigned)got.len,
+                          exp_len);
             }
         } else if (strncmp(p, "validate_recorded ", 18) == 0) {
             uint32_t expected = 0;
