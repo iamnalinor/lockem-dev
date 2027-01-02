@@ -1,8 +1,11 @@
 """Every check passes on the state it names and fails on every other one."""
 
+import unittest
+
 from harness import checks
 from harness.checks import App, eventually
 from harness.device import CommandFailed, wait_until
+from harness.keys import VOLUME_DOWN, VOLUME_UP
 from harness.scenario import ACCOUNT, ACCOUNT_TYPE, ADMIN, ADMIN_COMPONENT, PLAIN, Scenario
 
 STATES = (App.VISIBLE, App.HIDDEN, App.DISABLED, App.HIDDEN | App.DISABLED)
@@ -183,3 +186,69 @@ class AccountAndAdminTest(Scenario):
         self.install(ADMIN)
         with self.assertRaises(AssertionError):
             self.command(ADMIN, "hide", package=PLAIN)
+
+
+class KeyStateTest(unittest.TestCase):
+    """Checks RecentQueue parsing, including eviction and multiple keyboards. Needs no emulator."""
+
+    @staticmethod
+    def _device(lines):
+        dump = "Input Dispatcher State:\n  RecentQueue: length=10\n"
+        dump += "".join(f"    {line}\n" for line in lines)
+        dump += "  PendingEvent: <none>\n"
+
+        class FakeDevice:
+            def shell(self, *args):
+                assert args == ("dumpsys", "input")
+                return dump
+
+        return FakeDevice()
+
+    @staticmethod
+    def _key(device_id, action, scan_code):
+        return (
+            f"KeyEvent(deviceId={device_id}, source=KEYBOARD, displayId=-1, "
+            f"action={action}, flags=0x00000008, keyCode=24, scanCode={scan_code}, "
+            "metaState=0x00000000, repeatCount=0), policyFlags=0x62000000, age=10ms"
+        )
+
+    @staticmethod
+    def _reset(device_id):
+        return f"DeviceResetEvent(deviceId={device_id}), policyFlags=0x00000000, age=5ms"
+
+    def test_evicted_down_is_not_treated_as_released(self):
+        # Ten unrelated events pushed the earlier DOWN out of RecentQueue.
+        evicted = self._device([self._key(-1, "DOWN", 0), self._key(-1, "UP", 0)] * 5)
+        self.assertFalse(checks.key_is_down(evicted, VOLUME_UP))
+        self.assertFalse(checks.key_released(evicted, VOLUME_UP, 17))
+
+    def test_release_requires_up_or_reset_of_same_device(self):
+        other_up = self._device([self._key(17, "DOWN", VOLUME_UP), self._key(18, "UP", VOLUME_UP)])
+        self.assertTrue(checks.key_is_down(other_up, VOLUME_UP))
+        self.assertEqual(checks.key_down_devices(other_up, VOLUME_UP), {17})
+        self.assertFalse(checks.key_released(other_up, VOLUME_UP, 17))
+
+        other_reset = self._device([self._key(17, "DOWN", VOLUME_UP), self._reset(18)])
+        self.assertTrue(checks.key_is_down(other_reset, VOLUME_UP))
+        self.assertFalse(checks.key_released(other_reset, VOLUME_UP, 17))
+
+        reset_before_down = self._device([self._reset(17), self._key(17, "DOWN", VOLUME_UP)])
+        self.assertTrue(checks.key_is_down(reset_before_down, VOLUME_UP))
+        self.assertFalse(checks.key_released(reset_before_down, VOLUME_UP, 17))
+
+        same_up = self._device([self._key(17, "DOWN", VOLUME_UP), self._key(17, "UP", VOLUME_UP)])
+        self.assertFalse(checks.key_is_down(same_up, VOLUME_UP))
+        self.assertTrue(checks.key_released(same_up, VOLUME_UP, 17))
+        self.assertFalse(checks.key_released(same_up, VOLUME_DOWN, 17))
+
+        same_reset = self._device([self._key(17, "DOWN", VOLUME_UP), self._reset(17)])
+        self.assertFalse(checks.key_is_down(same_reset, VOLUME_UP))
+        self.assertTrue(checks.key_released(same_reset, VOLUME_UP, 17))
+
+    def test_missing_recent_queue_raises(self):
+        class BrokenDevice:
+            def shell(self, *args):
+                return "Input Dispatcher State:\n  PendingEvent: <none>\n"
+
+        with self.assertRaises(AssertionError):
+            checks.key_is_down(BrokenDevice(), VOLUME_UP)
