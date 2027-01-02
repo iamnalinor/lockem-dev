@@ -73,8 +73,12 @@ private fun PersistentLockEngine.checkInterruption(): LockReport {
     val interrupted = now.state == LockState.LOCKING
     val missed = now.state == LockState.LOCKED && now.selfHidden && visible == true
     if (!interrupted && !missed) return LockReport.Completed
-    val report = now.lastReport as? LockReport.Partial ?: LockReport.Interrupted
-    val next = now.transition(LockState.LOCKED, hidden = visible != true).copy(lastReport = report, unread = report)
+    val partial = now.lastReport as? LockReport.Partial
+    val report = partial ?: LockReport.Interrupted
+    // A failed return also leaves selfHidden set. It is not a new lock failure.
+    val returnFailed = missed && partial?.failed?.containsKey(catalog.packageName) == true
+    val unread = if (returnFailed) now.unread else report
+    val next = now.transition(LockState.LOCKED, hidden = visible != true).copy(lastReport = report, unread = unread)
     disk.save(record.copy(status = next), keepOnFailure = true)
     return report
 }
