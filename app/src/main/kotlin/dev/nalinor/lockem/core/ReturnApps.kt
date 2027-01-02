@@ -15,17 +15,13 @@ internal suspend fun PersistentLockEngine.beginReturn(
     val refusal = staleness(request)
     val noList = reason == UnlockReason.COMPUTER && !hasList
     val empty = now.state == LockState.UNLOCKED && reason != UnlockReason.COMPUTER
-    val recheck = now.damaged && now.leaving == null
-    val explicit = reason == UnlockReason.BUTTON && (now.strays.isNotEmpty() || recheck)
+    val explicit = reason == UnlockReason.BUTTON && (now.strays.isNotEmpty() || recheckRequested())
     return when {
         repeat -> resumeRequest(requireNotNull(request), source)
         refusal != null -> refuse(refusal, request)
         noList && !alone -> LockReport.Pending(false)
         empty && !explicit && !alone -> refuse(Refusal.NOT_NOW, request)
-        else -> {
-            if (explicit && recheck && catalog.isOwner) scanOwner()
-            resumeRequest(request, source, returnTargets(reason, source))
-        }
+        else -> resumeRequest(request, source, returnTargets(reason, source))
     }
 }
 
@@ -38,10 +34,13 @@ private suspend fun PersistentLockEngine.resumeRequest(
     return returnHeld(start, source)
 }
 
-private fun PersistentLockEngine.returnTargets(
+private fun PersistentLockEngine.recheckRequested(): Boolean = now.damaged && now.leaving == null
+
+private suspend fun PersistentLockEngine.returnTargets(
     reason: UnlockReason,
     source: Mode?,
 ): LockRecord {
+    if (reason == UnlockReason.BUTTON && recheckRequested() && catalog.isOwner) scanOwner()
     val owner = settings.mode
     val ownList = hasList && (source == null || owner == source)
     val more =
@@ -74,7 +73,8 @@ internal suspend fun PersistentLockEngine.returnHeld(
         val hider = hiders[mode].takeIf { available }
         returns.show(mode, held, hider, this) { if (mode == Mode.FULL) catalog.isOwner else ready?.session == session }
     }
-    val confirmed = returns.done - returns.remaining.values.flatten().toSet()
+    val outstanding = returns.remaining.values.flatten()
+    val confirmed = returns.done - outstanding.toSet()
     if (now.trial == null && confirmed.isNotEmpty()) runExtras { onUnlock(confirmed) }
     return finishReturn(returns, launcher, saved, retain)
 }

@@ -61,8 +61,7 @@ class PersistentLockEngine private constructor(
             }
         }
 
-    override suspend fun endTrial(): LockReport =
-        disk.operation(NOT_SAVED) { finishTrial().also { settleDamage() } }
+    override suspend fun endTrial(): LockReport = disk.operation(NOT_SAVED) { finishTrial().also { settleDamage() } }
 
     override suspend fun leave(purpose: Leaving): LockReport =
         disk.operation(NOT_SAVED) {
