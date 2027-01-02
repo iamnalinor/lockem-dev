@@ -87,6 +87,7 @@ internal class LockStorage(
     fun save(
         next: LockRecord,
         keepOnFailure: Boolean = false,
+        fallback: LockRecord = next,
     ): Boolean {
         val updated = next.copy(generation = record.generation + 1)
         val written = !record.future && stateFile.write(updated.encode())
@@ -94,7 +95,7 @@ internal class LockStorage(
         if (written || keepOnFailure) {
             unsaved = !written
             if (written) previous = updated.durable()
-            publish(if (written) updated else next)
+            publish(if (written) updated else fallback)
         }
         return written
     }
@@ -135,7 +136,8 @@ internal class LockStorage(
     override suspend fun forgetGone(packageName: String): SettingsUpdate =
         files.exclusive {
             val old = choices.value
-            if (packageName in old.apps) writeSettings(old.copy(apps = old.apps - packageName)) else SettingsUpdate.SAVED
+            if (packageName !in old.apps) return@exclusive SettingsUpdate.SAVED
+            writeSettings(old.copy(apps = old.apps - packageName))
         }
 
     private fun writeSettings(value: Settings): SettingsUpdate {
