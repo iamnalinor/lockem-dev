@@ -18,10 +18,25 @@ class Result(unittest.TextTestResult):
     """Saves the state of the emulator at the moment of a failure, before the test cleans up."""
 
     folder = None
+    device = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._saved = set()
+
+    def _unique_folder(self, test):
+        base = re.sub(r"[^\w.-]+", "_", test.id()).strip("_") or "failure"
+        name = base
+        index = 2
+        while name in self._saved or (self.folder / name).exists():
+            name = f"{base}-{index}"
+            index += 1
+        self._saved.add(name)
+        return self.folder / name
 
     def _save(self, test):
-        name = re.sub(r"[^\w.-]+", "_", test.id())
-        scenario.Scenario.config.device.save_state(self.folder / name)
+        device = self.device or scenario.Scenario.config.device
+        device.save_state(self._unique_folder(test))
 
     def addError(self, test, err):
         super().addError(test, err)
@@ -30,6 +45,11 @@ class Result(unittest.TextTestResult):
     def addFailure(self, test, err):
         super().addFailure(test, err)
         self._save(test)
+
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        if err is not None:
+            self._save(subtest)
 
 
 def run_once(folder, pattern):
