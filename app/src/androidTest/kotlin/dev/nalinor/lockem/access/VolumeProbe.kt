@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityManager
 import dev.nalinor.lockem.apps.Protection
 import dev.nalinor.lockem.core.ComboText
@@ -75,8 +76,9 @@ class VolumeProbe : Instrumentation() {
                 input.setFeed(KeyFeed.WATCH, mute = false)
                 signal("enable")
                 input.source.first { it == KeySource.ACCESSIBILITY }
+                val boundAt = SystemClock.uptimeMillis()
                 signal("bound")
-                if (scenario == "combo") switchSources(input, engine) else hold(engine)
+                if (scenario == "combo") switchSources(input, engine) else hold(engine, boundAt)
             } finally {
                 reader.cancel()
                 input.close()
@@ -145,8 +147,17 @@ class VolumeProbe : Instrumentation() {
         finishReturn(engine, paused = false)
     }
 
-    private suspend fun hold(engine: PersistentLockEngine) {
-        if (scenario != "idle") press(PhoneKey.VOLUME_DOWN)
+    private suspend fun hold(
+        engine: PersistentLockEngine,
+        boundAt: Long,
+    ) {
+        if (scenario != "idle") {
+            val elapsed = press(PhoneKey.VOLUME_DOWN) - boundAt
+            when (scenario) {
+                "early" -> check(elapsed in 4_000L until 5_000L) { "Down at $elapsed ms" }
+                "late" -> check(elapsed in 6_000L until 7_000L) { "Down at $elapsed ms" }
+            }
+        }
         // The following press is strictly later than the potential recovery deadline.
         press(PhoneKey.VOLUME_UP)
         if (scenario == "early") {
@@ -172,10 +183,11 @@ class VolumeProbe : Instrumentation() {
         check(phone.commands.size == 2)
     }
 
-    private suspend fun press(key: PhoneKey) {
+    private suspend fun press(key: PhoneKey): Long {
         val down = keys.receive()
         val up = keys.receive()
         check(down.key == key && down.down && up.key == key && !up.down)
+        return down.timeMs
     }
 
     private fun signal(phase: String) {
