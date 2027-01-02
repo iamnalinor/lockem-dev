@@ -4,9 +4,6 @@ on:
     branches: ['probe/step-3']
 permissions:
   contents: read
-concurrency:
-  group: probe-step-3
-  cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -17,20 +14,15 @@ jobs:
         # Finished questions are removed here; earlier runs are linked from context/decisions.md.
         include:
           - {check: link, api: '30'}
-          - {check: link, api: '31'}
-          - {check: link, api: '32'}
-          - {check: link, api: '33'}
-          - {check: link, api: '34'}
-          - {check: link, api: '35'}
-          - {check: link, api: '36'}
-          - {check: link, api: '37.0'}
           - {check: keys, api: '30'}
+          - {check: keys, api: '31'}
+          - {check: keys, api: '32'}
+          - {check: keys, api: '33'}
+          - {check: keys, api: '34'}
+          - {check: keys, api: '35'}
+          - {check: keys, api: '36'}
           - {check: keys, api: '37.0'}
           - {check: wifi, api: '30'}
-          - {check: wifi, api: '37.0'}
-          - {check: org, api: '32'}
-          - {check: org, api: '34'}
-          - {check: org, api: '37.0'}
     name: ${{ matrix.check }} ${{ matrix.api }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

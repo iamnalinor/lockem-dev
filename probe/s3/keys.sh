@@ -41,15 +41,15 @@ s kill -9 "$G"
 title 'SIGKILL during the grab'; start own 0 g2.log; press 115; marker; show; s kill -9 "$G"; await 10 sh -c "! timeout 10 adb shell kill -0 $G 2>/dev/null </dev/null"; try killed free
 title 'SIGKILL while a key is down inside the grab'
 start own 0 g3.log; show; k d 115; await 10 grep -q 'key 115 value 1' out/g3.log; s kill -9 "$G"; k u 115; marker; show; press 115; marker; show
-title 'grab taken while a key is already down'
+title 'grab taken while a key is already down (no marker here: it would reset key repeat)'
 start watch 0 g4.log; b=$(count 24 0); k d 115; await 10 more 24 "$b"; s kill -USR1 "$G"; await 10 grep -q 'toggled held=1' out/g4.log
-k u 115; await 10 grep -q 'key 115 value 0' out/g4.log; marker; show; sleep 3; echo 'three seconds later'; show
-s kill -9 "$G"; sleep 3; echo 'three seconds after the grabber died'; show; press 115; marker; show; sleep 2; echo 'after one full press'; show
+k u 115; await 10 grep -q 'key 115 value 0' out/g4.log; echo 'key is physically up, grabber took the release'; show; sleep 3; echo 'three seconds later'; show
+s kill -9 "$G"; sleep 3; echo 'three seconds after the grabber died'; show; press 115; sleep 2; echo 'after one full press'; show; sleep 2; echo 'two seconds later'; show
 title 'a stopped process keeps the grab; an alarm ends it'
 start own 12 g5.log; s kill -STOP "$G"; b=$(count 24 0); press 115; marker; show
 s kill -CONT "$G"; await 20 sh -c "! timeout 10 adb shell kill -0 $G 2>/dev/null </dev/null" && echo 'alarm ended the grabber'; press 115; marker; show
 title "the emulator's own keys"
 start all 0 g6.log; cat out/g6.log
-adb emu event send EV_KEY:115:1 EV_SYN:0:0 || true; adb emu event send EV_KEY:115:0 EV_SYN:0:0 || true; marker; show; tail -3 out/g6.log
-s kill -9 "$G"; adb emu event send EV_KEY:115:1 EV_SYN:0:0 || true; adb emu event send EV_KEY:115:0 EV_SYN:0:0 || true; marker; show
+adb emu event send EV_KEY:KEY_VOLUMEUP:1 || true; adb emu event send EV_KEY:KEY_VOLUMEUP:0 || true; marker; show; tail -3 out/g6.log
+s kill -9 "$G"; adb emu event send EV_KEY:KEY_VOLUMEUP:1 || true; adb emu event send EV_KEY:KEY_VOLUMEUP:0 || true; marker; show
 avc 'shell|labd'

@@ -19,7 +19,7 @@ up(){ [[ $(T=5 s getprop sys.boot_completed 2>/dev/null) == 1 ]] && T=5 s am get
 await 240 up
 home(){ s dumpsys window | grep mCurrentFocus | grep -qi launcher; }
 await 60 home || echo 'NOTE launcher never focused'
-[[ $(s getprop ro.boot.qemu) == 1 && $(s id -u) == 2000 && $(s getenforce) == Enforcing ]]
+[[ ( $(s getprop ro.boot.qemu) == 1 || $(s getprop ro.kernel.qemu) == 1 ) && $(s id -u) == 2000 && $(s getenforce) == Enforcing ]]
 echo "API $(s getprop ro.build.version.sdk) $(s getprop ro.build.fingerprint)"
 s id -Z
 s settings put system screen_off_timeout 600000
