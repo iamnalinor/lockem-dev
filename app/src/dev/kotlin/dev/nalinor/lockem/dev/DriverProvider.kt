@@ -111,30 +111,33 @@ class DriverProvider : ContentProvider() {
 
             is DaemonEvent.Trigger -> {
                 events += "trigger ${event.action} ${event.cause} ${event.id.sequence}"
-                // A living daemon repeats a lock in the next session. An unlock may be its last word.
-                val counts =
-                    when (event.action) {
-                        TriggerAction.LOCK -> event.session == currentSession
-                        TriggerAction.UNLOCK -> event.mode == mode
-                    }
-                if (!answers || !counts) return
-                // Without its own list the app leaves this one to the daemon.
-                if (event.cause == TriggerCause.COMPUTER && config() == null) return
-                if (event.action == TriggerAction.LOCK ||
-                    event.cause == TriggerCause.COMPUTER
-                ) {
-                    save("held", held + apps)
-                    mode?.let { save("heldBy", listOf(it.name)) }
-                }
-                if (event.cause == TriggerCause.COMPUTER) {
-                    config()?.let { client.configure(it) }
-                    (client.connection.value as? DaemonConnection.Ready)?.let { client.keep(it.session, held) }
-                }
-                client.acknowledge(event.id)
-                if (event.action == TriggerAction.LOCK) lock() else unlock()
-                arm()
+                if (answers && event.counts()) carryOut(event)
             }
         }
+    }
+
+    private fun DaemonEvent.Trigger.counts(): Boolean {
+        // Without its own list the app leaves this one to the daemon.
+        if (cause == TriggerCause.COMPUTER && config() == null) return false
+        // A living daemon repeats a lock in the next session. An unlock may be its last word.
+        return when (action) {
+            TriggerAction.LOCK -> session == currentSession
+            TriggerAction.UNLOCK -> mode == this@DriverProvider.mode
+        }
+    }
+
+    private suspend fun carryOut(event: DaemonEvent.Trigger) {
+        if (event.action == TriggerAction.LOCK || event.cause == TriggerCause.COMPUTER) {
+            save("held", held + apps)
+            mode?.let { save("heldBy", listOf(it.name)) }
+        }
+        if (event.cause == TriggerCause.COMPUTER) {
+            config()?.let { client.configure(it) }
+            currentSession?.let { client.keep(it, held) }
+        }
+        client.acknowledge(event.id)
+        if (event.action == TriggerAction.LOCK) lock() else unlock()
+        arm()
     }
 
     private suspend fun lock() = apps.forEach { events += "hide $it ${client.hide(it)}" }
