@@ -35,6 +35,12 @@ internal class LineReader(
             buffer[size++] = byte.toByte()
         }
     }
+
+    fun skipToEnd() {
+        do {
+            val line = next()
+        } while (line != null)
+    }
 }
 
 /** One message with its fields. Every getter checks the grammar and throws [BadLine]. */

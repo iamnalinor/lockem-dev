@@ -86,7 +86,7 @@ class SocketDaemonClient(
         val session = lock.withLock { open(greeting, socket) }
         if (session == null) {
             // Let it read our last line and answer.
-            socket.within(RESULT_TIMEOUT_MS) { while (reader.next() != null) Unit }
+            socket.within(RESULT_TIMEOUT_MS) { reader.skipToEnd() }
             return
         }
         var goodbye: String? = null
