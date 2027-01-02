@@ -50,9 +50,12 @@ class Daemon:
             raise AssertionError(f"the daemon did not start, {code}: {output}")
 
     def _commands(self):
-        """By PID, daemons only. A command it waits for runs in a child with the same name."""
+        """By PID, daemons only. A command it waits for runs in a child with the same name.
+
+        The one that `recover` starts keeps the command line of `recover`.
+        """
         found = re.findall(
-            r"^ *(\d+) +1 +\S+ +[^Z] +(\S*(?:liblockemd\.so|lockemd) daemon .*)$",
+            r"^ *(\d+) +1 +\S+ +[^Z] +(\S*(?:liblockemd\.so|lockemd) (?:daemon|recover) .*)$",
             self.device.shell("ps", "-A", "-o", "PID,PPID,USER,S,CMDLINE"),
             re.MULTILINE,
         )

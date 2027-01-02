@@ -9,7 +9,7 @@ from pathlib import Path
 
 from harness.checks import App, app_state, eventually, expect_app, expect_no_process
 from harness.daemon import FAILED, NO_LIST, NOT_ALL, STARTED, UNTRUSTED, USAGE, Daemon, set_up
-from harness.device import wait_until
+from harness.device import CommandFailed, wait_until
 from harness.keys import POWER, VOLUME_DOWN, VOLUME_UP, click, sequence, shift
 from harness.scenario import ACCOUNT, PLAIN, Scenario
 
@@ -523,7 +523,9 @@ class RootTest(DaemonScenario):
         uid = "0" if who == "root" else "2000"
         if device.shell("id", "-u").strip() == uid:
             return
-        device.adb(who)
+        # adbd restarts at once and may close the connection before it answers.
+        with contextlib.suppress(CommandFailed):
+            device.adb(who)
 
         def ready():
             with contextlib.suppress(Exception):
