@@ -161,6 +161,12 @@ class ProblemsTest(unittest.TestCase):
         xml = manifest(extra='<service android:name="dev.nalinor.lockem.Open" android:exported="true" />')
         self.assertOneProblem(self.check(xml=xml), "dev.nalinor.lockem.Open")
 
+    def test_only_android_can_activate_the_owner(self):
+        receiver = '<receiver android:name="dev.nalinor.lockem.owner.LockemAdmin" android:exported="true"'
+        guarded = receiver + ' android:permission="android.permission.BIND_DEVICE_ADMIN" />'
+        self.assertEqual([], self.check(xml=manifest(extra=guarded)))
+        self.assertOneProblem(self.check(xml=manifest(extra=receiver + ' />')), "BIND_DEVICE_ADMIN")
+
     def test_rejects_an_unprotected_profile_receiver(self):
         xml = manifest().replace(' android:permission="android.permission.DUMP"', "")
         found = self.check(xml=xml)

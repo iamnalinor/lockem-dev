@@ -1,0 +1,268 @@
+package dev.nalinor.lockem.owner
+
+import dev.nalinor.lockem.core.FileOriginalValues
+import dev.nalinor.lockem.core.OriginalValue
+import dev.nalinor.lockem.core.RestoreAt
+import dev.nalinor.lockem.core.StateFile
+import dev.nalinor.lockem.daemon.PrivilegedShell
+import dev.nalinor.lockem.daemon.ShellLost
+import dev.nalinor.lockem.daemon.ShellResult
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+class FullSetupTest {
+    @TempDir
+    lateinit var files: File
+
+    private val phone = Phone()
+
+    private fun reopen() = FullSetup(files, phone)
+
+    @Test
+    fun eachBlockerStopsSignOutEvenIfItAppearedAfterConfirmation() =
+        runBlocking<Unit> {
+            phone.types += "mail"
+            val profiles =
+                mapOf(
+                    "profile.PRIVATE" to Obstacle.PRIVATE_SPACE,
+                    "profile.MANAGED" to Obstacle.WORK_PROFILE,
+                    "profile.CLONE" to Obstacle.CLONE,
+                    "full.SECONDARY" to Obstacle.OTHER_USER,
+                )
+            for ((type, reason) in profiles) {
+                phone.users = ""
+                assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
+                phone.users = "UserInfo{10:Extra:10} serialNo=10\n    Type: android.os.usertype.$type"
+                assertEquals(FullState.Blocked(setOf(reason), null), reopen().signOut(phone))
+            }
+            phone.other = "Device Owner:\n    admin=ComponentInfo{corp.owner/.Admin}"
+            val both = setOf(Obstacle.OTHER_USER, Obstacle.OTHER_OWNER)
+            assertEquals(FullState.Blocked(both, "corp.owner"), reopen().assign(phone))
+            assertTrue(phone.changes.isEmpty())
+        }
+
+    @Test
+    fun unreadableAnswersNeverMeanNoProfilesOrNoAccounts() =
+        runBlocking<Unit> {
+            phone.types += "mail"
+            for (service in listOf("device_policy", "user", "account")) {
+                phone.broken = service
+                assertEquals(FullState.Unreadable, reopen().signOut(phone))
+            }
+            phone.broken = "backup"
+            phone.types.clear()
+            assertEquals(FullState.Unreadable, reopen().assign(phone))
+            assertTrue(phone.changes.isEmpty())
+        }
+
+    @Test
+    fun failureToSaveEitherListOrOriginalPreventsTheCorrespondingAction() =
+        runBlocking<Unit> {
+            phone.types += "mail"
+            assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
+            files.resolve("setup.new").mkdir()
+            assertEquals(FullState.NotSaved, reopen().signOut(phone))
+            assertTrue(phone.changes.isEmpty())
+            files.resolve("setup.new").delete()
+            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            files.resolve("original.new").mkdir()
+            assertEquals(FullState.NotSaved, reopen().assign(phone))
+            assertEquals(listOf("mail"), phone.changes)
+            files.resolve("original.new").delete()
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+        }
+
+    @Test
+    fun refusalStopsTheBatchAndKeepsTheListForLightWithoutNames() =
+        runBlocking<Unit> {
+            phone.types += listOf("mail", "chat", "calendar")
+            phone.refuse = "chat"
+            assertEquals(FullState.OpenSettings, reopen().signOut(phone))
+            assertEquals(FullState.OpenSettings, reopen().check(phone))
+            assertEquals(FullState.OpenSettings, reopen().assign(phone))
+            assertEquals(listOf("mail", "chat"), phone.changes)
+            assertEquals(listOf("chat", "calendar"), phone.types)
+            assertFalse(files.resolve("setup").readText().contains("private-name"))
+            phone.types.clear()
+            assertEquals(FullState.CanAssign, reopen().check(phone))
+            phone.types += "chat"
+            val expected =
+                listOf(
+                    AccountReturn("mail", "app.mail", false),
+                    AccountReturn("chat", "app.chat", true),
+                    AccountReturn("calendar", "app.calendar", false),
+                )
+            assertEquals(expected, reopen().accounts(phone))
+            phone.types += listOf("mail", "calendar")
+            assertTrue(requireNotNull(reopen().accounts(phone)).all { it.returned })
+        }
+
+    @Test
+    fun lostSignOutResponseIsRecountedWithoutRemovingAnythingElse() =
+        runBlocking<Unit> {
+            phone.types += listOf("mail", "mail")
+            phone.disconnect = "mail"
+            assertLost { reopen().signOut(phone) }
+            assertEquals(FullState.OpenSettings, reopen().check(phone))
+            assertEquals(listOf("mail"), phone.changes)
+            assertEquals(listOf(AccountReturn("mail", "app.mail", false)), reopen().accounts(phone))
+            phone.types.clear()
+            assertEquals(FullState.CanAssign, reopen().check(phone))
+        }
+
+    @Test
+    fun assignmentChecksAccountsAgainAndShowsTheActualRefusal() =
+        runBlocking<Unit> {
+            assertEquals(FullState.CanAssign, reopen().check(phone))
+            assertEquals(emptyList<AccountReturn>(), reopen().accounts(phone))
+            phone.types += "chat"
+            assertEquals(FullState.ConfirmSignOut, reopen().assign(phone))
+            assertTrue(phone.changes.isEmpty())
+            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            phone.refuse = "owner"
+            assertEquals(FullState.Refused("Android refused"), reopen().assign(phone))
+            assertFalse(phone.owner)
+            assertEquals(listOf(AccountReturn("chat", "app.chat", false)), reopen().accounts(phone))
+            phone.refuse = null
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+        }
+
+    @Test
+    fun lostOwnerResponseBeforeAndAfterAndroidAccepts() =
+        runBlocking<Unit> {
+            phone.disconnect = "before"
+            assertLost { reopen().assign(phone) }
+            assertNull(reopen().onOpen())
+            assertEquals(
+                mapOf("backup" to OriginalValue("true")),
+                FileOriginalValues(files).saved(RestoreAt.RESET),
+            )
+            phone.disconnect = "after"
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+            assertTrue(phone.backup)
+            assertEquals(FullState.Ready(false), reopen().onOpen())
+            assertEquals(listOf("owner", "restore"), phone.changes)
+        }
+
+    @Test
+    fun ownerSurvivesProcessDeathAndBackupRefusalIsRetriedWithoutAdb() =
+        runBlocking<Unit> {
+            phone.onOwner = { throw InterruptedException() }
+            try {
+                reopen().assign(phone)
+                error("Did not reach owner command")
+            } catch (_: InterruptedException) {
+                assertTrue(phone.owner)
+            }
+            phone.refuse = "restore"
+            assertEquals(FullState.Ready(true), reopen().onOpen())
+            assertFalse(phone.backup)
+            phone.refuse = null
+            assertEquals(FullState.Ready(false), reopen().onOpen())
+            assertTrue(phone.backup)
+            assertEquals(listOf("owner", "restore", "restore"), phone.changes)
+        }
+
+    @Test
+    fun disabledBackupStaysDisabledAndUnrelatedSetupFieldsSurvive() =
+        runBlocking<Unit> {
+            StateFile(files, "setup").write("""{"version":1,"screen":"intro"}""")
+            phone.backup = false
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+            assertEquals(FullState.Ready(false), reopen().onOpen())
+            assertTrue(files.resolve("setup").readText().contains("intro"))
+            assertEquals(listOf("owner"), phone.changes)
+            assertEquals(mapOf("backup" to OriginalValue("false")), FileOriginalValues(files).saved(RestoreAt.RESET))
+            phone.owner = false
+            assertNull(reopen().onOpen())
+        }
+
+    private suspend fun assertLost(block: suspend () -> Unit) {
+        try {
+            block()
+            error("Expected connection loss")
+        } catch (_: ShellLost) {
+            assertFalse(phone.owner)
+        }
+    }
+}
+
+private class Phone :
+    OwnerPolicy,
+    PrivilegedShell {
+    override val component = "app.test/dev.nalinor.lockem.owner.LockemAdmin"
+    override val apk = "/data/app/test.apk"
+    override var owner = false
+    override var backup = true
+    val types = mutableListOf<String>()
+    val changes = mutableListOf<String>()
+    var users = ""
+    var other = ""
+    var refuse: String? = null
+    var broken: String? = null
+    var disconnect: String? = null
+    var onOwner: () -> Unit = {}
+
+    override fun authenticators() = types.associateWith { "app.$it" }
+
+    override fun enableBackup() {
+        changes += "restore"
+        if (refuse != "restore") backup = true
+    }
+
+    override suspend fun run(command: List<String>): ShellResult {
+        val output =
+            when (command.first()) {
+                "dumpsys" -> dump(command.last())
+                "bmgr" -> backupStatus()
+                "env" -> return remove(command.last())
+                "dpm" -> return assign(command)
+                else -> error("Unexpected command")
+            }
+        return ShellResult(0, output)
+    }
+
+    private fun backupStatus(): String =
+        when {
+            broken == "backup" -> "bad"
+            backup -> "Backup Manager currently enabled"
+            else -> "Backup Manager currently disabled"
+        }
+
+    private fun dump(service: String): String =
+        when (service) {
+            broken -> "Permission denied"
+            "user" -> "Users:\n  UserInfo{0:Owner:13} serialNo=0\n    Type: android.os.usertype.full.SYSTEM\n$users"
+            "device_policy" -> "Current Device Policy Manager state:\n$other"
+            "account" ->
+                "User UserInfo{0:Owner:13}:\n  Accounts: ${types.size}\n" +
+                    types.joinToString("\n") { "    Account {name=private-name, type=$it}" }
+            else -> error("Unexpected dump")
+        }
+
+    private fun remove(type: String): ShellResult {
+        changes += type
+        if (refuse == type) return ShellResult(1, "refused")
+        check(types.remove(type))
+        if (disconnect == type) throw ShellLost()
+        return ShellResult(0, "removed")
+    }
+
+    private fun assign(command: List<String>): ShellResult {
+        assertEquals(listOf("dpm", "set-device-owner", "--user", "0", component), command)
+        if (disconnect == "before") throw ShellLost()
+        changes += "owner"
+        if (refuse == "owner") return ShellResult(1, "Android refused")
+        owner = true
+        backup = false
+        onOwner()
+        if (disconnect == "after") throw ShellLost()
+        return ShellResult(0, "Success")
+    }
+}
