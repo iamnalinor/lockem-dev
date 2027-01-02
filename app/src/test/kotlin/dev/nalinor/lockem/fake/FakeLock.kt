@@ -181,8 +181,7 @@ class FakeLockEngine(
     private fun LockStatus.withHeld(
         owner: Mode,
         apps: Set<String>,
-    ): LockStatus =
-        copy(heldByMode = if (apps.isEmpty()) heldByMode - owner else heldByMode + (owner to apps))
+    ): LockStatus = copy(heldByMode = if (apps.isEmpty()) heldByMode - owner else heldByMode + (owner to apps))
 
     private fun newcomers(now: LockStatus): Set<String> =
         chosen(now).filterTo(mutableSetOf()) { it !in hidden && it !in protection }

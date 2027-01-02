@@ -53,7 +53,7 @@
 #define PROTO_HELD_LIMIT (2 * PROTO_HELD_MAX)
 
 /* Both ways. From the daemon: an app it still has to return. From the app, not in full mode: an app
-   to remember, sent only for this greeting's mode before `arm`. It only adds. A debt leaves the list
+   to remember in this mode before `arm`. It only adds. A debt leaves the list
    when `show` ends with ok or gone, or `hide` with gone, and in no other way. */
 #define MSG_HELD "held" /* frozen: held <package> */
 
