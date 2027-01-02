@@ -166,6 +166,9 @@ fun configureUnitTest(test: Test) {
     require(screens == "verify" || screens == "record") { "lockem.screens is $screens" }
     test.include("dev/nalinor/lockem/screens/**")
     test.maxHeapSize = "3g"
+    // Drawn screens leave memory behind outside of the Java heap. A new process for each class frees it,
+    // or else the CI machine runs out of memory and stops before it uploads the pictures.
+    test.setForkEvery(1)
     // Fails a stuck test before CI cancels the job, which would leave no pictures to look at.
     test.timeout = Duration.ofMinutes(12)
     test.inputs.files(fileTree("src/testDev/screens")).withPathSensitivity(PathSensitivity.RELATIVE)
