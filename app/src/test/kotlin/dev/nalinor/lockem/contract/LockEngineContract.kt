@@ -265,6 +265,33 @@ abstract class LockEngineContract {
             assertNull(status.leaving)
         }
 
+    @Test
+    fun aLostModeIsNotAFinishedSwitch() =
+        runBlocking<Unit> {
+            switchToRoot()
+            rig.loseSettings()
+            rig.restart()
+            var steps = 0
+            assertTrue(engine.giveUpRights(force = false) { ++steps > 0 })
+            assertEquals(1, steps)
+            assertFalse(engine.stay())
+            assertEquals(Leaving.MODE_CHANGE, status.leaving)
+        }
+
+    @Test
+    fun anUnknownPreviousModeIsNotGuessedLater() =
+        runBlocking<Unit> {
+            rig.loseSettings()
+            engine.leave(Leaving.MODE_CHANGE)
+            assertFalse(engine.giveUpRights(force = false) { false })
+            assertEquals(RightsRelease(from = null), status.release)
+            rig.restart()
+            var steps = 0
+            assertTrue(engine.giveUpRights(force = false) { ++steps > 0 })
+            assertEquals(1, steps)
+            assertEquals(RightsRelease(from = null, verified = true), status.release)
+        }
+
     private suspend fun switchToRoot() {
         engine.leave(Leaving.MODE_CHANGE)
         assertTrue(engine.giveUpRights(force = false) { true })
@@ -315,6 +342,48 @@ abstract class LockEngineContract {
             engine.adopt(DaemonFindings(Mode.LIGHT, emptySet(), alone = null))
             assertFalse(engine.stay())
             assertTrue(engine.giveUpRights(force = false) { ++steps > 0 })
+        }
+
+    @Test
+    fun damageStaysWhileTheModeIsLost() =
+        runBlocking<Unit> {
+            rig.restart(LockStatus(damaged = true))
+            rig.loseSettings()
+            start()
+            assertTrue(status.damaged)
+            engine.leave(Leaving.MODE_CHANGE)
+            var steps = 0
+            assertFalse(engine.giveUpRights(force = false) { ++steps > 0 })
+            assertEquals(0, steps)
+        }
+
+    @Test
+    fun aPersonCanRepeatTheReconciliation() =
+        runBlocking<Unit> {
+            rig.restart(LockStatus(damaged = true))
+            engine.resumeInterrupted()
+            assertEquals(LockReport.Refused(Refusal.NOT_NOW), engine.unlock(UnlockReason.COMBO))
+            assertEquals(LockReport.Completed, engine.unlock(UnlockReason.BUTTON))
+            assertEquals(LockState.UNLOCKED, status.state)
+            assertTrue(status.damaged)
+            engine.adopt(DaemonFindings(Mode.LIGHT, emptySet(), alone = null))
+            assertFalse(status.damaged)
+            assertEquals(LockReport.Refused(Refusal.NOT_NOW), engine.unlock(UnlockReason.BUTTON))
+        }
+
+    @Test
+    fun theEndOfATrialSettlesDamageToo() =
+        runBlocking<Unit> {
+            val held = mapOf(Mode.LIGHT to setOf(A))
+            rig.hidden += A
+            rig.failures[A] = HideResult.Unknown
+            rig.restart(LockStatus(state = LockState.LOCKED, heldByMode = held, trial = A, damaged = true))
+            start()
+            assertTrue(status.damaged)
+            rig.failures.clear()
+            assertEquals(LockReport.Completed, engine.endTrial())
+            assertNull(status.trial)
+            assertFalse(status.damaged)
         }
 
     @Test
