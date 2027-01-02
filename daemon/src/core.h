@@ -73,7 +73,7 @@ typedef struct {
     int64_t turn;
     int64_t ms;
     bool lock;
-    const char *cause;
+    char cause[16];
     listen_t target_before;
     int64_t act_at; /* without an ack: return alone, give up, or in full call again */
     int calls_left; /* in full */

@@ -396,11 +396,11 @@ static void begin_trigger(core_t *core, int64_t now, bool lock, const char *caus
         .turn = core->turn,
         .ms = now,
         .lock = lock,
-        .cause = cause,
         .target_before = core->target,
         .act_at = now + ALONE_AFTER_MS,
         .calls_left = FULL_CALLS,
     };
+    snprintf(core->trigger.cause, sizeof core->trigger.cause, "%s", cause);
     core->target = LISTEN_NONE;
     listen_again(core);
     bool lockem_hidden = apps_have(&core->held, core->package);

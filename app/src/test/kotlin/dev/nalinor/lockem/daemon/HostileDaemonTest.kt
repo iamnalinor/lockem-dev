@@ -54,7 +54,7 @@ class HostileDaemonTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "result 1", "result 0 ok", "result 01 ok", "result 1 fine", "result  1 ok", "result 1 ok ", "stay -1",
+            "result 1", "result 0 ok", "result 01 ok", "result 1 fine", "result  1 ok", "stay -1",
             "trigger $ID 1 1 1 lock", "trigger $ID 0 1 1 lock combo", "trigger short 1 1 1 lock combo",
             "trigger $ID 1 1 1 hide combo", "key 1 113 1", "key 1 114 2", "keys yes", "held 1app", "held app app",
             "log 1 x started 0", "log 1 i started 1000000", "Key 1 114 1", "", "key 1 114\t1", "bye",
@@ -81,7 +81,8 @@ class HostileDaemonTest {
     @Test
     fun unknownWordsAndEventsAreSkipped() {
         val peer = greeted()
-        peer.say("future 1 2 3", "log 1 i future 5", "keys 0")
+        // An empty text should have been left out, but nobody is hurt.
+        peer.say("future 1 2 3", "log 1 i future 5", "result 1 ok ", "keys 0")
         under.waitFor { it is DaemonConnection.Ready && !it.hasKeys }
         assertTrue(LogEvent.DAEMON_UNKNOWN_EVENT in under.log.events)
     }

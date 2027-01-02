@@ -35,6 +35,7 @@ import java.io.IOException
  * [mode] is the mode the person uses now, null before the first choice. [scope] lives as long as the
  * process. [io] is for reads and writes, which block.
  */
+@Suppress("TooManyFunctions") // Both halves of one session, and they share its lock.
 class SocketDaemonClient(
     private val versionCode: Int,
     private val mode: () -> Mode?,
@@ -118,6 +119,7 @@ class SocketDaemonClient(
     }
 
     /** Decides who is in charge: the daemon of this mode, unless another one still holds apps. */
+    @Suppress("ReturnCount") // Two refusals and a session.
     private fun open(
         greeting: DaemonGreeting,
         socket: DaemonSocket,
@@ -193,7 +195,7 @@ class SocketDaemonClient(
         }
     }
 
-    private suspend fun Message.result(session: DaemonSession) {
+    private fun Message.result(session: DaemonSession) {
         val answer =
             when (oneOf(1, RESULTS)) {
                 HideResult.Done -> HideResult.Done
@@ -335,6 +337,7 @@ class SocketDaemonClient(
             }.await()
 
     /** False when the daemon may not do it in this session, and nothing was sent. */
+    @Suppress("ReturnCount") // Each refusal has its own answer.
     private fun DaemonSession.request(
         packageName: String,
         hide: Boolean,

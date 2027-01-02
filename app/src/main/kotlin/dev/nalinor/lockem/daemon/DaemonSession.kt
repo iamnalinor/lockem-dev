@@ -23,7 +23,7 @@ internal class DaemonSession(
     val returnsApps = greeting.mode != Mode.FULL
 
     /** What the daemon has to return, as far as we know. */
-    val held = ConcurrentHashMap.newKeySet<String>().apply { addAll(greeting.held) }
+    val held: MutableSet<String> = ConcurrentHashMap.newKeySet<String>().apply { addAll(greeting.held) }
     var aloneWaits = greeting.alone != null
     var isArmed = false
     var feedRenewal: Job? = null

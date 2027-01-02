@@ -1,5 +1,6 @@
 package dev.nalinor.lockem.daemon
 
+import android.annotation.SuppressLint
 import android.content.AttributionSource
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -22,6 +23,7 @@ import kotlin.system.exitProcess
  *
  * The arguments and exit codes are in `daemon/src/android.h`.
  */
+@SuppressLint("PrivateApi") // There is no public way, and it does not run in the app.
 internal object Courier {
     private const val EXIT_FAILED = 1
     private const val EXIT_UNTRUSTED = 3
@@ -56,12 +58,12 @@ internal object Courier {
         val packages = Packages()
         when (arguments[0]) {
             "identity" -> {
-                val app = packages.app(packageName) ?: throw Refused(EXIT_GONE)
+                val app = packages.requireApp(packageName)
                 println("${packages.onlyCertificate(packageName)} ${app.sourceDir}")
             }
 
             "verify" -> {
-                val app = packages.app(packageName) ?: throw Refused(EXIT_GONE)
+                val app = packages.requireApp(packageName)
                 packages.requireTrusted(packageName, arguments[FIRST_OPTION])
                 println(app.sourceDir)
             }
@@ -113,6 +115,8 @@ internal object Courier {
             val app = invokeWithFlags("getApplicationInfo", packageName, flags) as ApplicationInfo?
             return app?.takeIf { it.flags and ApplicationInfo.FLAG_INSTALLED != 0 }
         }
+
+        fun requireApp(packageName: String): ApplicationInfo = app(packageName) ?: throw Refused(EXIT_GONE)
 
         /** SHA-256. An APK with several signers has no single owner, so it is refused. */
         fun onlyCertificate(packageName: String): String {
@@ -179,20 +183,18 @@ internal object Courier {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val source = AttributionSource.Builder(Process.myUid()).setPackageName(caller).build()
                     provider.javaClass
-                        .getMethod("call", AttributionSource::class.java, *CALL_ARGUMENTS)
+                        .getMethod("call", AttributionSource::class.java, TEXT, TEXT, TEXT, Bundle::class.java)
                         .invoke(provider, source, info.authority, method, null, extras)
                 } else {
                     provider.javaClass
-                        .getMethod("call", String::class.java, String::class.java, *CALL_ARGUMENTS)
+                        .getMethod("call", TEXT, TEXT, TEXT, TEXT, TEXT, Bundle::class.java)
                         .invoke(provider, caller, null, info.authority, method, null, extras)
                 }
             if (answer == null) throw Refused(EXIT_FAILED)
         }
 
         companion object {
-            /** Authority, method, argument, extras. */
-            private val CALL_ARGUMENTS =
-                arrayOf<Class<*>>(String::class.java, String::class.java, String::class.java, Bundle::class.java)
+            private val TEXT = String::class.java
 
             fun open(authority: String): Link? {
                 val activities = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)
@@ -205,9 +207,15 @@ internal object Courier {
                             IBinder::class.java,
                             String::class.java,
                         ).invoke(activities, authority, MAIN_USER, Binder(), "lockem")
-                        ?: return null
-                val provider = holder.javaClass.getField("provider").get(holder) ?: return null
-                return Link(provider, holder.javaClass.getField("info").get(holder) as ProviderInfo)
+                return holder?.let(::link)
+            }
+
+            private fun link(holder: Any): Link? {
+                val info = holder.javaClass.getField("info").get(holder) as ProviderInfo
+                return holder.javaClass
+                    .getField("provider")
+                    .get(holder)
+                    ?.let { Link(it, info) }
             }
         }
     }

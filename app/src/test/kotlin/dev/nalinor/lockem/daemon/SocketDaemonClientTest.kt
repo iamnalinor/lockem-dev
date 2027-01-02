@@ -5,6 +5,7 @@ import dev.nalinor.lockem.core.AutoLock
 import dev.nalinor.lockem.core.ComboText
 import dev.nalinor.lockem.core.KeyFeed
 import dev.nalinor.lockem.hide.HideResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -101,7 +102,7 @@ class SocketDaemonClientTest : DaemonClientContract() {
             rig.connect()
             client.arm(ready.session, turn = 1, ComboTarget.LOCK)
             rig.hangs = true
-            val result = async { client.hide(A) }
+            val result = async(Dispatchers.Default) { client.hide(A) }
             rig.waitForCommand()
             rig.disconnect()
             assertEquals(HideResult.Unknown, withTimeout(WAIT_MS) { result.await() })

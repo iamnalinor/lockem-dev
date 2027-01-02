@@ -40,6 +40,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * `content call --uri content://<package>.driver --method <word> --arg <text>` answers in `answer`.
  */
+@Suppress("TooManyFunctions", "InjectDispatcher") // Removed in step 7.
 class DriverProvider : ContentProvider() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val events = CopyOnWriteArrayList<String>()
@@ -141,6 +142,7 @@ class DriverProvider : ContentProvider() {
         extras: Bundle?,
     ): Bundle = Bundle().apply { putString("answer", runBlocking { answer(method, arg.orEmpty()) }) }
 
+    @Suppress("CyclomaticComplexMethod") // One branch per word.
     private suspend fun answer(
         method: String,
         arg: String,
@@ -155,7 +157,7 @@ class DriverProvider : ContentProvider() {
             "feed" -> client.setFeed(KeyFeed.valueOf(arg)).let { "ok" }
             "stop" -> client.stop(force = arg == "force").toString()
             "mode", "apps", "answers", "target" -> save(method, listOf(arg)).also { arm() }
-            "config" -> save(method, listOf(arg)).also { config()?.let { client.configure(it) } }
+            "config" -> save(method, listOf(arg)).also { config()?.let { config -> client.configure(config) } }
             else -> throw IllegalArgumentException(method)
         }
 

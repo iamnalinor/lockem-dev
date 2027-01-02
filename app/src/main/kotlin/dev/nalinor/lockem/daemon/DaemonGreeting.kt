@@ -31,6 +31,7 @@ internal data class DaemonGreeting(
 }
 
 /** Returns null when the stream ends first. */
+@Suppress("ReturnCount") // The stream may end at any line.
 internal fun LineReader.greeting(): DaemonGreeting? {
     val hello = next()?.let(::Message) ?: return null
     if (hello.word != "hello") throw BadLine()

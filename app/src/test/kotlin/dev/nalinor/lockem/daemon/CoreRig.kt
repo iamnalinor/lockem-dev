@@ -44,6 +44,11 @@ class RecordingLog : EventLog {
 class TestSocket(
     private val socket: Socket,
 ) : DaemonSocket {
+    init {
+        // Otherwise a line may wait for the previous one, and a command on stdin overtakes it.
+        socket.tcpNoDelay = true
+    }
+
     override val input = socket.getInputStream()
     override val output = socket.getOutputStream()
 
