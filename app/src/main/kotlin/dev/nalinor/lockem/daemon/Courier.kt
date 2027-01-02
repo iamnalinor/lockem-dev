@@ -59,12 +59,12 @@ internal object Courier {
         val packages = Packages()
         when (arguments[0]) {
             "identity" -> {
-                val app = packages.find(packageName) ?: throw Refused(EXIT_GONE)
+                val app = packages.installed(packageName)
                 println("${app.onlyCertificate()} ${app.installation}")
             }
 
             "verify" -> {
-                val app = packages.find(packageName) ?: throw Refused(EXIT_GONE)
+                val app = packages.installed(packageName)
                 app.requireTrusted(arguments[FIRST_OPTION])
                 println(app.installation)
             }
@@ -136,6 +136,8 @@ internal object Courier {
                     .getMethod("getPackageManager")
                     .invoke(null),
             )
+
+        fun installed(packageName: String): Installed = find(packageName) ?: throw Refused(EXIT_GONE)
 
         /** Also a hidden or disabled one. Null when it is not installed. */
         fun find(packageName: String): Installed? {

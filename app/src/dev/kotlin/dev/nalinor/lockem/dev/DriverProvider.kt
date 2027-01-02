@@ -94,8 +94,10 @@ class DriverProvider : ContentProvider() {
 
     private val answers get() = text("answers") != "no"
 
+    private val currentSession get() = (client.connection.value as? DaemonConnection.Ready)?.session
+
     private suspend fun arm() {
-        val session = (client.connection.value as? DaemonConnection.Ready)?.session ?: return
+        val session = currentSession ?: return
         val target =
             text("target")?.let(ComboTarget::valueOf) ?: if (held.isEmpty()) ComboTarget.LOCK else ComboTarget.UNLOCK
         client.arm(session, turn = 1, target)
@@ -109,13 +111,10 @@ class DriverProvider : ContentProvider() {
 
             is DaemonEvent.Trigger -> {
                 events += "trigger ${event.action} ${event.cause} ${event.id.sequence}"
+                // The daemon repeats it in the next session.
+                if (!answers || event.session != currentSession) return
                 // Without its own list the app leaves this one to the daemon.
-                val current = (client.connection.value as? DaemonConnection.Ready)?.session
-                if (!answers || event.session != current ||
-                    (event.cause == TriggerCause.COMPUTER && config() == null)
-                ) {
-                    return
-                }
+                if (event.cause == TriggerCause.COMPUTER && config() == null) return
                 if (event.action == TriggerAction.LOCK ||
                     event.cause == TriggerCause.COMPUTER
                 ) {
