@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lockem test</string>
+    <string name="first_screen">First screen</string>
+    <string name="second_screen">Second screen</string>
+    <string name="next">Next</string>
+    <string name="back_arrow">Back arrow</string>
+</resources>
