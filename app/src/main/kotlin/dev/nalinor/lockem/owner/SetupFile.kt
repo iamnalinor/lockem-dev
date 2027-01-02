@@ -69,10 +69,10 @@ internal class SetupFile(
     }
 
     fun returning(complete: Boolean?) {
+        if (accounts.isEmpty()) return
         val current = steps[Step.RETURN.name]?.jsonPrimitive?.boolean
-        if (accounts.isNotEmpty() && (current == null || (complete != null && current != complete))) {
-            mark(Step.RETURN, complete == true)
-        }
+        val next = complete ?: current ?: false
+        if (next != current) mark(Step.RETURN, next)
     }
 
     fun mark(
