@@ -13,8 +13,11 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.PosixFileAttributes
+import java.nio.file.attribute.PosixFilePermission.GROUP_WRITE
+import java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE
 import java.util.zip.CRC32
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -45,6 +48,8 @@ internal suspend fun <T> File.exclusive(
     }
 }
 
+internal class UnsafeStatePath : IOException()
+
 internal class StateFile(
     private val dir: File,
     private val name: String,
@@ -53,13 +58,21 @@ internal class StateFile(
     private val old = dir.resolve("$name.old")
     private val spare = dir.resolve("lock.spare")
 
-    val exists get() = current.exists() || old.exists()
+    val exists
+        get() = !Files.notExists(current.toPath(), NOFOLLOW_LINKS) || !Files.notExists(old.toPath(), NOFOLLOW_LINKS)
 
-    /** Throw on unsafe paths. Only invalid content is eligible for rollback. */
-    fun read(backup: Boolean = false): String? {
-        val file = if (backup) old else current
-        if (!regular(file)) return null
-        val text = file.readText()
+    /** An unsafe path is different from a missing or unreadable copy. */
+    fun read(backup: Boolean = false): String? =
+        try {
+            val file = if (backup) old else current
+            if (regular(file)) verified(file.readText()) else null
+        } catch (unsafe: UnsafeStatePath) {
+            throw unsafe
+        } catch (_: IOException) {
+            null
+        }
+
+    private fun verified(text: String): String? {
         val body = text.substringBeforeLast("\nend ", "")
         return body.takeIf { it.isNotEmpty() && seal(it) == text }
     }
@@ -68,13 +81,19 @@ internal class StateFile(
         try {
             replace(body)
             true
+        } catch (_: UnsafeStatePath) {
+            false
         } catch (_: IOException) {
-            name == "lock" && spare.delete() && attempt { replace(body) }
+            name == "lock" && attempt { checkSpare() } && spare.delete() && attempt { replace(body) }
         }
+
+    private fun checkSpare() {
+        if (!regular(spare)) throw UnsafeStatePath()
+    }
 
     fun reserve() {
         if (!spare.exists()) {
-            attempt { Files.write(spare.toPath(), ByteArray(RESERVE), NOFOLLOW_LINKS, WRITE, CREATE) }
+            attempt { Files.write(spare.toPath(), ByteArray(RESERVE), NOFOLLOW_LINKS, WRITE, CREATE_NEW) }
         }
     }
 
@@ -82,6 +101,7 @@ internal class StateFile(
         val temp = dir.resolve("$name.new")
         sync(temp, seal(body))
         regular(old)
+        regular(current)
         val previous = read()
         if (previous != null) {
             val copy = dir.resolve("$name.old.new")
@@ -96,7 +116,8 @@ internal class StateFile(
         val path = file.toPath()
         if (Files.notExists(path, NOFOLLOW_LINKS)) return false
         val attrs = Files.readAttributes(path, PosixFileAttributes::class.java, NOFOLLOW_LINKS)
-        if (!attrs.isRegularFile || attrs.owner() != Files.getOwner(dir.toPath())) throw IOException()
+        val writable = GROUP_WRITE in attrs.permissions() || OTHERS_WRITE in attrs.permissions()
+        if (!attrs.isRegularFile || attrs.owner() != Files.getOwner(dir.toPath()) || writable) throw UnsafeStatePath()
         return true
     }
 

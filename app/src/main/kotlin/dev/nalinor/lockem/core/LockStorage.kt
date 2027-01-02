@@ -63,9 +63,13 @@ internal class LockStorage(
 
     private fun loadRecord(): LockRecord {
         if (!stateFile.exists) return LockRecord()
-        val text = stateFile.read()
-        val primary = parseOrNull(text, LockRecord::decode)
-        return primary ?: damagedRecord(text)
+        return try {
+            val text = stateFile.read()
+            parseOrNull(text, LockRecord::decode) ?: damagedRecord(text)
+        } catch (_: UnsafeStatePath) {
+            log.write(LogLevel.ERROR, LogPart.LOCK, LogEvent.STATE_FILE_DAMAGED)
+            LockRecord(status = LockStatus(damaged = true))
+        }
     }
 
     private fun damagedRecord(text: String?): LockRecord {
@@ -78,10 +82,13 @@ internal class LockStorage(
                 now.held.isNotEmpty() || now.selfHidden -> LockState.LOCKED
                 else -> LockState.UNLOCKED
             }
-        return old.copy(status = now.transition(state).copy(damaged = true), future = text != null)
+        val future = old.future || (text != null && !text.startsWith("lockem-lock 1\n"))
+        val recovered = old.copy(status = now.transition(state).copy(damaged = true), future = future)
+        if (!future) stateFile.write(recovered.encode())
+        return recovered
     }
 
-    private suspend fun strays(): Set<String> {
+    suspend fun strays(): Set<String> {
         val mode = choices.value.mode
         if (mode == null || mode == Mode.FULL) return emptySet()
         val hider = hiders[mode]
@@ -101,7 +108,10 @@ internal class LockStorage(
         if (!written) log.write(LogLevel.ERROR, LogPart.LOCK, LogEvent.STATE_NOT_SAVED)
         if (written || keepOnFailure) {
             unsaved = !written
-            if (written) previous = updated.durable()
+            if (written) {
+                previous = updated.durable()
+                reserve()
+            }
             publish(if (written) updated else fallback)
         }
         return written

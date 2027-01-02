@@ -124,6 +124,7 @@ private suspend fun PersistentLockEngine.finishReturn(
     val finished =
         now.transition(state, hidden = !launcher).copy(
             heldByMode = returns.remaining,
+            strays = if (completed) disk.strays() else now.strays,
             waitingForAccess = waiting,
             lastReport = retain ?: result,
             trial = if (completed && endingTrial) null else now.trial,
