@@ -3,6 +3,7 @@
 | Файл | Что внутри |
 | --- | --- |
 | [`screens/dark`](screens/dark), [`screens/light`](screens/light) | снимки всех 83 состояний в двух темах, 430×844, двойной размер |
+| [`motion.md`](motion.md) | все анимации и переходы: ролики и точные длительности |
 | [`prototype.html`](prototype.html) | кликабельный прототип одним файлом. Открыть в браузере |
 | [`Phone.dc.html`](Phone.dc.html) | исходник всех экранов: стили, разметка, тексты, поведение. Точные числа брать отсюда |
 | [`quick-gestures.svg`](quick-gestures.svg) | значок Quick Gestures |
