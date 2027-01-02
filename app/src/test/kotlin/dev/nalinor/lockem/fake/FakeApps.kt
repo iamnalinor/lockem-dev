@@ -14,9 +14,10 @@ class FakeAppCatalog(
 ) : AppCatalog {
     override val apps = MutableStateFlow(initial)
     val icons = mutableMapOf<String, Drawable>()
+    val roles = mutableMapOf<String, Protection>()
 
     override suspend fun protection(packageName: String): Protection =
-        apps.value?.find { it.packageName == packageName }?.protection ?: Protection.UNKNOWN
+        roles[packageName] ?: apps.value?.find { it.packageName == packageName }?.protection ?: Protection.UNKNOWN
 
     override suspend fun icon(packageName: String): Drawable? = icons[packageName]
 }
@@ -27,6 +28,8 @@ class FakeHider(
 ) : Hider {
     val apps = installed.associateWithTo(mutableMapOf()) { Presence.VISIBLE }
     val failures = mutableMapOf<String, HideResult>()
+    val commands = mutableListOf<String>()
+    var afterMove: ((String, Presence) -> Unit)? = null
 
     override suspend fun hide(packageName: String): HideResult = move(packageName, Presence.HIDDEN)
 
@@ -38,9 +41,11 @@ class FakeHider(
         packageName: String,
         to: Presence,
     ): HideResult {
+        commands += packageName
         if (packageName !in apps) return HideResult.Gone
         failures[packageName]?.let { return it }
         apps[packageName] = to
+        afterMove?.invoke(packageName, to)
         return HideResult.Done
     }
 }

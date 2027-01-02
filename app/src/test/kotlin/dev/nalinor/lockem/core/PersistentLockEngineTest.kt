@@ -1,8 +1,6 @@
 package dev.nalinor.lockem.core
 
 import dev.nalinor.lockem.contract.LockEngineContract
-import dev.nalinor.lockem.contract.LockRig
-import dev.nalinor.lockem.fake.FakeLockEngine
 import dev.nalinor.lockem.hide.HideResult
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -16,8 +14,7 @@ class PersistentLockEngineTest : LockEngineContract() {
     @TempDir
     lateinit var files: File
 
-    // Step 4 baseline until the file-backed implementation replaces it.
-    override val rig: LockRig = FakeLockEngine()
+    override val rig by lazy { FileRig(files) }
     private val engine get() = rig.engine
     private val status get() = engine.status.value
 
