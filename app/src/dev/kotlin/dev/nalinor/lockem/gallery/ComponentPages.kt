@@ -358,7 +358,7 @@ internal fun PanelsPage(onBack: () -> Unit) {
 @Composable
 private fun TileSamples() {
     var hidden by remember { mutableStateOf(true) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             val tile = Modifier.weight(1f)
             AppTile(SampleApp.Keep.label, SampleApp.Keep.painter, AppTileState.Other, index = 0, tile)

@@ -208,7 +208,7 @@ fun KeyValueRow(
     problem: Boolean = false,
 ) {
     val color = if (problem) LockemTheme.colors.amber else LockemTheme.colors.ink
-    val style = if (problem) LockemType.button else LockemType.body
+    val style = if (problem) LockemType.problemValue else LockemType.value
     Row(
         modifier =
             modifier

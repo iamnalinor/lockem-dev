@@ -161,7 +161,7 @@ fun BulletItem(
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Spacer(
             Modifier
-                .padding(top = 7.dp)
+                .besideFirstLine(LockemType.bullet)
                 .size(6.dp)
                 .clip(CircleShape)
                 .background(if (good) colors.accent else colors.pending),

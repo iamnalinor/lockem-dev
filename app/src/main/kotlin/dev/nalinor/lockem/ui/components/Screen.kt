@@ -50,8 +50,9 @@ import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.em
 import dev.nalinor.lockem.R
 import dev.nalinor.lockem.ui.theme.LockemSpacing
 import dev.nalinor.lockem.ui.theme.LockemTheme
@@ -238,9 +239,9 @@ fun ScreenHeader(
     note: String? = null,
     icon: (@Composable () -> Unit)? = null,
 ) {
-    Column(modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)) {
-        icon?.invoke()
-        ScreenTitle(title, app = titleApp)
+    Column(modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        if (icon != null) Box(Modifier.padding(vertical = 12.dp)) { icon() }
+        ScreenTitle(title, Modifier.padding(top = 8.dp), app = titleApp)
         if (supporting != null) {
             LockemText(supporting, Modifier.padding(top = 6.dp), color = LockemTheme.colors.muted)
         }
@@ -259,8 +260,13 @@ class TitleApp(
 
 private const val TITLE_ICON = "icon"
 
-// 26 for the icon, 1 before it and 7 after it. In sp, so that the icon grows with the text.
-private val TitleIconPlace = Placeholder(34.sp, 26.sp, PlaceholderVerticalAlign.TextCenter)
+// Next to a 24 sp title: 26 for the icon, 1 before it and 7 after it. Relative to the title and not in
+// sp, because Android enlarges big sp values less than small ones, and the gap would disappear.
+private const val TITLE_ICON_SIZE = 26f / 24f
+private const val TITLE_ICON_START = 1f / 24f
+private const val TITLE_ICON_WIDTH = 34f / 24f
+private val TitleIconPlace =
+    Placeholder(TITLE_ICON_WIDTH.em, TITLE_ICON_SIZE.em, PlaceholderVerticalAlign.TextCenter)
 
 @Composable
 internal fun ScreenTitle(
@@ -279,7 +285,7 @@ internal fun ScreenTitle(
         }
     val icon =
         InlineTextContent(TitleIconPlace) {
-            if (app != null) TitleIcon(app.painter)
+            if (app != null) TitleIcon(app.painter, style.fontSize)
         }
     BasicText(
         text = marked,
@@ -291,10 +297,19 @@ internal fun ScreenTitle(
 }
 
 @Composable
-private fun TitleIcon(painter: Painter) {
-    val size = with(LocalDensity.current) { 26.sp.toDp() }
-    val start = with(LocalDensity.current) { 1.sp.toDp() }
-    AppIcon(painter, Modifier.padding(start = start), size = size, corner = size * TITLE_ICON_CORNER, ring = false)
+private fun TitleIcon(
+    painter: Painter,
+    titleSize: TextUnit,
+) {
+    val title = with(LocalDensity.current) { titleSize.toDp() }
+    val size = title * TITLE_ICON_SIZE
+    AppIcon(
+        painter = painter,
+        modifier = Modifier.padding(start = title * TITLE_ICON_START),
+        size = size,
+        corner = size * TITLE_ICON_CORNER,
+        ring = false,
+    )
 }
 
 private const val TITLE_ICON_CORNER = 6f / 26f

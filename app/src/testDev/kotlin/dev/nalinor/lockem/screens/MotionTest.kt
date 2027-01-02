@@ -53,7 +53,7 @@ class MotionTest(
         Look.Dark.apply(whole = movement == Movement.HiddenApp)
         // "Back" on the first page closes the gallery, so that page is opened from the list.
         val first = if (movement == Movement.PreviousScreen) GalleryPage.Index else movement.page
-        return openGallery(first).use {
+        return onGallery(first) {
             val pressed = movement.pressed
             if (pressed != null) passSecond()
             if (movement == Movement.PreviousScreen) {

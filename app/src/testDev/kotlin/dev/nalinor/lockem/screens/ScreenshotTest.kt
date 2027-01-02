@@ -37,7 +37,7 @@ class ScreenshotTest(
     fun looksAsAccepted() {
         setAnimatorScale(0f)
         look.apply(whole = page.mockup == null)
-        openGallery(page).use {
+        onGallery(page) {
             passSecond()
             captureScreenRoboImage(File("src/testDev/screens/$page-$look.png"), exact)
         }

@@ -16,7 +16,6 @@ import dev.nalinor.lockem.gallery.GalleryPage
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
 
@@ -51,7 +50,11 @@ fun setAnimatorScale(scale: Float) {
     Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, scale)
 }
 
-fun openGallery(page: GalleryPage): ActivityController<GalleryActivity> {
+/** Runs [test] while [page] is open. */
+fun <T> onGallery(
+    page: GalleryPage,
+    test: () -> T,
+): T {
     // Otherwise Robolectric draws the next frame as soon as it is asked for. Animations would end
     // before the test sees them, and the spinner would never let it go on.
     ShadowChoreographer.setPaused(true)
@@ -60,8 +63,16 @@ fun openGallery(page: GalleryPage): ActivityController<GalleryActivity> {
     val gallery = Robolectric.buildActivity(GalleryActivity::class.java, intent).setup()
     // The window is there only after its first frame, and without a window there is no focus.
     nextFrame()
-    return gallery.windowFocusChanged(true)
+    return try {
+        gallery.windowFocusChanged(true).use { test() }
+    } finally {
+        // Compose has one frame loop for all tests in the process. If Robolectric threw away a frame
+        // that it still waits for, every test after this one would see a screen that never changes.
+        repeat(FRAMES_TO_CLOSE) { nextFrame() }
+    }
 }
+
+private const val FRAMES_TO_CLOSE = 5
 
 /** One frame of a 60 Hz screen, in whole milliseconds like Robolectric's clock. */
 private val Frame = Duration.ofMillis(16)

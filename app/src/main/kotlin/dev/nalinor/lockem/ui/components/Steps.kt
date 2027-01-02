@@ -64,7 +64,7 @@ fun SetupStep(
         modifier = modifier.fillMaxWidth().padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(LockemSpacing.row),
     ) {
-        StepMark(state)
+        StepMark(state, Modifier.besideFirstLine(LockemType.rowTitle))
         Column(Modifier.weight(1f)) {
             Column(Modifier.semantics(mergeDescendants = true) { stateDescription = spoken }) {
                 LockemText(title, style = LockemType.rowTitle, color = if (active) colors.ink else colors.muted)
