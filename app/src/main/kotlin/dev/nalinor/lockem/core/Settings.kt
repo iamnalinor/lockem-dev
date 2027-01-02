@@ -22,6 +22,7 @@ value class ComboText(
 data class Settings(
     /** Grows by one on every saved change. The daemon reports the revision it runs with. */
     val revision: Long = 0,
+    /** Null before the first choice and after a loss. A loss counts as [Mode.FULL] under our Device Owner. */
     val mode: Mode? = null,
     val setupDone: Boolean = false,
     /** Package names in the order the person sees them, without Lockem itself. */

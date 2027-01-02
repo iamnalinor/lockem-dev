@@ -71,11 +71,11 @@ interface LockEngine {
      * [DaemonFindings.alone] is an unlock that has already begun, so the engine finishes it in any
      * state. If everything turns out to be in view, ends unlocked and keeps [LockStatus.lastReport].
      *
-     * Clears [LockStatus.damaged] when the settings are read, the access of their mode works now, the
-     * debts are fully reconciled and none is left, the state is unlocked and no exit has begun. Fully
-     * means an answer about every app in Full, and this call for a session of the saved mode with full
-     * abilities in Light and Root. A return that ends this way later clears it too, because the next
-     * connection may be days away.
+     * Clears [LockStatus.damaged] when the mode is known, see [Settings.mode], its access works now, the
+     * debts are fully reconciled and none is left, no return waits to be saved, the state is unlocked
+     * and no exit has begun. Fully means an answer about every app in Full, and this call for a session
+     * of the saved mode with full abilities in Light and Root. A return that ends this way later clears
+     * it too, because the next connection may be days away.
      */
     suspend fun adopt(findings: DaemonFindings): LockReport
 
