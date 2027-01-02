@@ -106,9 +106,9 @@ interface LockEngine {
      * the engine. A failed write never authorizes the step. Repeating the step must be safe.
      *
      * Returns false without running [step] when [leave] was not called or [LockStatus.mustReturn].
-     * [force] goes on in spite of [LockStatus.mustReturn], only for [Leaving.RESET], when the person
-     * agreed in Full or Root and always in Light. After a forced step what could not be returned is
-     * forgotten: the only way to lose an app on purpose.
+     * [force] overrides [LockStatus.mustReturn] only for [Leaving.RESET]. The caller must obtain
+     * consent for Full or Root debts even if the current mode is Light. Only after a confirmed
+     * forced step may the engine forget what could not be returned.
      */
     suspend fun giveUpRights(
         force: Boolean,

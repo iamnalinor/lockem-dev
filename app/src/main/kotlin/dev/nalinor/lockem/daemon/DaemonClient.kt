@@ -32,9 +32,8 @@ enum class DaemonAbility {
     FULL,
 
     /**
-     * A daemon of another version that could not be replaced yet, or one of the previous mode that
-     * still holds apps. It returns apps and listens to combos. It hides nothing, and no settings are
-     * sent to it.
+     * A daemon of another version that could not be replaced yet, or a previous mode needed to
+     * finish a return. Only the unlock combo is available. No settings are sent to it.
      */
     RETURN_ONLY,
 }
@@ -154,7 +153,8 @@ sealed interface StopResult {
 
 /**
  * One live session with one daemon. A newer session of the same mode replaces the previous one. A daemon
- * of another mode gets a session only while it still holds apps, and then the others wait.
+ * of another mode gets a return-only session if either side has a debt of that mode or the daemon
+ * reports [StandaloneReturn]. Other modes wait until that return is confirmed.
  *
  * Safe to call from any coroutine. Lines are sent in the order of the calls. Nothing here throws when
  * the session breaks: [hide], [show] and [stop] say so in their result, the rest is dropped, and the
