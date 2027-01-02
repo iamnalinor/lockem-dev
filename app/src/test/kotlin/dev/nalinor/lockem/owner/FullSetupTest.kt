@@ -39,9 +39,10 @@ class FullSetupTest {
                 )
             for ((type, reason) in profiles) {
                 phone.users = ""
-                assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
+                val prompt = reopen().check(phone) as FullState.ConfirmSignOut
+                assertEquals(mapOf("mail" to 1), prompt.counts)
                 phone.users = "UserInfo{10:Extra:10} serialNo=10\n    Type: android.os.usertype.$type"
-                assertEquals(FullState.Blocked(setOf(reason), null), reopen().signOut(phone))
+                assertEquals(FullState.Blocked(setOf(reason), null), reopen().signOut(phone, prompt))
             }
             phone.other = "Device Owner:\n    admin=ComponentInfo{corp.owner/.Admin}"
             val both = setOf(Obstacle.OTHER_USER, Obstacle.OTHER_OWNER)
@@ -55,7 +56,7 @@ class FullSetupTest {
             phone.types += "mail"
             for (service in listOf("device_policy", "user", "account")) {
                 phone.broken = service
-                assertEquals(FullState.Unreadable, reopen().signOut(phone))
+                assertEquals(FullState.Unreadable, confirmAndSignOut())
             }
             assertTrue(phone.changes.isEmpty())
         }
@@ -64,13 +65,13 @@ class FullSetupTest {
     fun failureToSaveEitherListOrOriginalPreventsTheCorrespondingAction() =
         runBlocking<Unit> {
             phone.types += "mail"
-            assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
+            assertTrue(reopen().check(phone) is FullState.ConfirmSignOut)
             files.resolve("setup.new").mkdir()
-            assertEquals(FullState.NotSaved, reopen().signOut(phone))
+            assertEquals(FullState.NotSaved, confirmAndSignOut())
             assertTrue(phone.changes.isEmpty())
             files.resolve("setup.new").delete()
             files.resolve("original.new").mkdir()
-            assertEquals(FullState.NotSaved, reopen().signOut(phone))
+            assertEquals(FullState.NotSaved, confirmAndSignOut())
             assertTrue(phone.changes.isEmpty())
             phone.types.clear()
             assertEquals(FullState.NotSaved, reopen().assign(phone))
@@ -84,7 +85,7 @@ class FullSetupTest {
         runBlocking<Unit> {
             phone.types += listOf("mail", "chat", "calendar")
             phone.refuse = "chat"
-            assertEquals(FullState.OpenSettings, reopen().signOut(phone))
+            assertEquals(FullState.OpenSettings, confirmAndSignOut())
             assertEquals(FullState.OpenSettings, reopen().check(phone))
             assertEquals(FullState.OpenSettings, reopen().assign(phone))
             assertEquals(listOf("mail", "chat"), phone.changes)
@@ -109,8 +110,8 @@ class FullSetupTest {
         runBlocking<Unit> {
             phone.types += listOf("mail", "mail")
             phone.disconnect = "mail"
-            assertLost { reopen().signOut(phone) }
-            assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
+            assertLost { confirmAndSignOut() }
+            assertTrue(reopen().check(phone) is FullState.ConfirmSignOut)
             assertEquals(listOf("mail"), phone.changes)
             assertEquals(listOf(AccountReturn("mail", "app.mail", false)), reopen().accounts(phone))
             phone.types.clear()
@@ -123,9 +124,9 @@ class FullSetupTest {
             assertEquals(FullState.CanAssign, reopen().check(phone))
             assertEquals(emptyList<AccountReturn>(), reopen().accounts(phone))
             phone.types += "chat"
-            assertEquals(FullState.ConfirmSignOut, reopen().assign(phone))
+            assertTrue(reopen().assign(phone) is FullState.ConfirmSignOut)
             assertTrue(phone.changes.isEmpty())
-            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertEquals(FullState.CanAssign, confirmAndSignOut())
             phone.refuse = "owner"
             assertEquals(FullState.Refused("Android refused"), reopen().assign(phone))
             assertFalse(phone.owner)
@@ -192,14 +193,14 @@ class FullSetupTest {
             phone.types += "chat"
             for (service in listOf("user", "device_policy", "account")) {
                 phone.disconnect = service
-                assertLost { reopen().signOut(phone) }
+                assertLost { confirmAndSignOut() }
                 assertTrue(phone.changes.isEmpty())
             }
             phone.disconnect = "backup"
-            assertLost { reopen().signOut(phone) }
+            assertLost { confirmAndSignOut() }
             assertTrue(phone.changes.isEmpty())
             phone.disconnect = "chat"
-            assertLost { reopen().signOut(phone) }
+            assertLost { confirmAndSignOut() }
             assertEquals(listOf("chat"), phone.changes)
             phone.disconnect = null
             assertEquals(FullState.CanAssign, reopen().check(phone))
@@ -226,7 +227,7 @@ class FullSetupTest {
         runBlocking<Unit> {
             phone.types += "mail"
             phone.stale = true
-            assertEquals(FullState.OpenSettings, reopen().signOut(phone))
+            assertEquals(FullState.OpenSettings, confirmAndSignOut())
             phone.types.clear()
             assertEquals(FullState.Refused("Success"), reopen().assign(phone))
             assertNull(reopen().onOpen())
@@ -236,10 +237,10 @@ class FullSetupTest {
     fun aSecondSignOutMustNotDiscardTheEarlierReturnList() =
         runBlocking<Unit> {
             phone.types += listOf("chat", "mail")
-            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertEquals(FullState.CanAssign, confirmAndSignOut())
             phone.types += "chat"
-            assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
-            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertTrue(reopen().check(phone) is FullState.ConfirmSignOut)
+            assertEquals(FullState.CanAssign, confirmAndSignOut())
             val expected = listOf(AccountReturn("chat", "app.chat", false), AccountReturn("mail", "app.mail", false))
             assertEquals(expected, reopen().accounts(phone))
         }
@@ -260,7 +261,7 @@ class FullSetupTest {
         runBlocking<Unit> {
             phone.types += "chat"
             phone.afterRemoval = { phone.userBackup = false }
-            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertEquals(FullState.CanAssign, confirmAndSignOut())
             assertEquals(mapOf("backup" to OriginalValue("true")), FileOriginalValues(files).saved(RestoreAt.RESET))
             assertEquals(FullState.Ready(false), reopen().assign(phone))
             assertEquals(mapOf("backup" to OriginalValue("true")), FileOriginalValues(files).saved(RestoreAt.RESET))
@@ -283,7 +284,7 @@ class FullSetupTest {
             files.resolve("original.old").writeText("broken")
             assertEquals(FullState.Unreadable, reopen().assign(phone))
             phone.types += "mail"
-            assertEquals(FullState.Unreadable, reopen().signOut(phone))
+            assertEquals(FullState.Unreadable, confirmAndSignOut())
             assertTrue(phone.changes.isEmpty())
         }
 
@@ -330,11 +331,11 @@ class FullSetupTest {
         runBlocking<Unit> {
             phone.types += "chat"
             phone.disconnect = "beforeRemoval"
-            assertLost { reopen().signOut(phone) }
+            assertLost { confirmAndSignOut() }
             assertTrue(phone.changes.isEmpty())
             phone.disconnect = null
-            assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
-            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertTrue(reopen().check(phone) is FullState.ConfirmSignOut)
+            assertEquals(FullState.CanAssign, confirmAndSignOut())
         }
 
     @Test
@@ -342,13 +343,13 @@ class FullSetupTest {
         runBlocking<Unit> {
             phone.types += listOf("chat", "mail")
             phone.refuse = "chat"
-            assertEquals(FullState.OpenSettings, reopen().signOut(phone))
+            assertEquals(FullState.OpenSettings, confirmAndSignOut())
             phone.types.remove("chat")
             reopen().accounts(phone)
             phone.types += "chat"
-            assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
+            assertTrue(reopen().check(phone) is FullState.ConfirmSignOut)
             phone.refuse = null
-            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertEquals(FullState.CanAssign, confirmAndSignOut())
         }
 
     @Test
@@ -359,7 +360,7 @@ class FullSetupTest {
                 phone.types.clear()
                 phone.types += "new"
             }
-            assertEquals(FullState.ConfirmSignOut, reopen().signOut(phone))
+            assertTrue(confirmAndSignOut() is FullState.ConfirmSignOut)
             assertEquals(listOf("mail"), phone.changes)
             assertEquals(listOf("new"), phone.types)
         }
@@ -369,7 +370,7 @@ class FullSetupTest {
         runBlocking<Unit> {
             phone.types += "mail"
             phone.noise = true
-            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertEquals(FullState.CanAssign, confirmAndSignOut())
             assertEquals(FullState.Ready(false), reopen().assign(phone))
             assertEquals(mapOf("backup" to OriginalValue("true")), FileOriginalValues(files).saved(RestoreAt.RESET))
         }
@@ -379,7 +380,7 @@ class FullSetupTest {
         runBlocking<Unit> {
             phone.types += "mail"
             phone.broken = "authenticator"
-            assertEquals(FullState.OpenSettings, reopen().signOut(phone))
+            assertEquals(FullState.OpenSettings, confirmAndSignOut())
             assertTrue(phone.changes.isEmpty())
             assertEquals(listOf(AccountReturn("mail", "", true)), reopen().accounts(phone))
         }
@@ -388,7 +389,7 @@ class FullSetupTest {
     fun accountRefreshDoesNotHoldTheLockNeededToUnlockApps() =
         runBlocking<Unit> {
             phone.types += "chat"
-            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertEquals(FullState.CanAssign, confirmAndSignOut())
             val shell =
                 object : PrivilegedShell {
                     override suspend fun run(command: List<String>): ShellResult {
@@ -406,9 +407,11 @@ class FullSetupTest {
         runBlocking<Unit> {
             phone.types += "mail"
             val setup = reopen()
-            assertEquals(FullState.ConfirmSignOut, setup.check(phone))
+            val prompt = setup.check(phone) as FullState.ConfirmSignOut
+            assertEquals(mapOf("mail" to 1), prompt.counts)
             phone.types += "chat"
-            assertEquals(FullState.ConfirmSignOut, setup.signOut(phone))
+            val revised = setup.signOut(phone, prompt) as FullState.ConfirmSignOut
+            assertEquals(mapOf("mail" to 1, "chat" to 1), revised.counts)
             assertTrue(phone.changes.isEmpty())
         }
 
@@ -416,7 +419,7 @@ class FullSetupTest {
     fun finishReturnRequiresConfirmationAndADurableRecount() =
         runBlocking<Unit> {
             phone.types += "chat"
-            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertEquals(FullState.CanAssign, confirmAndSignOut())
             assertFalse(reopen().finishReturn())
             assertEquals(listOf(AccountReturn("chat", "app.chat", false)), reopen().accounts(phone))
             assertFalse(reopen().finishReturn())
@@ -435,7 +438,7 @@ class FullSetupTest {
     fun unusableFullFieldsRecoverFromOldOrReportLoss() =
         runBlocking<Unit> {
             phone.types += "chat"
-            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertEquals(FullState.CanAssign, confirmAndSignOut())
             val file = StateFile(files, "setup")
             assertTrue(file.write("""{"version":1,"full":{"steps":[]}}"""))
             assertFalse(reopen().accountsLost())
@@ -445,6 +448,12 @@ class FullSetupTest {
             assertEquals(FullState.CanAssign, reopen().check(phone))
             assertTrue(reopen().accountsLost())
         }
+
+    private suspend fun confirmAndSignOut(): FullState {
+        val setup = reopen()
+        val state = setup.check(phone)
+        return if (state is FullState.ConfirmSignOut) setup.signOut(phone, state) else state
+    }
 
     private suspend fun assertLost(block: suspend () -> Unit) {
         try {

@@ -12,7 +12,11 @@ sealed interface FullState {
         override fun toString(): String = "Blocked"
     }
 
-    data object ConfirmSignOut : FullState
+    data class ConfirmSignOut(
+        val counts: Map<String, Int>,
+    ) : FullState {
+        override fun toString(): String = "ConfirmSignOut"
+    }
 
     data object OpenSettings : FullState
 

@@ -38,7 +38,7 @@ class OwnerProbe : Instrumentation() {
         val setup = FullSetup(targetContext)
         val shell = EmulatorShell()
         return when (action) {
-            "signOut" -> "${setup.signOut(shell)}/${shell.removal}"
+            "signOut" -> signOut(setup, shell)
             "accounts" -> account(requireNotNull(setup.accounts(shell)).single())
             "check" -> status(setup.check(shell))
             "assign" -> status(setup.assign(shell))
@@ -48,6 +48,14 @@ class OwnerProbe : Instrumentation() {
             "count" -> requireNotNull(setup.accounts(shell)).size.toString()
             else -> error("Unexpected action")
         }
+    }
+
+    private suspend fun signOut(
+        setup: FullSetup,
+        shell: EmulatorShell,
+    ): String {
+        val prompt = setup.check(shell) as FullState.ConfirmSignOut
+        return "${setup.signOut(shell, prompt)}/${shell.removal}"
     }
 
     private fun account(row: AccountReturn) = "${row.packageName}=${row.returned}"

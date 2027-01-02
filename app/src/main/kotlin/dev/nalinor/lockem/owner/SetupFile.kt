@@ -19,11 +19,13 @@ import java.io.IOException
 
 internal enum class Step { CHECK, LIST, REMOVE, BACKUP, ASSIGN, RESTORE, RETURN }
 
-internal class PreviousAccount(
+internal data class PreviousAccount(
     val type: String,
     val app: String,
     val count: Int,
-)
+) {
+    override fun toString(): String = "PreviousAccount"
+}
 
 /** Only the full field belongs to us. The rest of setup belongs to the first-run screens. */
 internal class SetupFile(
@@ -70,7 +72,7 @@ internal class SetupFile(
         return when {
             types.isEmpty() -> FullState.CanAssign
             refused.isNotEmpty() -> FullState.OpenSettings
-            else -> FullState.ConfirmSignOut
+            else -> FullState.ConfirmSignOut(types.groupingBy { it }.eachCount())
         }
     }
 

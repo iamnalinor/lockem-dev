@@ -24,10 +24,13 @@ class FullSetup internal constructor(
     /** No sign-out or assignment on screen entry. */
     suspend fun check(shell: PrivilegedShell): FullState = inspect(shell) { _, state, _ -> state }
 
-    /** Only after the person confirms the consequences of signing out. */
-    suspend fun signOut(shell: PrivilegedShell): FullState =
+    /** Pass the prompt the person confirmed. A changed list requires a fresh confirmation. */
+    suspend fun signOut(
+        shell: PrivilegedShell,
+        confirmed: FullState.ConfirmSignOut,
+    ): FullState =
         inspect(shell) { setup, state, types ->
-            if (state != FullState.ConfirmSignOut) return@inspect state
+            if (state != confirmed) return@inspect state
             withOriginal(shell, setup) { shell.removeAccounts(policy, setup, types) }
         }
 
@@ -51,11 +54,17 @@ class FullSetup internal constructor(
 
     /** Recount on each refresh, including in Light. Null means we could not read the list. */
     suspend fun accounts(shell: PrivilegedShell): List<AccountReturn>? {
+        val saved: List<PreviousAccount>? =
+            files.withSetup({ null }) { setup ->
+                setup.returning(null)
+                setup.accounts
+            }
+        // A slow ADB command must not hold up an unlock. Recheck the list under the lock afterwards.
+        val types = if (saved.isNullOrEmpty()) emptyList() else shell.readTypes()
+        if (saved == null || types == null) return null
         return files.withSetup({ null }) { setup ->
-            setup.returning(null)
-            val saved = setup.accounts
-            val types = if (saved.isEmpty()) emptyList() else shell.accountTypes()
-            setup.recount(types)
+            if (setup.accounts != saved) return@withSetup null
+            if (saved.isNotEmpty()) setup.recount(types)
             val counts = types.groupingBy { it }.eachCount()
             val result = saved.map { AccountReturn(it.type, it.app, (counts[it.type] ?: 0) >= it.count) }
             setup.returning(result.all { it.returned })
@@ -134,4 +143,11 @@ private suspend fun <T> File.withSetup(
         throw cancelled
     } catch (_: RuntimeException) {
         failure(FullState.Unreadable)
+    }
+
+private suspend fun PrivilegedShell.readTypes(): List<String>? =
+    try {
+        accountTypes()
+    } catch (_: Unreadable) {
+        null
     }
