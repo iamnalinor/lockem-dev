@@ -30,6 +30,17 @@ class VolumeRecoveryTest : LogOwner {
     private val rig by lazy { FileRig(files) }
 
     @Test
+    fun aReleaseAtThreeSecondsStillCountsIfDeliveryBeatsTheTimer() {
+        val window = BootWindow(0)
+        window.key(down(5_000))
+        window.key(down(8_000).copy(down = false))
+        assertTrue(window.due(8_001))
+        val boundary = BootWindow(0)
+        boundary.key(down(6_000))
+        assertFalse(boundary.due(9_000))
+    }
+
+    @Test
     fun fullReturnsImmediatelyWithoutAdbAndBuzzesBeforeShowingAnything() =
         runBlocking {
             rig.hasAccess = false
