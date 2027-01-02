@@ -176,14 +176,27 @@ static double uptime(void) {
   return t.tv_sec + t.tv_nsec / 1e9;
 }
 
-// Detached heartbeat daemon.
-static int beat(const char *port) {
+// Detached heartbeat daemon. late: the child is slow to detach and the parent does not wait for it.
+// ready: equally slow, but the parent reports only once the child has detached.
+static int beat(const char *port, const char *mode) {
+  int ready[2];
+  if (pipe(ready)) return 1;
   int s = make("tcp", port, 1);
   if (s < 0) { say("beat listen", 0); return 1; }
   pid_t p = fork();
-  if (p) { printf("beat pid=%d\n", p); return 0; }
+  if (p) {
+    char b;
+    close(ready[1]);
+    if (!strcmp(mode, "ready")) printf("detached=%zd ", read(ready[0], &b, 1));
+    printf("beat pid=%d\n", p);
+    return 0;
+  }
+  if (*mode) usleep(200000);
   setsid();
   signal(SIGHUP, SIG_IGN);
+  write(ready[1], "", 1);
+  close(ready[0]);
+  close(ready[1]);
   signal(SIGPIPE, SIG_IGN);
   int null = open("/dev/null", O_RDWR);
   for (int i = 0; i < 3; i++) dup2(null, i);
@@ -276,7 +289,8 @@ int main(int c, char **v) {
   if (c == 4 && !strcmp(v[1], "dial")) return dial(v[2], v[3]);
   if (c == 4 && !strcmp(v[1], "handoff")) return handoff(v[2], v[3]);
   if (c >= 3 && !strcmp(v[1], "peek")) return peek(atoi(v[2]));
-  if (c == 3 && !strcmp(v[1], "beat")) return beat(v[2]);
+  if (c == 3 && !strcmp(v[1], "beat")) return beat(v[2], "");
+  if (c == 4 && !strcmp(v[1], "beat")) return beat(v[2], v[3]);
   if (c == 2 && !strcmp(v[1], "keysrc")) return keysrc();
   if (c == 4 && !strcmp(v[1], "grab")) return grab(v[2], atoi(v[3]));
   return 2;

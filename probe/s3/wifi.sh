@@ -29,12 +29,12 @@ W=60 op app adb,connect
 title 'pairing dialog'
 pairing(){
   s am force-stop com.android.settings
-  s am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless >/dev/null
+  s am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless | grep -E 'Status|Activity|Error'
   local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     if tap 'Wireless debugging'; then break; fi
     s input swipe 160 500 160 200 300
   done
-  await 15 tap 'Pair device with pairing code' || { dump; ui text; return 1; }
+  await 15 tap 'Pair device with pairing code' || { dump; ui text; s dumpsys window | grep mCurrentFocus; s logcat -d -b crash | tail -25; return 1; }
   await 15 code || { ui text; return 1; }
 }
 code(){ dump; read -r CODE ADDR <<<"$(ui pair)" || true; [[ $CODE =~ ^[0-9]{6}$ ]]; }
@@ -57,6 +57,9 @@ P=$(s pidof liblabd.so | tr -d '\r'); s cat "/proc/$P/cgroup" || true
 title 'start and disconnect at once'
 s kill -9 "$P"; W=50 op app adb,burst; notes
 
+title 'hangup race between the daemon and its launching shell'
+W=90 op app adb,race
+
 title 'which switches kill it'
 W=70 op app adb,usb0; switches
 W=70 op app adb,wifi0; switches
@@ -64,16 +67,11 @@ W=50 op app adb,dev0
 title 'Wi-Fi lost, USB debugging on'
 ( sleep 4; s svc wifi disable ) & W=40 op app adb,state,20; switches
 s svc wifi enable; await 40 connected; await 5 tls || true; switches
-echo '-- after the network is back'; W=30 op app adb,state,10
-s settings put global adb_wifi_enabled 1; await 5 tls || true; switches
+echo '-- after the network is back, nothing touched'; W=30 op app adb,state,8; W=40 op app adb,connect; op app adb,close
+s settings put global adb_wifi_enabled 1; echo '-- after switching it on again'; W=40 op app adb,connect; op app adb,close; switches
 title 'control: both switches off'
 W=70 op app adb,both0; timeout 60 adb wait-for-device; switches
-s settings put global adb_wifi_enabled 1; await 5 tls || true
-title 'Wi-Fi lost while USB debugging is off'
-( sleep 9; timeout 20 adb shell svc wifi disable </dev/null || echo 'rig lost its own adb' ) & 
-W=90 op app adb,loss; timeout 60 adb wait-for-device; switches
-lab | tail -45 | grep -E 'usb0|usb back|put' | sed 's/^/  (log) /'
-echo '-- framework log'; s logcat -d -s AdbService:D AdbDebuggingManager:D | grep -iE 'setAdbEnabled|wifi|disconnect|network' | tail -40
+echo '-- framework log'; s logcat -d -s AdbService:D AdbDebuggingManager:D | grep -iE 'setAdbEnabled|wifi|disconnect|network' | grep -v 'socket disconnected' | tail -40
 
 if [[ $image == default ]]; then
   echo '-- what stopped adbd, kernel log'

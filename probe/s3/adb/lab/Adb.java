@@ -135,6 +135,22 @@ public class Adb extends AbsAdbConnectionManager {
     bye();
     log("burst "+r+" start+disconnect ms="+(System.nanoTime()-t)/1000000);
     watch("burst",10);break;}
+   case "race":{
+    if(!connect())break;
+    String lib=ctx.getApplicationInfo().nativeLibraryDir+"/liblabd.so";
+    log("terminal: "+sh("tty; ps -o PID,PPID,SID,TTY,ARGS -p $$"));
+    for(String m:new String[]{"","late","ready"}){
+     int alive=0;
+     for(int i=0;i<10;i++){
+      int port=47100+i+(m.equals("late")?10:m.equals("ready")?20:0);
+      String r=sh(lib+" beat "+port+" "+m);
+      Thread.sleep(600);
+      try(Socket s=new Socket()){s.connect(new InetSocketAddress("127.0.0.1",port),1000);if(s.getInputStream().read()>0)alive++;}catch(IOException e){}
+      if(i==0)log("race first: "+r);
+     }
+     log("race mode="+(m.isEmpty()?"plain":m)+" alive="+alive+"/10");
+    }
+    bye();break;}
    case "state":watch("state",Integer.parseInt(a[2]));break;
    case "usb0":
     daemon();bye();
