@@ -71,6 +71,7 @@ class RecoveryTest : LogOwner {
                 assertTrue(engine.dismissReport(LockReport.Interrupted))
                 rig.restart()
                 assertNull(engine.status.value.unread)
+                engine.adopt(greeting)
             }
         }
 

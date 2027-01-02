@@ -69,6 +69,7 @@ class FileRig(
                     )
                 }
             check(result == SettingsUpdate.SAVED)
+            engine.adopt(DaemonFindings(initialMode, emptySet(), null))
         }
     }
 

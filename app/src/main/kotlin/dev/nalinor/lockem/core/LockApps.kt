@@ -57,9 +57,15 @@ private fun PersistentLockEngine.lockDenial(reason: LockReason): Refusal? =
         now.paused && now.trial == null -> Refusal.PAUSED
         pending.isNotEmpty() || !allows(reason) -> Refusal.NOT_NOW
         record.future || (disk.unsaved && !disk.save(record)) -> Refusal.NOT_SAVED
-        !hasAccess(settings.mode) || now.heldByMode.keys.any { it != settings.mode } -> Refusal.NO_ACCESS
+        !lockAccess() -> Refusal.NO_ACCESS
         else -> null
     }
+
+private fun PersistentLockEngine.lockAccess(): Boolean {
+    val mode = settings.mode
+    val checked = mode == Mode.FULL || ready?.session == reconciledSession
+    return checked && hasAccess(mode) && now.heldByMode.keys.all { it == mode }
+}
 
 private fun PersistentLockEngine.allows(reason: LockReason): Boolean =
     when {

@@ -11,13 +11,14 @@ import dev.nalinor.lockem.daemon.TriggerCause
 /** Called once per verified Ready.session, before listening for requests. */
 suspend fun PersistentLockEngine.connected(session: DaemonConnection.Ready): LockReport =
     disk.operation(LockReport.Pending(false)) {
-        if (ready?.session != session.session) return@operation LockReport.Refused(Refusal.STALE)
+        if (ready?.session != session.session || ready?.mode != session.mode) {
+            return@operation LockReport.Refused(Refusal.STALE)
+        }
         val alone =
             session.alone?.let {
                 AloneUnlock(it.cause.reason(), Request(it.id, null) { daemon.acknowledge(it.id) })
             }
         val report = accept(DaemonFindings(session.mode, session.held, alone))
-        reconciledSession = session.session
         syncReturn(session)
         report
     }

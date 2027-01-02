@@ -326,6 +326,8 @@ abstract class LockEngineContract {
             engine.adopt(DaemonFindings(Mode.LIGHT, emptySet(), alone = null))
             assertFalse(status.damaged)
             rig.restart()
+            assertFalse(status.damaged)
+            start()
             assertEquals(LockReport.Completed, engine.lock(LockReason.COMBO))
         }
 
@@ -547,6 +549,7 @@ abstract class LockEngineContract {
             rig.apps = setOf(A, B)
             rig.hidden += A
             rig.restart(LockStatus(strays = setOf(A)))
+            start()
             assertEquals(LockReport.Refused(Refusal.NOT_NOW), engine.unlock(UnlockReason.COMBO))
             engine.lock(LockReason.BUTTON)
             assertEquals(setOf(B), status.held)
@@ -786,9 +789,11 @@ abstract class LockEngineContract {
         runBlocking<Unit> {
             rig.apps = setOf(B)
             val debts = (1..1000).map { "old.app$it" }.toSet()
+            rig.hidden += debts
             rig.restart(LockStatus(state = LockState.LOCKED, heldByMode = mapOf(Mode.LIGHT to debts)))
+            start()
             assertEquals(LockReport.Refused(Refusal.TOO_MANY), engine.lock(LockReason.COMBO))
-            assertTrue(rig.hidden.isEmpty())
+            assertEquals(debts, rig.hidden)
             assertEquals(debts, status.held)
         }
 

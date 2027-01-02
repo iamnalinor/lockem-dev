@@ -33,6 +33,8 @@ internal suspend fun PersistentLockEngine.scanOwner(): OwnerScan {
 }
 
 internal suspend fun PersistentLockEngine.accept(findings: DaemonFindings): LockReport {
+    val session = ready
+    if (session?.mode == findings.mode) reconciledSession = session.session
     checkInterruption()
     merge(findings.mode, findings.held)
     val alone = findings.alone
