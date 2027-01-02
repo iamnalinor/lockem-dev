@@ -19,6 +19,7 @@ import dev.nalinor.lockem.gallery.GalleryPage
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
 
@@ -56,7 +57,7 @@ fun setAnimatorScale(scale: Float) {
 /** Runs [test] while [page] is open. */
 fun <T> onGallery(
     page: GalleryPage,
-    test: () -> T,
+    test: (ActivityController<GalleryActivity>) -> T,
 ): T {
     // Otherwise Robolectric draws the next frame as soon as it is asked for. Animations would end
     // before the test sees them, and the spinner would never let it go on.
@@ -67,7 +68,7 @@ fun <T> onGallery(
     // The window is there only after its first frame, and without a window there is no focus.
     nextFrame()
     return try {
-        gallery.windowFocusChanged(true).use { test() }
+        gallery.windowFocusChanged(true).use { test(it) }
     } finally {
         // Compose has one frame loop for all tests in the process. If Robolectric threw away a frame
         // that it still waits for, every test after this one would see a screen that never changes.

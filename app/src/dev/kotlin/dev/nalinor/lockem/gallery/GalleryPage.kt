@@ -4,10 +4,14 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import dev.nalinor.lockem.R
 
-/** [mockup] is the picture in `context/design/screens` that the page repeats, if there is one. */
+/**
+ * [mockup] is the picture in `context/design/screens` that the page repeats, if there is one.
+ * A page that is not [listed] opens from the home page instead of the list.
+ */
 enum class GalleryPage(
     @get:StringRes val title: Int,
     val mockup: String? = null,
+    val listed: Boolean = true,
 ) {
     Index(R.string.gallery),
     Texts(R.string.gallery_texts),
@@ -24,6 +28,9 @@ enum class GalleryPage(
     Recovery(R.string.gallery_recovery, "39-HelpFirst"),
     Sheet(R.string.gallery_sheet, "40-NoRoot"),
     Home(R.string.gallery_home, "46-Home"),
+    HomeLocked(R.string.gallery_home_locked_title, "63-HomeLocked", listed = false),
+    HomeNoAdb(R.string.gallery_home_no_adb_title, "51-HomeNoAdb", listed = false),
+    Recording(R.string.gallery_recording, listed = false),
     Settings(R.string.gallery_settings, "54-Prefs"),
     Diagnostics(R.string.gallery_diagnostics, "59-DiagBad"),
     Reset(R.string.gallery_reset, "60-Reset"),
@@ -54,6 +61,9 @@ internal fun GalleryScreen(
         GalleryPage.Recovery -> RecoveryPage(onBack)
         GalleryPage.Sheet -> SheetPage(onBack)
         GalleryPage.Home -> HomePage(onOpen)
+        GalleryPage.HomeLocked -> HomeLockedPage(onOpen)
+        GalleryPage.HomeNoAdb -> HomeNoAdbPage(onOpen)
+        GalleryPage.Recording -> RecordingPage(onBack)
         GalleryPage.Settings -> SettingsPage(onOpen, onBack)
         GalleryPage.Diagnostics -> DiagnosticsPage(onBack)
         GalleryPage.Reset -> ResetPage(onBack)

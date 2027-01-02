@@ -76,11 +76,18 @@ data class ComboBlock(
         this(listOf(key), hold, inside)
 }
 
-/** The presses of a combo in order. Without presses it is an empty place for the first one. */
+/** How many empty places follow [blocks], so that the person sees how many presses are missing. */
+internal fun emptyPlaces(
+    blocks: List<ComboBlock>,
+    minimumPresses: Int,
+): Int = if (blocks.isEmpty()) 1 else 0
+
+/** The presses of a combo in order, and an empty place for each one missing up to [minimumPresses]. */
 @Composable
 fun ComboBlocks(
     blocks: List<ComboBlock>,
     modifier: Modifier = Modifier,
+    minimumPresses: Int = 1,
 ) {
     val spoken = LocalResources.current.spokenCombo(blocks)
     FlowRow(
@@ -88,12 +95,12 @@ fun ComboBlocks(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (blocks.isEmpty()) EmptyPlace()
         blocks.forEach { block ->
             Appearing {
                 if (block.inside.isEmpty()) SingleBlock(block) else HoldWithPresses(block)
             }
         }
+        repeat(emptyPlaces(blocks, minimumPresses)) { EmptyPlace() }
     }
 }
 

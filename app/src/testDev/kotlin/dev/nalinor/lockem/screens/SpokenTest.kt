@@ -54,6 +54,39 @@ class SpokenTest {
         }
     }
 
+    /** TalkBack and a finger get the same area: the whole row with the name of the app. */
+    @Test
+    fun anActionRowIsOneBigButton() {
+        setAnimatorScale(0f)
+        Look.Dark.apply()
+        onGallery(GalleryPage.SignBack) {
+            passSecond()
+            val names = spokenNodes().filter { SemanticsActions.OnClick in it.config }.map { it.spokenText() }
+            assertTrue("no row among $names", "Telegram Open" in names)
+            assertTrue("a finished row can be pressed: $names", names.none { "Google" in it })
+            val row = spokenNodes().single { it.spokenText() == "Telegram Open" }
+            val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
+            assertTrue("the row is ${row.size.height / density} dp high", row.size.height >= 48 * density)
+        }
+    }
+
+    @Test
+    fun anAppTileSaysWhatHappenedToTheApp() {
+        setAnimatorScale(0f)
+        Look.Dark.apply(whole = true)
+        onGallery(GalleryPage.Panels) {
+            passSecond()
+            val states =
+                spokenNodes().associate {
+                    it.spokenText() to it.config.getOrNull(SemanticsProperties.StateDescription)
+                }
+            assertEquals("Hidden", states["Maps"])
+            assertEquals("Chosen", states["Google Photos"])
+            assertTrue("Gmail" in states)
+            assertEquals(null, states["Gmail"])
+        }
+    }
+
     @Test
     fun pressesAreReadInOrder() {
         val hold = ComboBlock(ComboKey.VolumeDown, hold = true)

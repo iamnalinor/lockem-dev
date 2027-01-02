@@ -74,6 +74,12 @@
     <string name="gallery_combo_row_long">The longest one</string>
     <string name="gallery_combo_row_empty">Nothing yet</string>
     <string name="gallery_combo_row_covered">Covered</string>
+    <string name="gallery_recording">Recording a combo</string>
+    <string name="gallery_recording_error">Incorrect. Try again.</string>
+    <string name="gallery_recording_0">Nothing yet</string>
+    <string name="gallery_recording_1">One press</string>
+    <string name="gallery_recording_2">Two buttons together</string>
+    <string name="gallery_recording_3">Two presses inside a hold</string>
     <string name="gallery_panels_icons">Round icons</string>
     <string name="gallery_panels_tiles">App tiles</string>
     <string name="gallery_panels_option">An option with a command</string>
@@ -135,6 +141,11 @@
     <string name="gallery_sheet_other">Choose another mode</string>
     <string name="gallery_home_title">Apps are unlocked</string>
     <string name="gallery_home_text">The button hides 4 apps. The combo hides Lockem too.</string>
+    <string name="gallery_home_locked_title">Apps are locked</string>
+    <string name="gallery_home_locked_text">To hide Lockem, use the lock combo.</string>
+    <string name="gallery_home_no_adb_title">ADB is off</string>
+    <string name="gallery_home_no_adb_text">Combos work only while the screen is on, without Power.</string>
+    <string name="gallery_home_no_adb_connect">Connect ADB</string>
     <string name="gallery_home_settings">Settings</string>
     <string name="gallery_home_combos">Combos</string>
     <string name="gallery_home_lock">Lock</string>

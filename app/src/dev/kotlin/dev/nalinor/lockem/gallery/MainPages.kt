@@ -1,5 +1,6 @@
 package dev.nalinor.lockem.gallery
 
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -18,6 +19,7 @@ import dev.nalinor.lockem.ui.components.ButtonKind
 import dev.nalinor.lockem.ui.components.ChoiceRow
 import dev.nalinor.lockem.ui.components.ComboRow
 import dev.nalinor.lockem.ui.components.EditButton
+import dev.nalinor.lockem.ui.components.HeaderTone
 import dev.nalinor.lockem.ui.components.IconButton
 import dev.nalinor.lockem.ui.components.KeyValueRow
 import dev.nalinor.lockem.ui.components.LockemButton
@@ -32,8 +34,74 @@ import dev.nalinor.lockem.ui.components.hangOut
 
 private val LockedApps = listOf(SampleApp.Photos, SampleApp.Signal, SampleApp.Telegram, SampleApp.Tinder)
 
+/** The main button of each home page opens the next state of the home screen. */
 @Composable
 internal fun HomePage(onOpen: (GalleryPage) -> Unit) {
+    HomeScreen(
+        header = {
+            ScreenHeader(
+                stringResource(R.string.gallery_home_title),
+                supporting = stringResource(R.string.gallery_home_text),
+            )
+        },
+        onOpen = onOpen,
+    ) {
+        LockemButton(
+            stringResource(R.string.gallery_home_lock),
+            onClick = { onOpen(GalleryPage.HomeLocked) },
+            icon = LockemIcons.Lock,
+        )
+    }
+}
+
+@Composable
+internal fun HomeLockedPage(onOpen: (GalleryPage) -> Unit) {
+    HomeScreen(
+        header = {
+            ScreenHeader(
+                stringResource(R.string.gallery_home_locked_title),
+                tone = HeaderTone.Locked,
+                supporting = stringResource(R.string.gallery_home_locked_text),
+            )
+        },
+        onOpen = onOpen,
+    ) {
+        LockemButton(
+            stringResource(R.string.gallery_home_unlock),
+            onClick = { onOpen(GalleryPage.HomeNoAdb) },
+            icon = LockemIcons.Unlock,
+        )
+    }
+}
+
+@Composable
+internal fun HomeNoAdbPage(onOpen: (GalleryPage) -> Unit) {
+    HomeScreen(
+        header = {
+            ScreenHeader(
+                stringResource(R.string.gallery_home_no_adb_title),
+                tone = HeaderTone.Problem,
+                supporting = stringResource(R.string.gallery_home_no_adb_text),
+            )
+        },
+        onOpen = onOpen,
+    ) {
+        LockemButton(stringResource(R.string.gallery_home_no_adb_connect), onClick = { onOpen(GalleryPage.Home) })
+        LockemButton(
+            stringResource(R.string.gallery_home_lock),
+            onClick = { onOpen(GalleryPage.HomeLocked) },
+            kind = ButtonKind.Secondary,
+            icon = LockemIcons.Lock,
+        )
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    header: @Composable () -> Unit,
+    onOpen: (GalleryPage) -> Unit,
+    footer: @Composable ColumnScope.() -> Unit,
+) {
     LockemScreen(
         topBar = {
             BrandBar {
@@ -45,18 +113,16 @@ internal fun HomePage(onOpen: (GalleryPage) -> Unit) {
                 )
             }
         },
-        header = {
-            ScreenHeader(
-                stringResource(R.string.gallery_home_title),
-                supporting = stringResource(R.string.gallery_home_text),
-            )
-        },
-        footer = { LockemButton(stringResource(R.string.gallery_home_lock), onClick = {}, icon = LockemIcons.Lock) },
+        header = header,
+        footer = footer,
     ) {
         block { SectionLabel(stringResource(R.string.gallery_home_combos)) }
         block {
             ComboRow(stringResource(R.string.gallery_home_lock), LockCombo) {
-                EditButton(stringResource(R.string.gallery_home_change_lock), onClick = {})
+                EditButton(
+                    stringResource(R.string.gallery_home_change_lock),
+                    onClick = { onOpen(GalleryPage.Recording) },
+                )
             }
         }
         block { UnlockComboRow() }

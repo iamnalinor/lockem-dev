@@ -231,13 +231,29 @@ fun BrandBar(
     }
 }
 
-/** What the screen is about. [note] is a second paragraph that must not be missed. */
+/** What the title says about the state of Lockem. A title cannot have any other colour. */
+enum class HeaderTone {
+    Default,
+
+    /** Amber: locking is paused, or Lockem cannot work as it should. */
+    Problem,
+
+    /** Red: apps are locked while Lockem can be seen. No other screen may use it. */
+    Locked,
+}
+
+/**
+ * What the screen is about. [note] is a second paragraph that must not be missed.
+ * [supportingProblem] makes [supporting] an error, such as a wrong combo.
+ */
 @Composable
 fun ScreenHeader(
     title: String,
     modifier: Modifier = Modifier,
     titleApp: TitleApp? = null,
+    tone: HeaderTone = HeaderTone.Default,
     supporting: String? = null,
+    supportingProblem: Boolean = false,
     note: String? = null,
     icon: (@Composable () -> Unit)? = null,
 ) {

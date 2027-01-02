@@ -36,6 +36,7 @@ import dev.nalinor.lockem.ui.components.CheckboxRow
 import dev.nalinor.lockem.ui.components.ChoiceRow
 import dev.nalinor.lockem.ui.components.CodeBlock
 import dev.nalinor.lockem.ui.components.ComboBlock
+import dev.nalinor.lockem.ui.components.ComboBlocks
 import dev.nalinor.lockem.ui.components.ComboKey
 import dev.nalinor.lockem.ui.components.ComboRow
 import dev.nalinor.lockem.ui.components.Icon
@@ -82,7 +83,8 @@ internal fun IndexPage(
     onOpen: (GalleryPage) -> Unit,
     onBack: () -> Unit,
 ) {
-    val (screens, components) = GalleryPage.entries.minus(GalleryPage.Index).partition { it.mockup != null }
+    val listed = GalleryPage.entries.filter { it.listed && it != GalleryPage.Index }
+    val (screens, components) = listed.partition { it.mockup != null }
     LockemScreen(
         topBar = { BackBar(onBack) },
         header = {
@@ -327,6 +329,35 @@ internal fun CombosPage(onBack: () -> Unit) {
         )
     ComponentPage(GalleryPage.Combos, onBack) {
         blocks(samples) { (title, combo) -> ComboRow(stringResource(title), combo) }
+    }
+}
+
+/** Combos that still need presses, under the text of an error. */
+@Composable
+internal fun RecordingPage(onBack: () -> Unit) {
+    val samples =
+        listOf(
+            R.string.gallery_recording_0 to emptyList(),
+            R.string.gallery_recording_1 to ClickCombo.take(1),
+            R.string.gallery_recording_2 to TogetherCombo.take(1),
+            R.string.gallery_recording_3 to NestedCombo.take(1),
+        )
+    LockemScreen(
+        topBar = { BackBar(onBack) },
+        header = {
+            ScreenHeader(
+                stringResource(R.string.gallery_recording),
+                supporting = stringResource(R.string.gallery_recording_error),
+                supportingProblem = true,
+            )
+        },
+    ) {
+        blocks(samples) { (title, combo) ->
+            Column(Modifier.padding(bottom = 8.dp)) {
+                SectionLabel(stringResource(title))
+                ComboBlocks(combo, minimumPresses = 3)
+            }
+        }
     }
 }
 
