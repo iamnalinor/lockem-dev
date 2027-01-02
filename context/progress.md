@@ -8,6 +8,8 @@
 | 2 | Неон | `30ea941..c82fdaa`, слит `8f43855` | [53254798933](https://github.com/iamnalinor/lockem-dev/actions/runs/53254798933) | GLM 5.4 | Код одобрен (0/0/7), ждёт строку в README (Опус 5.5) |
 | 20 | Неон | `5bd9316..575053b` | [53258051099](https://github.com/iamnalinor/lockem-dev/actions/runs/53258051099) | GLM 5.4 | Закрыт (0/0/5) |
 | 5 | Неон | `56419bc..839c336` | [53258630711](https://github.com/iamnalinor/lockem-dev/actions/runs/53258630711) | Астра | Закрыт по решению владельца (0/0/0 после уточнения `decisions.md`) |
+| 8, основа | Опус | `step/8-e2e-base`, `90515a3..e494e02` | [53271677878](https://github.com/iamnalinor/lockem-dev/actions/runs/53271677878) | Астра | Основа написана, ждёт ревью. Идут 20 прогонов подряд: [53272332319](https://github.com/iamnalinor/lockem-dev/actions/runs/53272332319). Сценариев режимов ещё нет, им нужны шаги 6 и 7 |
+| 6 | Опус | `step/6-daemon`, поверх `step/4-architecture` и `step/8-e2e-base` | | Астра, Неон | В работе |
 
 ## Решения
 
