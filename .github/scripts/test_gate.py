@@ -2,7 +2,7 @@ import unittest
 
 import gate
 
-SELECTION = {"app": True, "daemon": False, "combo": True, "codeql": False}
+SELECTION = {"app": True, "daemon": False, "combo": True, "codeql": False, "e2e_magisk": True}
 
 
 def needs(**results):
@@ -14,6 +14,7 @@ def needs(**results):
         "build": "success",
         "combo": "success",
         "e2e": "success",
+        "e2e-magisk": "success",
         "codeql": "skipped",
     }
     jobs.update({name.replace("_", "-"): result for name, result in results.items()})
@@ -30,6 +31,7 @@ class FailuresTest(unittest.TestCase):
 
     def test_fails_when_a_selected_job_was_skipped(self):
         self.assertEqual(len(gate.failures(needs(e2e="skipped"), SELECTION, checksums=True)), 1)
+        self.assertEqual(len(gate.failures(needs(e2e_magisk="skipped"), SELECTION, checksums=True)), 1)
 
     def test_fails_when_a_job_has_no_rule(self):
         self.assertEqual(len(gate.failures(needs(new_job="success"), SELECTION, checksums=True)), 1)

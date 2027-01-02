@@ -26,10 +26,11 @@ class SelectTest(unittest.TestCase):
         self.assertFalse(chosen["codeql"])
         self.assertEqual(chosen["fuzz_seconds"], 10)
         self.assertEqual(apis(chosen["e2e_matrix"]), ["30", "37.0"])
+        self.assertTrue(chosen["e2e_magisk"])
 
     def test_context_only_change_runs_nothing_heavy(self):
         chosen = select(["context/plan.md", "context/design/motion/a.webp"])
-        for name in ("app", "daemon", "combo", "codeql"):
+        for name in ("app", "daemon", "combo", "codeql", "e2e_magisk"):
             self.assertFalse(chosen[name], name)
 
     def test_full_ci_label_runs_everything(self):
@@ -81,6 +82,7 @@ class SelectTest(unittest.TestCase):
 
     def test_daemon_test_change_runs_daemon_and_combo_only(self):
         chosen = select(["daemon/tests/test_pattern.c"])
+        self.assertFalse(chosen["e2e_magisk"])
         self.assertTrue(chosen["daemon"])
         self.assertTrue(chosen["combo"])
         self.assertFalse(chosen["app"])

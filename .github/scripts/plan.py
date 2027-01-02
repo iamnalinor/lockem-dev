@@ -52,6 +52,7 @@ def select(event, files, labels, since_green, full_dispatch):
         "codeql": codeql,
         "fuzz_seconds": 60 if e2e_full else 10,
         "e2e_matrix": _e2e_images(e2e_full),
+        "e2e_magisk": app,  # one emulator with Magisk, whenever the others run
     }
 
 

@@ -52,11 +52,11 @@ class Result(unittest.TextTestResult):
             self._save(subtest)
 
 
-def run_once(folder, pattern):
+def run_once(folder, suite_name, pattern):
     Result.folder = folder
     loader = unittest.TestLoader()
     loader.testNamePatterns = [f"*{pattern}*"] if pattern else None
-    suite = loader.discover(str(ROOT / "tests"), top_level_dir=str(ROOT))
+    suite = loader.discover(str(ROOT / suite_name), top_level_dir=str(ROOT))
     result = unittest.TextTestRunner(verbosity=2, resultclass=Result, durations=5).run(suite)
     # A run that checked nothing, or not everything, is not green.
     return result.wasSuccessful() and result.testsRun > 0 and not result.skipped
@@ -68,6 +68,7 @@ def main():
     parser.add_argument("--tools", type=Path, required=True, help="folder with the test apps and the keys program")
     parser.add_argument("--lockem", nargs=2, metavar=("APK", "PACKAGE"), required=True)
     parser.add_argument("--repeat", type=int, default=1, help="run everything this many times, stop at a failure")
+    parser.add_argument("--suite", default="tests", help="folder with the tests, for example tests_magisk")
     parser.add_argument("--only", default="", help="part of a test name")
     options = parser.parse_args()
 
@@ -89,7 +90,7 @@ def main():
             device.uninstall(left_over)
     for number in range(1, options.repeat + 1):
         print(f"=== API {device.api}, run {number} of {options.repeat}", flush=True)
-        if not run_once(out / f"run-{number:02}", options.only):
+        if not run_once(out / f"run-{number:02}", options.suite, options.only):
             print(f"::error::API {device.api}: run {number} of {options.repeat} failed")
             return 1
     print(f"PASS: API {device.api}, {options.repeat} run(s) in a row")

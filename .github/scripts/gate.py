@@ -14,6 +14,7 @@ JOBS = {
     "build": "app",
     "combo": "combo",
     "e2e": "app",
+    "e2e-magisk": "e2e_magisk",
     "codeql": "codeql",
 }
 
