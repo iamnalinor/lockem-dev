@@ -13,20 +13,20 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class HeaderToneTest {
     @Test
-    fun theUsualHomeScreenHasNeither() = assertColors(GalleryPage.Home)
+    fun theUsualHomeScreenHasNeither() = assertColors(GalleryPage.Home, emptyList())
 
     @Test
-    fun lockedAppsMakeTheTitleRed() = assertColors(GalleryPage.HomeLocked, DarkColors.red)
+    fun lockedAppsMakeTheTitleRed() = assertColors(GalleryPage.HomeLocked, listOf(DarkColors.red))
 
     @Test
-    fun aProblemMakesTheTitleAmber() = assertColors(GalleryPage.HomeNoAdb, DarkColors.amber)
+    fun aProblemMakesTheTitleAmber() = assertColors(GalleryPage.HomeNoAdb, listOf(DarkColors.amber))
 
     @Test
-    fun aComboErrorIsAmber() = assertColors(GalleryPage.Recording, DarkColors.amber)
+    fun aComboErrorIsAmber() = assertColors(GalleryPage.Recording, listOf(DarkColors.amber))
 
     private fun assertColors(
         page: GalleryPage,
-        vararg expected: Color,
+        expected: List<Color>,
     ) {
         setAnimatorScale(0f)
         Look.Dark.apply()
@@ -36,7 +36,7 @@ class HeaderToneTest {
             val pixels = IntArray(picture.width * picture.height)
             picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
             val found = listOf(DarkColors.red, DarkColors.amber).filter { it.toArgb() in pixels }
-            assertEquals(expected.toList(), found)
+            assertEquals(expected, found)
         }
     }
 }

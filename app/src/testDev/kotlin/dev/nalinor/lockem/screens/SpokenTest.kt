@@ -61,7 +61,10 @@ class SpokenTest {
         Look.Dark.apply()
         onGallery(GalleryPage.SignBack) {
             passSecond()
-            val names = spokenNodes().filter { SemanticsActions.OnClick in it.config }.map { it.spokenText() }
+            val names =
+                spokenNodes()
+                    .filter { SemanticsActions.OnClick in it.config }
+                    .map { it.spokenText() }
             assertTrue("no row among $names", "Telegram Open" in names)
             assertTrue("a finished row can be pressed: $names", names.none { "Google" in it })
             val row = spokenNodes().single { it.spokenText() == "Telegram Open" }
