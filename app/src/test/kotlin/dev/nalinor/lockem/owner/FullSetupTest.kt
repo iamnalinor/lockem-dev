@@ -55,9 +55,6 @@ class FullSetupTest {
                 phone.broken = service
                 assertEquals(FullState.Unreadable, reopen().signOut(phone))
             }
-            phone.broken = "backup"
-            phone.types.clear()
-            assertEquals(FullState.Unreadable, reopen().assign(phone))
             assertTrue(phone.changes.isEmpty())
         }
 
@@ -70,10 +67,12 @@ class FullSetupTest {
             assertEquals(FullState.NotSaved, reopen().signOut(phone))
             assertTrue(phone.changes.isEmpty())
             files.resolve("setup.new").delete()
-            assertEquals(FullState.CanAssign, reopen().signOut(phone))
             files.resolve("original.new").mkdir()
+            assertEquals(FullState.NotSaved, reopen().signOut(phone))
+            assertTrue(phone.changes.isEmpty())
+            phone.types.clear()
             assertEquals(FullState.NotSaved, reopen().assign(phone))
-            assertEquals(listOf("mail"), phone.changes)
+            assertTrue(phone.changes.isEmpty())
             files.resolve("original.new").delete()
             assertEquals(FullState.Ready(false), reopen().assign(phone))
         }
@@ -109,7 +108,7 @@ class FullSetupTest {
             phone.types += listOf("mail", "mail")
             phone.disconnect = "mail"
             assertLost { reopen().signOut(phone) }
-            assertEquals(FullState.OpenSettings, reopen().check(phone))
+            assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
             assertEquals(listOf("mail"), phone.changes)
             assertEquals(listOf(AccountReturn("mail", "app.mail", false)), reopen().accounts(phone))
             phone.types.clear()
@@ -173,11 +172,13 @@ class FullSetupTest {
     fun disabledBackupStaysDisabledAndUnrelatedSetupFieldsSurvive() =
         runBlocking<Unit> {
             StateFile(files, "setup").write("""{"version":1,"screen":"intro"}""")
-            phone.backup = false
+            phone.userBackup = false
             assertEquals(FullState.Ready(false), reopen().assign(phone))
             assertEquals(FullState.Ready(false), reopen().onOpen())
             assertTrue(files.resolve("setup").readText().contains("intro"))
-            assertEquals(listOf("owner"), phone.changes)
+            assertEquals(listOf("owner", "restore"), phone.changes)
+            assertTrue(phone.backup)
+            assertFalse(phone.userBackup)
             assertEquals(mapOf("backup" to OriginalValue("false")), FileOriginalValues(files).saved(RestoreAt.RESET))
             phone.owner = false
             assertNull(reopen().onOpen())
@@ -192,10 +193,11 @@ class FullSetupTest {
                 assertLost { reopen().signOut(phone) }
                 assertTrue(phone.changes.isEmpty())
             }
+            phone.disconnect = "backup"
+            assertLost { reopen().signOut(phone) }
+            assertTrue(phone.changes.isEmpty())
             phone.disconnect = "chat"
             assertLost { reopen().signOut(phone) }
-            phone.disconnect = "backup"
-            assertLost { reopen().assign(phone) }
             assertEquals(listOf("chat"), phone.changes)
             phone.disconnect = null
             assertEquals(FullState.CanAssign, reopen().check(phone))
@@ -251,6 +253,135 @@ class FullSetupTest {
             assertEquals(listOf("owner", "restore", "owner", "restore"), phone.changes)
         }
 
+    @Test
+    fun originalPrecedesRemovalAndSurvivesSignOutChangingTheSetting() =
+        runBlocking<Unit> {
+            phone.types += "chat"
+            phone.afterRemoval = { phone.userBackup = false }
+            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertEquals(mapOf("backup" to OriginalValue("true")), FileOriginalValues(files).saved(RestoreAt.RESET))
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+            assertEquals(mapOf("backup" to OriginalValue("true")), FileOriginalValues(files).saved(RestoreAt.RESET))
+            assertFalse(phone.userBackup)
+        }
+
+    @Test
+    fun unavailableBackupIsRecordedAsUnknownButDoesNotBlockFull() =
+        runBlocking<Unit> {
+            phone.broken = "backup"
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+            assertTrue(phone.backup)
+            assertEquals(mapOf("backup" to OriginalValue(null)), FileOriginalValues(files).saved(RestoreAt.RESET))
+        }
+
+    @Test
+    fun damagedOriginalIsNotReportedAsLowSpace() =
+        runBlocking<Unit> {
+            files.resolve("original").writeText("broken")
+            files.resolve("original.old").writeText("broken")
+            assertEquals(FullState.Unreadable, reopen().assign(phone))
+            phone.types += "mail"
+            assertEquals(FullState.Unreadable, reopen().signOut(phone))
+            assertTrue(phone.changes.isEmpty())
+        }
+
+    @Test
+    fun previouslyRestoredOwnerRechecksPolicyEvenWithNoWritableSetup() =
+        runBlocking<Unit> {
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+            phone.backup = false
+            files.resolve("setup.new").mkdir()
+            assertEquals(FullState.Ready(false), reopen().onOpen())
+            assertTrue(phone.backup)
+        }
+
+    @Test
+    fun ownerDoesNotNeedSetupWritesToLiftBackupBan() =
+        runBlocking<Unit> {
+            phone.owner = true
+            phone.backup = false
+            files.resolve("setup.new").mkdir()
+            assertEquals(FullState.Ready(false), reopen().onOpen())
+            assertTrue(phone.backup)
+        }
+
+    @Test
+    fun damagedSetupDoesNotTrapEnrollmentOrAnExistingOwner() =
+        runBlocking<Unit> {
+            corruptSetup()
+            assertEquals(FullState.CanAssign, reopen().check(phone))
+            assertTrue(files.resolve("setup").readText().contains("accountsLost"))
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+            corruptSetup()
+            phone.backup = false
+            assertEquals(FullState.Ready(false), reopen().onOpen())
+            assertTrue(phone.backup)
+        }
+
+    private fun corruptSetup() {
+        files.resolve("setup").writeText("broken")
+        files.resolve("setup.old").writeText("broken")
+    }
+
+    @Test
+    fun disconnectionBeforeFirstRemovalDoesNotImplyRefusal() =
+        runBlocking<Unit> {
+            phone.types += "chat"
+            phone.disconnect = "beforeRemoval"
+            assertLost { reopen().signOut(phone) }
+            assertTrue(phone.changes.isEmpty())
+            phone.disconnect = null
+            assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
+            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+        }
+
+    @Test
+    fun refusalExpiresWhenThatTypeDisappearsEvenIfOthersRemain() =
+        runBlocking<Unit> {
+            phone.types += listOf("chat", "mail")
+            phone.refuse = "chat"
+            assertEquals(FullState.OpenSettings, reopen().signOut(phone))
+            phone.types.remove("chat")
+            reopen().accounts(phone)
+            phone.types += "chat"
+            assertEquals(FullState.ConfirmSignOut, reopen().check(phone))
+            phone.refuse = null
+            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+        }
+
+    @Test
+    fun simultaneousRemovalsAreNotARefusalAndNewTypesNeedConsent() =
+        runBlocking<Unit> {
+            phone.types += listOf("mail", "mail")
+            phone.afterRemoval = {
+                phone.types.clear()
+                phone.types += "new"
+            }
+            assertEquals(FullState.ConfirmSignOut, reopen().signOut(phone))
+            assertEquals(listOf("mail"), phone.changes)
+            assertEquals(listOf("new"), phone.types)
+        }
+
+    @Test
+    fun countWinsOverCommandOutputAndBmgrIgnoresSeparateWarnings() =
+        runBlocking<Unit> {
+            phone.types += "mail"
+            phone.noise = true
+            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertEquals(FullState.Ready(false), reopen().assign(phone))
+            assertEquals(mapOf("backup" to OriginalValue("true")), FileOriginalValues(files).saved(RestoreAt.RESET))
+        }
+
+    @Test
+    fun missingAuthenticatorGoesToAccountSettings() =
+        runBlocking<Unit> {
+            phone.types += "mail"
+            phone.broken = "authenticator"
+            assertEquals(FullState.OpenSettings, reopen().signOut(phone))
+            assertTrue(phone.changes.isEmpty())
+            assertEquals(listOf(AccountReturn("mail", "", true)), reopen().accounts(phone))
+        }
+
     private suspend fun assertLost(block: suspend () -> Unit) {
         try {
             block()
@@ -276,10 +407,13 @@ private class Phone :
     var broken: String? = null
     var disconnect: String? = null
     var stale = false
+    var noise = false
+    var userBackup = true
+    var afterRemoval: () -> Unit = {}
     var onEnable: () -> Unit = {}
     var onOwner: () -> Unit = {}
 
-    override fun authenticators() = types.associateWith { "app.$it" }
+    override fun authenticators() = if (broken == "authenticator") emptyMap() else types.associateWith { "app.$it" }
 
     override fun enableBackup() {
         changes += "restore"
@@ -305,7 +439,8 @@ private class Phone :
     private fun backupStatus(): String =
         when {
             broken == "backup" -> "bad"
-            backup -> "Backup Manager currently enabled"
+            noise -> "warning\nBackup Manager currently enabled\nwarning"
+            userBackup -> "Backup Manager currently enabled"
             else -> "Backup Manager currently disabled"
         }
 
@@ -323,11 +458,13 @@ private class Phone :
             types.joinToString("\n") { "    Account {name=private-name, type=$it}" }
 
     private fun remove(type: String): ShellResult {
+        if (disconnect == "beforeRemoval") throw ShellLost()
         changes += type
         if (refuse == type) return ShellResult(1, "refused")
         if (!stale) check(types.remove(type))
         if (disconnect == type) throw ShellLost()
-        return ShellResult(0, "removed")
+        afterRemoval()
+        return if (noise) ShellResult(1, "warning\nrefused") else ShellResult(0, "removed")
     }
 
     private fun assign(command: List<String>): ShellResult {
