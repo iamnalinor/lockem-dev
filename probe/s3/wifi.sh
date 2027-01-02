@@ -5,6 +5,7 @@ if [[ $image == google_apis && -z $(s getprop ro.adb.secure) ]]; then
   adb root >/dev/null; sleep 2; timeout 60 adb wait-for-device
   adb push ~/.android/adbkey.pub /data/misc/adb/adb_keys | tail -1
   s 'chown system:shell /data/misc/adb/adb_keys; chmod 640 /data/misc/adb/adb_keys; restorecon /data/misc/adb/adb_keys; setprop ro.adb.secure 1'
+  echo "last byte of the host key: $(s 'tail -c 1 /data/misc/adb/adb_keys | od -An -c')"
   adb unroot >/dev/null; sleep 2; timeout 60 adb wait-for-device; s id -u
 fi
 echo "image $image ro.adb.secure=$(s getprop ro.adb.secure)"
@@ -59,6 +60,12 @@ pairing && { echo "second dialog at $ADDR"; bcast "adb,pair,$CODE"; dump; ui tex
 
 title 'connect and run a command'
 W=60 op app adb,connect
+if ! lab | grep 'adb: connect result' | tail -1 | grep -q true; then
+  echo '-- refused after a good pairing: same again with a second key, which the first one leaves on a line of its own'
+  op app adb,newkey; W=40 op app adb,connect
+  pairing && { echo "third dialog at $ADDR"; bcast "adb,pair,$CODE"; }
+  W=60 op app adb,connect
+fi
 echo '-- notification while connected'; notes
 
 title 'start the daemon and disconnect'
@@ -86,6 +93,10 @@ title 'control: both switches off'
 W=70 op app adb,both0; timeout 60 adb wait-for-device; switches
 echo '-- framework log'; s logcat -d -s AdbService:D AdbDebuggingManager:D | grep -iE 'setAdbEnabled|wifi|disconnect|network' | grep -v 'socket disconnected' | tail -40
 
+if [[ $image == google_apis ]]; then
+  echo '-- fields per line of adb_keys; a healthy line has two'; adb root >/dev/null; sleep 2; timeout 60 adb wait-for-device
+  s "awk '{print NR, NF}' /data/misc/adb/adb_keys"
+fi
 if [[ $image == default ]]; then
   echo '-- what stopped adbd, kernel log'
   adb root >/dev/null; sleep 2; timeout 60 adb wait-for-device

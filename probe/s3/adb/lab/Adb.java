@@ -126,6 +126,9 @@ public class Adb extends AbsAdbConnectionManager {
     catch(Exception e){log("pair failed "+e+" cause="+e.getCause());}
     break;}
    case "connect":log("connect result="+connect());if(get().isConnected())log("shell says: "+sh("id; cat /proc/self/attr/current"));break;
+   case "newkey":{
+    bye();for(String f:new String[]{"k","c"})Files.deleteIfExists(ctx.getFilesDir().toPath().resolve(f));
+    one=null;get();log("new key made");break;}
    case "open":daemon();watch("open",3);break;
    case "close":bye();watch("after disconnect",8);break;
    case "burst":{
