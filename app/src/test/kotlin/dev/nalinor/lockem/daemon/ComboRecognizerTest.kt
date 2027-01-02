@@ -137,17 +137,20 @@ class ComboRecognizerTest {
         recognizer: ComboRecognizer,
     ) {
         val parts = args.split(WHITESPACE)
-        val expected =
-            when (parts.size) {
-                2 -> ComboEvent.NONE
-                4 -> {
-                    require(parts[2] == "expect") { "$loc: expected 'expect' keyword" }
-                    ComboEvent.valueOf(parts[3])
-                }
-                else -> error("$loc: invalid down/up syntax: $args")
-            }
+        val expected = parseExpectedEvent(loc, parts)
         val actual = recognizer.feed(parts[0].toLong(), parts[1].toInt(), isDown)
         assertEquals(expected, actual, "$loc: feed(${if (isDown) "down" else "up"} ${parts[0]} ${parts[1]})")
+    }
+
+    private fun parseExpectedEvent(
+        loc: String,
+        parts: List<String>,
+    ): ComboEvent {
+        if (parts.size == 2) {
+            return ComboEvent.NONE
+        }
+        require(parts.size == 4 && parts[2] == "expect") { "$loc: invalid down/up syntax: $parts" }
+        return ComboEvent.valueOf(parts[3])
     }
 
     private fun handleRecorded(

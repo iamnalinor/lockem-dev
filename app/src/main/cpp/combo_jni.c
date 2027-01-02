@@ -57,7 +57,8 @@ static bool unpack_combo(JNIEnv *env, jintArray packed, combo_t *out) {
     }
     bool ok = true;
     for (jsize i = 0; i < count; i++) {
-        if (!unpack_press(&elems[i * JNI_PRESS_STRIDE], &out->presses[i])) {
+        size_t offset = (size_t)i * (size_t)JNI_PRESS_STRIDE;
+        if (!unpack_press(&elems[offset], &out->presses[i])) {
             ok = false;
             break;
         }
