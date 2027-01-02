@@ -312,7 +312,7 @@ class FullSetupTest {
         runBlocking<Unit> {
             corruptSetup()
             assertEquals(FullState.CanAssign, reopen().check(phone))
-            assertTrue(files.resolve("setup").readText().contains("accountsLost"))
+            assertTrue(reopen().accountsLost())
             assertEquals(FullState.Ready(false), reopen().assign(phone))
             corruptSetup()
             phone.backup = false
@@ -410,6 +410,40 @@ class FullSetupTest {
             phone.types += "chat"
             assertEquals(FullState.ConfirmSignOut, setup.signOut(phone))
             assertTrue(phone.changes.isEmpty())
+        }
+
+    @Test
+    fun finishReturnRequiresConfirmationAndADurableRecount() =
+        runBlocking<Unit> {
+            phone.types += "chat"
+            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            assertFalse(reopen().finishReturn())
+            assertEquals(listOf(AccountReturn("chat", "app.chat", false)), reopen().accounts(phone))
+            assertFalse(reopen().finishReturn())
+            phone.types += "chat"
+            assertEquals(listOf(AccountReturn("chat", "app.chat", true)), reopen().accounts(phone))
+            files.resolve("setup.new").mkdir()
+            assertFalse(reopen().finishReturn())
+            files.resolve("setup.new").delete()
+            assertEquals(listOf(AccountReturn("chat", "app.chat", true)), reopen().accounts(phone))
+            assertTrue(reopen().finishReturn())
+            phone.types.clear()
+            assertEquals(emptyList<AccountReturn>(), reopen().accounts(phone))
+        }
+
+    @Test
+    fun unusableFullFieldsRecoverFromOldOrReportLoss() =
+        runBlocking<Unit> {
+            phone.types += "chat"
+            assertEquals(FullState.CanAssign, reopen().signOut(phone))
+            val file = StateFile(files, "setup")
+            assertTrue(file.write("""{"version":1,"full":{"steps":[]}}"""))
+            assertFalse(reopen().accountsLost())
+            assertEquals(listOf(AccountReturn("chat", "app.chat", false)), reopen().accounts(phone))
+            corruptSetup()
+            assertTrue(reopen().accountsLost())
+            assertEquals(FullState.CanAssign, reopen().check(phone))
+            assertTrue(reopen().accountsLost())
         }
 
     private suspend fun assertLost(block: suspend () -> Unit) {

@@ -41,37 +41,40 @@ class FullSetup internal constructor(
         }
 
     /** On every opening, including after a lost dpm reply. Null means we are not the owner. */
-    suspend fun onOpen(): FullState? = operation { if (policy.owner) restore(it) else null }
+    suspend fun onOpen(): FullState? = files.withSetup({ it }) { if (policy.owner) restore(it) else null }
+
+    /** Only the Continue action after a verified return. Skipping leaves the list intact. */
+    suspend fun finishReturn(): Boolean = files.withSetup({ false }) { it.finishReturn() }
+
+    /** The screen can explain why a list is missing even after the setup file was rebuilt. */
+    suspend fun accountsLost(): Boolean = files.withSetup({ false }) { it.accountsLost }
 
     /** Recount on each refresh, including in Light. Null means we could not read the list. */
     suspend fun accounts(shell: PrivilegedShell): List<AccountReturn>? {
-        var rows: List<AccountReturn>? = null
-        operation { setup ->
+        return files.withSetup({ null }) { setup ->
             setup.returning(null)
             val saved = setup.accounts
-            val counts = if (saved.isEmpty()) emptyMap() else shell.accountTypes().groupingBy { it }.eachCount()
+            val types = if (saved.isEmpty()) emptyList() else shell.accountTypes()
+            setup.recount(types)
+            val counts = types.groupingBy { it }.eachCount()
             val result = saved.map { AccountReturn(it.type, it.app, (counts[it.type] ?: 0) >= it.count) }
             setup.returning(result.all { it.returned })
-            rows = result
-            null
+            result
         }
-        return rows
     }
 
     private suspend fun inspect(
         shell: PrivilegedShell,
         next: suspend (SetupFile, FullState, List<String>) -> FullState,
     ): FullState =
-        checkNotNull(
-            operation { setup ->
-                if (policy.owner) return@operation restore(setup)
-                setup.mark(Step.CHECK, false)
-                shell.blockers()?.let { return@operation it }
-                setup.mark(Step.CHECK, true)
-                val types = shell.accountTypes()
-                next(setup, setup.recount(types), types)
-            },
-        )
+        files.withSetup({ it }) { setup ->
+            if (policy.owner) return@withSetup restore(setup)
+            setup.mark(Step.CHECK, false)
+            shell.blockers()?.let { return@withSetup it }
+            setup.mark(Step.CHECK, true)
+            val types = shell.accountTypes()
+            next(setup, setup.recount(types), types)
+        }
 
     private suspend fun withOriginal(
         shell: PrivilegedShell,
@@ -111,21 +114,24 @@ class FullSetup internal constructor(
         if (restored) setup.noteOwner(Step.RESTORE, true)
         return FullState.Ready(!restored)
     }
-
-    // Invalid JSON fields and system service failures must not look like a clean phone.
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun operation(action: suspend (SetupFile) -> FullState?): FullState? =
-        try {
-            files.exclusive { action(SetupFile(files)) }
-        } catch (lost: ShellLost) {
-            throw lost
-        } catch (_: IOException) {
-            FullState.NotSaved
-        } catch (_: Unreadable) {
-            FullState.Unreadable
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: RuntimeException) {
-            FullState.Unreadable
-        }
 }
+
+// Invalid JSON fields and system service failures must not look like a clean phone.
+@Suppress("TooGenericExceptionCaught")
+private suspend fun <T> File.withSetup(
+    failure: (FullState) -> T,
+    action: suspend (SetupFile) -> T,
+): T =
+    try {
+        exclusive { action(SetupFile(this)) }
+    } catch (lost: ShellLost) {
+        throw lost
+    } catch (_: IOException) {
+        failure(FullState.NotSaved)
+    } catch (_: Unreadable) {
+        failure(FullState.Unreadable)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: RuntimeException) {
+        failure(FullState.Unreadable)
+    }

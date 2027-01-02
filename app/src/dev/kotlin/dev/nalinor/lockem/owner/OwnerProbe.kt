@@ -44,6 +44,7 @@ class OwnerProbe : Instrumentation() {
             "assign" -> status(setup.assign(shell))
             "open" -> setup.onOpen().toString()
             "service" -> AndroidOwnerPolicy(targetContext).backup.toString()
+            "finish" -> setup.finishReturn().toString()
             "count" -> requireNotNull(setup.accounts(shell)).size.toString()
             else -> error("Unexpected action")
         }
