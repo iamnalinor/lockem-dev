@@ -114,6 +114,10 @@ class ProblemsTest(unittest.TestCase):
         xml = manifest().replace("<application ", f'<permission android:name="{permission}" /><application ')
         self.assertOneProblem(self.check(xml=xml), "unexpected permission")
 
+    def test_release_must_have_no_instrumentation(self):
+        xml = manifest(application="").replace("</manifest>", "<instrumentation /></manifest>")
+        self.assertOneProblem(self.check(build="release", xml=xml), "instrumentation")
+
     def test_release_must_not_be_test_only(self):
         found = self.check(build="release", xml=manifest(application='android:testOnly="true"'))
         self.assertOneProblem(found, "testOnly")

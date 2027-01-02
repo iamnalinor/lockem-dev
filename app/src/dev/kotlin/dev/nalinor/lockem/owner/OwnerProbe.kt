@@ -41,6 +41,10 @@ class OwnerProbe : Instrumentation() {
             "signOut" -> "${setup.signOut(shell)}/${shell.removal}"
             "accounts" -> account(requireNotNull(setup.accounts(shell)).single())
             "check" -> status(setup.check(shell))
+            "assign" -> status(setup.assign(shell))
+            "open" -> setup.onOpen().toString()
+            "service" -> AndroidOwnerPolicy(targetContext).backup.toString()
+            "count" -> requireNotNull(setup.accounts(shell)).size.toString()
             else -> error("Unexpected action")
         }
     }

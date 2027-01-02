@@ -36,12 +36,12 @@ class FullTest(Scenario):
         self.addCleanup(self.restore_plain)
         self.probe("presence", "VISIBLE")
         self.probe("hide", "Done")
-        eventually(checks.expect_app, self.device, PLAIN, App.HIDDEN)
+        checks.expect_app(self.device, PLAIN, App.HIDDEN)
         eventually(checks.expect_no_process, self.device, PLAIN)
         self.assertFalse(checks.in_launcher(self.device, PLAIN))
         self.probe("presence", "HIDDEN")
         self.probe("show", "Done")
-        eventually(checks.expect_app, self.device, PLAIN, App.VISIBLE)
+        checks.expect_app(self.device, PLAIN, App.VISIBLE)
         self.device.open_app(PLAIN)
         self.probe("show", "Done")
         self.probe("missing", "GONE")
@@ -77,3 +77,47 @@ class FullTest(Scenario):
         self.probe("accounts", f"{ACCOUNT}=false")
         self.command(ACCOUNT, "add-account")
         self.probe("accounts", f"{ACCOUNT}=true")
+
+    def test_return_list_clears_only_after_confirmation(self):
+        self.add_account()
+        self.probe("signOut", "CanAssign/removed")
+        self.probe("accounts", f"{ACCOUNT}=false")
+        self.probe("finish", "false")
+        self.command(ACCOUNT, "add-account")
+        self.probe("accounts", f"{ACCOUNT}=true")
+        self.probe("count", "1")
+        self.probe("finish", "true")
+        self.probe("count", "0")
+
+    def test_owner_assignment_stops_at_remaining_account(self):
+        self.add_account()
+        self.addCleanup(self.remove_owner)
+        self.probe("assign", "ConfirmSignOut")
+        self.assertIsNone(checks.device_owner(self.device))
+        self.assertEqual(["test"], checks.accounts(self.device, ACCOUNT_TYPE))
+
+    def test_assignment_restores_backup_when_enabled(self):
+        self.assign_with_backup(True)
+
+    def test_assignment_unlocks_service_without_enabling_user_backup(self):
+        self.assign_with_backup(False)
+
+    def backup_enabled(self):
+        output = self.device.shell("bmgr", "enabled").strip()
+        self.assertIn(output, ("Backup Manager currently enabled", "Backup Manager currently disabled"))
+        return output == "Backup Manager currently enabled"
+
+    def set_backup(self, enabled):
+        self.device.shell("bmgr", "enable", "true" if enabled else "false")
+        self.assertEqual(enabled, self.backup_enabled())
+
+    def assign_with_backup(self, enabled):
+        self.addCleanup(self.set_backup, self.backup_enabled())
+        self.set_backup(enabled)
+        self.addCleanup(self.remove_owner)
+        self.probe("assign", "Ready(manualBackup=false)")
+        self.assertEqual(self.admin, checks.device_owner(self.device))
+        self.probe("service", "true")
+        self.assertEqual(enabled, self.backup_enabled())
+        self.probe("open", "Ready(manualBackup=false)")
+        self.assertEqual(enabled, self.backup_enabled())
