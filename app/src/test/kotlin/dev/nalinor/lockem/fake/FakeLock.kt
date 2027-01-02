@@ -157,7 +157,7 @@ class FakeLockEngine(
             }
         }
 
-    override suspend fun endTrial(): LockReport = queue.withLock { finishTrial() }
+    override suspend fun endTrial(): LockReport = queue.withLock { finishTrial().also { settleDamage() } }
 
     override suspend fun leave(purpose: Leaving): LockReport =
         queue.withLock {
@@ -176,7 +176,7 @@ class FakeLockEngine(
         queue.withLock {
             val now = status.value
             val release = now.release
-            val switched = now.leaving == Leaving.MODE_CHANGE && release?.verified == true && mode != release.from
+            val switched = release?.verified == true && isSwitched(now.leaving, release)
             val canCancel = release == null && !now.damaged
             val after = now.copy(leaving = null, release = null, damaged = false)
             hasAccess && (canCancel || switched) && change(after)
@@ -191,9 +191,9 @@ class FakeLockEngine(
             val forced = force && now.leaving == Leaving.RESET
             val allowed = now.leaving != null && (forced || !(now.mustReturn || mayOweMore(now)))
             if (!allowed) return@withLock false
-            val release = RightsRelease(now.release?.from ?: mode)
-            val switched = now.leaving == Leaving.MODE_CHANGE && mode != release.from
-            if (!change(now.copy(release = release)) || !(switched || step())) return@withLock false
+            val release = now.release?.copy(verified = false) ?: RightsRelease(mode.takeIf { hasSettings })
+            val isStepDone = isSwitched(now.leaving, release)
+            if (!change(now.copy(release = release)) || !(isStepDone || step())) return@withLock false
             val result =
                 if (now.mustReturn) {
                     LockStatus(turn = now.turn + 1, paused = now.paused, leaving = now.leaving)
@@ -202,6 +202,12 @@ class FakeLockEngine(
                 }
             change(result.copy(release = release.copy(verified = true)))
         }
+
+    /** A lost mode says nothing about a switch. */
+    private fun isSwitched(
+        leaving: Leaving?,
+        release: RightsRelease,
+    ): Boolean = leaving == Leaving.MODE_CHANGE && hasSettings && mode != release.from
 
     private fun LockStatus.withHeld(
         owner: Mode,
@@ -240,8 +246,12 @@ class FakeLockEngine(
 
     private fun isNothingToReturn(reason: UnlockReason): Boolean {
         val now = status.value
-        val returnsStrays = reason == UnlockReason.BUTTON && now.strays.isNotEmpty()
-        return now.isUnlocked && !returnsStrays && reason != UnlockReason.COMPUTER
+        val isDoubtful = now.strays.isNotEmpty() || (now.damaged && now.leaving == null)
+        return when (reason) {
+            UnlockReason.COMPUTER -> false
+            UnlockReason.BUTTON -> now.isUnlocked && !isDoubtful
+            UnlockReason.COMBO, UnlockReason.BOOT_KEY -> now.isUnlocked
+        }
     }
 
     /** The list is lost, so the daemon has to return its own copy. An old id is answered as always. */
@@ -251,14 +261,16 @@ class FakeLockEngine(
     ): Boolean = reason == UnlockReason.COMPUTER && !hasSettings && request != null && !isAnswered(request.id)
 
     /** Before the first step a damaged file may still hide a debt that the old rights can return. */
-    private fun mayOweMore(now: LockStatus): Boolean = now.damaged && now.release == null && !isReconciled
+    private fun mayOweMore(now: LockStatus): Boolean = now.damaged && now.release == null && !isSettled()
+
+    private fun isSettled(): Boolean =
+        hasSettings && hasAccess && isReconciled && connectedMode == mode && pending.isEmpty()
 
     /** Nothing is left that the damaged file could have known about, so locking is safe again. */
     private fun settleDamage() {
         val now = status.value
-        val isKnown = hasSettings && hasAccess && isReconciled && connectedMode == mode && pending.isEmpty()
         val isQuiet = now.isUnlocked && now.held.isEmpty() && now.leaving == null && now.release == null
-        if (now.damaged && isKnown && isQuiet) change(now.copy(damaged = false))
+        if (now.damaged && isSettled() && isQuiet) change(now.copy(damaged = false))
     }
 
     private fun isAnswered(id: RequestId): Boolean = id.sequence <= (answered[id.daemon] ?: 0L)

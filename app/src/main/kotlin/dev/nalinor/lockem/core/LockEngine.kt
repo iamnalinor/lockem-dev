@@ -50,6 +50,9 @@ interface LockEngine {
     /**
      * Returns [LockReport.Pending] at once when the access is missing, and also, without beginning
      * anything, for a new [UnlockReason.COMPUTER] trigger without a list.
+     *
+     * While [LockStatus.damaged] is set and no exit has begun, [UnlockReason.BUTTON] is accepted in
+     * [LockState.UNLOCKED] too and reconciles again.
      */
     suspend fun unlock(
         reason: UnlockReason,
