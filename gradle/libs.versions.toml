@@ -1,7 +1,6 @@
 [versions]
 activityCompose = "1.13.1"
 agp = "9.5.3"
-androidxTest = "1.7.0"
 assertj = "3.27.7"
 composeBom = "2026.12.00"
 composeRules = "0.7.0"
@@ -18,7 +17,6 @@ roborazzi = "1.85.0"
 
 [libraries]
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
-androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTest" }
 assertj-core = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }

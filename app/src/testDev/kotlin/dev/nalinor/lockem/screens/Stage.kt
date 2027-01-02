@@ -11,12 +11,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.core.view.allViews
-import androidx.test.core.app.ActivityScenario
-import androidx.test.core.app.ApplicationProvider
 import dev.nalinor.lockem.gallery.GalleryActivity
 import dev.nalinor.lockem.gallery.GalleryPage
+import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
 
@@ -51,12 +51,16 @@ fun setAnimatorScale(scale: Float) {
     Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, scale)
 }
 
-fun openGallery(page: GalleryPage): ActivityScenario<GalleryActivity> {
+fun openGallery(page: GalleryPage): ActivityController<GalleryActivity> {
     // Otherwise Robolectric draws the next frame as soon as it is asked for. Animations would end
     // before the test sees them, and the spinner would never let it go on.
     ShadowChoreographer.setPaused(true)
     ShadowChoreographer.setFrameDelay(Frame)
-    return ActivityScenario.launch(GalleryActivity.intent(ApplicationProvider.getApplicationContext(), page))
+    val intent = GalleryActivity.intent(RuntimeEnvironment.getApplication(), page)
+    val gallery = Robolectric.buildActivity(GalleryActivity::class.java, intent).setup()
+    // The window is there only after its first frame, and without a window there is no focus.
+    nextFrame()
+    return gallery.windowFocusChanged(true)
 }
 
 /** One frame of a 60 Hz screen, in whole milliseconds like Robolectric's clock. */

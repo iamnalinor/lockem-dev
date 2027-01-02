@@ -22,6 +22,16 @@ class ScreenshotTest(
     private val page: GalleryPage,
     private val look: Look,
 ) {
+    // The defaults forgive a small difference in colour.
+    private val exact =
+        RoborazziOptions(
+            compareOptions =
+                RoborazziOptions.CompareOptions(
+                    imageComparator = SimpleImageComparator(maxDistance = 0f),
+                    resultValidator = ThresholdValidator(0f),
+                ),
+        )
+
     @OptIn(ExperimentalRoborazziApi::class)
     @Test
     fun looksAsAccepted() {
@@ -29,21 +39,11 @@ class ScreenshotTest(
         look.apply(whole = page.mockup == null)
         openGallery(page).use {
             passSecond()
-            captureScreenRoboImage(File("src/testDev/screens/$page-$look.png"), Exact)
+            captureScreenRoboImage(File("src/testDev/screens/$page-$look.png"), exact)
         }
     }
 
     companion object {
-        // The defaults forgive a small difference in colour.
-        private val Exact =
-            RoborazziOptions(
-                compareOptions =
-                    RoborazziOptions.CompareOptions(
-                        imageComparator = SimpleImageComparator(maxDistance = 0f),
-                        resultValidator = ThresholdValidator(0f),
-                    ),
-            )
-
         @JvmStatic
         @Parameters(name = "{0} {1}")
         fun cases(): List<Array<Any>> = GalleryPage.entries.flatMap { page -> Look.entries.map { arrayOf(page, it) } }
