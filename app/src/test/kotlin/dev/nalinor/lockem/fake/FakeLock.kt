@@ -44,7 +44,7 @@ class FakeLockEngine(
     override var hasAccess = true
     override var diskWorks = true
     var hideSelf = true
-    var mode = Mode.LIGHT
+    override var mode = Mode.LIGHT
     private var connectedMode = mode
     private val queue = Mutex()
     private var onDisk = Saved(initial, answered = emptyMap())
@@ -59,6 +59,10 @@ class FakeLockEngine(
         pending.clear()
         connectedMode = mode
         endsTrial = false
+    }
+
+    override fun loseSettings() {
+        apps = emptySet()
     }
 
     override suspend fun lock(
@@ -125,6 +129,8 @@ class FakeLockEngine(
 
     override suspend fun setPaused(paused: Boolean): Boolean =
         queue.withLock { change(status.value.copy(paused = paused)) }
+
+    override suspend fun dismissReport(shown: LockReport): Boolean = false
 
     override suspend fun startTrial(packageName: String): LockReport =
         queue.withLock {

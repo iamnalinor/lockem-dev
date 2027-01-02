@@ -116,7 +116,15 @@ class FakeDaemonClient :
         if (!listensTo(action, cause)) return null
         armed = ComboTarget.NONE
         sequence += 1
-        val trigger = DaemonEvent.Trigger(RequestId(daemon, sequence), turn, timeMs = sequence, action, cause)
+        val trigger =
+            DaemonEvent.Trigger(
+                session = 0,
+                id = RequestId(daemon, sequence),
+                turn = turn,
+                timeMs = sequence,
+                action = action,
+                cause = cause,
+            )
         repeat(trigger)
         return trigger
     }

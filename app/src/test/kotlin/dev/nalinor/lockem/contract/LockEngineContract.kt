@@ -13,6 +13,7 @@ import dev.nalinor.lockem.core.Mode
 import dev.nalinor.lockem.core.Refusal
 import dev.nalinor.lockem.core.Request
 import dev.nalinor.lockem.core.RequestId
+import dev.nalinor.lockem.core.RightsRelease
 import dev.nalinor.lockem.core.UnlockReason
 import dev.nalinor.lockem.hide.HideResult
 import kotlinx.coroutines.CompletableDeferred
@@ -33,6 +34,9 @@ interface LockRig {
     /** The chosen apps. All of them are installed. */
     var apps: Set<String>
 
+    /** The saved mode, for a test that switches it. The daemon that answers is of this mode too. */
+    var mode: Mode
+
     /** What is hidden on the phone now, whoever hid it. */
     val hidden: MutableSet<String>
 
@@ -44,6 +48,9 @@ interface LockRig {
 
     /** The process died and started again with [onDisk], or with what the engine itself saved. */
     fun restart(onDisk: LockStatus? = null)
+
+    /** The settings cannot be read any more, and [apps] with them. What [engine] saved is intact. */
+    fun loseSettings()
 }
 
 /**
@@ -107,6 +114,31 @@ abstract class LockEngineContract {
             assertEquals(LockState.UNLOCKED, status.state)
             assertEquals(LockReport.Interrupted, status.lastReport)
             assertEquals(emptySet<String>(), status.held)
+            assertEquals(LockReport.Completed, engine.lock(LockReason.COMBO))
+            assertEquals(LockReport.Interrupted, status.unread)
+        }
+
+    @Test
+    fun aFailedLockIsRememberedUntilItIsShown() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A, B)
+            rig.failures[B] = HideResult.Failed(null)
+            val failed = engine.lock(LockReason.BUTTON)
+            rig.failures.clear()
+            engine.unlock(UnlockReason.COMBO)
+            assertEquals(LockReport.Completed, status.lastReport)
+            rig.restart()
+            start()
+            assertEquals(LockReport.Partial(mapOf(B to HideResult.Failed(null))), failed)
+            assertEquals(failed, status.unread)
+            assertFalse(engine.dismissReport(LockReport.Interrupted))
+            rig.diskWorks = false
+            assertFalse(engine.dismissReport(failed))
+            assertEquals(failed, status.unread)
+            rig.diskWorks = true
+            assertTrue(engine.dismissReport(failed))
+            rig.restart()
+            assertNull(status.unread)
         }
 
     @Test
@@ -177,6 +209,101 @@ abstract class LockEngineContract {
             assertFalse(engine.stay())
             assertEquals(Leaving.MODE_CHANGE, status.leaving)
             assertTrue(engine.giveUpRights(force = false) { true })
+        }
+
+    @Test
+    fun resetReplacesAnExitThatCannotFinish() =
+        runBlocking<Unit> {
+            engine.leave(Leaving.MODE_CHANGE)
+            assertFalse(engine.giveUpRights(force = false) { false })
+            assertEquals(LockReport.Refused(Refusal.LEAVING), engine.leave(Leaving.MODE_CHANGE))
+            // The rescue screen begins with the same call, whatever the previous process has done.
+            repeat(2) {
+                rig.restart()
+                assertEquals(LockReport.Completed, engine.leave(Leaving.RESET))
+                assertEquals(Leaving.RESET, status.leaving)
+                assertEquals(RightsRelease(Mode.LIGHT), status.release)
+                assertFalse(engine.stay())
+            }
+            assertEquals(LockReport.Refused(Refusal.LEAVING), engine.leave(Leaving.MODE_CHANGE))
+            assertTrue(engine.giveUpRights(force = false) { true })
+        }
+
+    @Test
+    fun resetIsOpenWhenTheNewModeNeverStarts() =
+        runBlocking<Unit> {
+            switchToRoot()
+            rig.hasAccess = false
+            assertFalse(engine.stay())
+            var steps = 0
+            assertEquals(LockReport.Completed, engine.leave(Leaving.RESET))
+            assertEquals(RightsRelease(Mode.LIGHT), status.release)
+            assertTrue(engine.giveUpRights(force = false) { ++steps > 0 })
+            assertEquals(1, steps)
+        }
+
+    @Test
+    fun rightsOfTheNewModeStayAfterTheSwitch() =
+        runBlocking<Unit> {
+            switchToRoot()
+            rig.restart()
+            var steps = 0
+            assertTrue(engine.giveUpRights(force = false) { ++steps > 0 })
+            assertEquals(0, steps)
+            assertTrue(engine.stay())
+            assertNull(status.leaving)
+        }
+
+    private suspend fun switchToRoot() {
+        engine.leave(Leaving.MODE_CHANGE)
+        assertTrue(engine.giveUpRights(force = false) { true })
+        rig.mode = Mode.ROOT
+    }
+
+    @Test
+    fun aDamagedFileForbidsLockingUntilEverythingIsBack() =
+        runBlocking<Unit> {
+            val held = mapOf(Mode.LIGHT to setOf(A))
+            rig.apps = setOf(A, B)
+            rig.hidden += A
+            rig.restart(LockStatus(state = LockState.LOCKED, heldByMode = held, damaged = true))
+            start()
+            assertEquals(LockReport.Refused(Refusal.DAMAGED), engine.lock(LockReason.COMBO))
+            assertEquals(LockReport.Refused(Refusal.DAMAGED), engine.startTrial(B))
+            assertFalse(engine.stay())
+            assertTrue(status.damaged)
+            assertEquals(LockReport.Completed, engine.unlock(UnlockReason.BUTTON))
+            assertFalse(status.damaged)
+            assertEquals(LockReport.Completed, engine.lock(LockReason.COMBO))
+        }
+
+    @Test
+    fun aDamagedFileWithNothingHiddenIsSettledByAConnection() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            rig.restart(LockStatus(damaged = true))
+            engine.resumeInterrupted()
+            assertEquals(LockReport.Refused(Refusal.DAMAGED), engine.lock(LockReason.COMBO))
+            assertEquals(emptySet<String>(), rig.hidden)
+            engine.adopt(DaemonFindings(Mode.LIGHT, emptySet(), alone = null))
+            assertFalse(status.damaged)
+            rig.restart()
+            assertEquals(LockReport.Completed, engine.lock(LockReason.COMBO))
+        }
+
+    @Test
+    fun aDamagedFileDoesNotEndAnExit() =
+        runBlocking<Unit> {
+            val release = RightsRelease(Mode.LIGHT)
+            rig.restart(LockStatus(damaged = true, leaving = Leaving.MODE_CHANGE, release = release))
+            start()
+            assertTrue(status.damaged)
+            assertFalse(engine.stay())
+            assertEquals(Leaving.MODE_CHANGE, status.leaving)
+            assertTrue(engine.giveUpRights(force = false) { true })
+            rig.mode = Mode.ROOT
+            assertTrue(engine.stay())
+            assertFalse(status.damaged)
         }
 
     @Test
@@ -329,6 +456,38 @@ abstract class LockEngineContract {
             assertEquals(setOf(OTHER), rig.hidden)
             assertTrue(status.paused)
             assertEquals(LockState.UNLOCKED, status.state)
+        }
+
+    @Test
+    fun commandFromAComputerWithoutAListIsLeftToTheDaemon() =
+        runBlocking<Unit> {
+            rig.apps = setOf(A)
+            engine.lock(LockReason.BUTTON)
+            rig.hidden += B
+            rig.loseSettings()
+            val before = status
+            var answers = 0
+            val request = Request(ID, turn = null) { answers++ }
+            repeat(2) {
+                assertEquals(LockReport.Pending(saved = false), engine.unlock(UnlockReason.COMPUTER, request))
+                assertEquals(before, status)
+            }
+            assertEquals(0, answers)
+            val alone = AloneUnlock(UnlockReason.COMPUTER, Request(ID.copy(sequence = 2), turn = null) { answers++ })
+            val findings = DaemonFindings(Mode.LIGHT, setOf(A, B), alone)
+            assertEquals(LockReport.Completed, engine.adopt(findings))
+            assertEquals(1, answers)
+            assertEquals(emptySet<String>(), rig.hidden)
+            assertTrue(status.paused)
+        }
+
+    @Test
+    fun anEmptyListIsAListToo() =
+        runBlocking<Unit> {
+            var answers = 0
+            val request = Request(ID, turn = null) { answers++ }
+            assertEquals(LockReport.Completed, engine.unlock(UnlockReason.COMPUTER, request))
+            assertEquals(1, answers)
         }
 
     @Test

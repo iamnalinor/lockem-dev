@@ -50,12 +50,16 @@ data class Settings(
 enum class SettingsUpdate {
     SAVED,
 
-    /** A return or exit is pending, and the change would drop an app from the list. */
+    /**
+     * A return or exit is pending or [LockStatus.damaged] is set, and the change would drop an app from
+     * the list.
+     */
     MUST_RETURN_FIRST,
 
     /**
      * Switching requires a verified [LockEngine.giveUpRights] for a mode change and no outstanding
-     * return. The first choice of a mode is free.
+     * return. The first choice of a mode is free, unless [LockStatus.leaving] is set: then the mode was
+     * lost, not missing.
      */
     MUST_LEAVE_FIRST,
 

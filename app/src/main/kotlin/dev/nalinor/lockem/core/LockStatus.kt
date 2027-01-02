@@ -15,7 +15,8 @@ enum class UnlockReason {
 
     /**
      * The command run from a computer. Returns every app in [Settings.apps] too, whoever hid it and
-     * whatever the state is, and pauses locking.
+     * whatever the state is, and pauses locking. Without a list, that is, when [Settings] could not be
+     * read or [Settings.setupDone] is false, a trigger is left to the daemon and its own copy.
      */
     COMPUTER,
 }
@@ -51,6 +52,9 @@ class Request(
      *
      * An unsaved unlock runs it only after every app is back or a later write accepts the return.
      * A repeat while pending or partial is still the same return, even after the turn changed.
+     *
+     * Never runs for a new [UnlockReason.COMPUTER] trigger without a list: the daemon must use its own
+     * copy. It does run for the [AloneUnlock] that follows.
      */
     val answer: suspend () -> Unit,
 )
@@ -62,6 +66,9 @@ class Request(
 enum class Refusal {
     /** A reset or a change of mode is running: [LockStatus.leaving]. */
     LEAVING,
+
+    /** [LockStatus.damaged]. Only for locking and a trial. It is not a lack of space. */
+    DAMAGED,
 
     PAUSED,
 
@@ -101,7 +108,10 @@ sealed interface LockReport {
 
     /** Unlocking is accepted and goes on by itself when the access is back. */
     data class Pending(
-        /** False when the disk is full: the unlock is forgotten if this process dies. */
+        /**
+         * False when the disk is full: the unlock is forgotten if this process dies. Also false for a
+         * [UnlockReason.COMPUTER] trigger without a list: nothing was begun or saved.
+         */
         val saved: Boolean,
     ) : LockReport
 
@@ -140,12 +150,24 @@ data class LockStatus(
      * [UnlockReason.COMPUTER].
      */
     val strays: Set<String> = emptySet(),
+    /**
+     * The state file was damaged, so it may have lost a debt or the beginning of an exit. Survives a
+     * restart and forbids locking, a trial and the cancellation of an exit. Returning and
+     * [LockEngine.leave] work. Only the engine clears it, see [LockEngine.adopt].
+     */
+    val damaged: Boolean = false,
     /** Set by [LockEngine.leave]. Survives a restart, and only [LockEngine.stay] clears it. */
     val leaving: Leaving? = null,
     /** Only [LockEngine.giveUpRights] can cross this boundary. Cancellation is then forbidden. */
     val release: RightsRelease? = null,
     /** How the last lock or unlock ended, until the next one. Null before the first. */
     val lastReport: LockReport? = null,
+    /**
+     * The last lock that ended [LockReport.Partial] or [LockReport.Interrupted] and was not shown yet.
+     * Neither a later return nor a later lock that succeeded clears it: only
+     * [LockEngine.dismissReport] does.
+     */
+    val unread: LockReport? = null,
 ) {
     /** For display only. Return each debt through its own mode, even for the same package name. */
     val held: Set<String>
