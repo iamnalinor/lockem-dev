@@ -547,18 +547,16 @@ static int lock_within(int64_t ms) {
     }
 }
 
-/* The lock, or -1 and the daemon that has it, or -1 and no daemon: then something is wrong. */
+/* The lock, or -1 and the daemon that has it, or -1 and no daemon: then something is wrong. The file
+   may still name a dead one: then a command of it still runs, or the next one has not signed yet. */
 static int lock_or_owner(owner_t *owner) {
-    int lock = home_lock(&home, owner);
-    if (lock >= 0) return lock;
-    if (!owner->pid) { /* between its first two steps */
-        lock = lock_within(1000);
-        if (lock >= 0) return lock;
-        home_lock(&home, owner);
+    for (int64_t end = now_ms() + PM_TIMEOUT_MS;;) {
+        int lock = home_lock(&home, owner);
+        if (lock >= 0 || home_is_daemon(&home, owner->pid)) return lock;
+        owner->pid = 0;
+        if (now_ms() >= end) return -1;
+        usleep(20000);
     }
-    if (home_is_daemon(&home, owner->pid)) return -1;
-    owner->pid = 0;
-    return lock_within(PM_TIMEOUT_MS); /* a command of a dead one still runs */
 }
 
 /* Ends that daemon and takes its place, or returns -1. */
