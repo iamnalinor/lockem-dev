@@ -18,7 +18,6 @@ class PersistentLockEngine private constructor(
 ) : LockEngine {
     val store: SettingsStore = disk
     override val status = disk.status
-    val failure = disk.failure
 
     internal val now get() = status.value
     internal val record get() = disk.record
@@ -53,13 +52,14 @@ class PersistentLockEngine private constructor(
         disk.operation(false) { disk.save(record.copy(status = now.copy(paused = paused))) }
 
     override suspend fun dismissReport(shown: LockReport): Boolean =
-        disk.operation(false) { record.failure == shown && disk.save(record.copy(failure = null)) }
+        disk.operation(false) { now.unread == shown && disk.save(record.copy(status = now.copy(unread = null))) }
 
     override suspend fun startTrial(packageName: String): LockReport =
         disk.operation(NOT_SAVED) {
             when {
                 now.leaving != null -> LockReport.Refused(Refusal.LEAVING)
-                now.mustReturn || record.damaged || !validName(packageName) -> LockReport.Refused(Refusal.NOT_NOW)
+                now.damaged -> LockReport.Refused(Refusal.DAMAGED)
+                now.mustReturn || !validName(packageName) -> LockReport.Refused(Refusal.NOT_NOW)
                 disk.save(record.copy(status = now.copy(trial = packageName))) -> LockReport.Completed
                 else -> NOT_SAVED
             }
@@ -69,9 +69,10 @@ class PersistentLockEngine private constructor(
 
     override suspend fun leave(purpose: Leaving): LockReport =
         disk.operation(NOT_SAVED) {
+            val next = now.copy(leaving = purpose, release = now.release?.copy(verified = false))
             when {
-                now.release != null -> LockReport.Refused(Refusal.LEAVING)
-                !disk.save(record.copy(status = now.copy(leaving = purpose))) -> NOT_SAVED
+                now.release != null && purpose != Leaving.RESET -> LockReport.Refused(Refusal.LEAVING)
+                !disk.save(record.copy(status = next)) -> NOT_SAVED
                 now.trial != null -> finishTrial()
                 now.state == LockState.UNLOCKED -> LockReport.Completed
                 else -> returnHeld()
@@ -81,10 +82,9 @@ class PersistentLockEngine private constructor(
     override suspend fun stay(): Boolean =
         disk.operation(false) {
             val release = now.release
-            val switched =
-                now.leaving == Leaving.MODE_CHANGE && release?.verified == true && settings.mode != release.from
-            val canStay = !record.damaged && now.leaving != null && (release == null || switched)
-            val cleared = now.copy(leaving = null, release = null)
+            val switched = release?.verified == true && switchedFrom(release)
+            val canStay = switched || (now.leaving != null && release == null && !now.damaged)
+            val cleared = now.copy(leaving = null, release = null, damaged = false)
             canStay && hasAccess(settings.mode) && disk.save(record.copy(status = cleared))
         }
 
@@ -95,7 +95,7 @@ class PersistentLockEngine private constructor(
         disk.operation(false) {
             if (!mayRelease(force) || !debtsChecked(force)) return@operation false
             val release = now.release?.copy(verified = false) ?: RightsRelease(settings.mode)
-            if (release.from == settings.mode) {
+            if (!switchedFrom(release)) {
                 if (!disk.save(record.copy(status = now.copy(release = release)))) return@operation false
                 if (unseenGreeting() || !step()) return@operation false
             }
@@ -131,6 +131,9 @@ private val PACKAGE = Regex("[A-Za-z][A-Za-z0-9._]{0,254}")
 
 internal fun validName(name: String): Boolean = PACKAGE.matches(name)
 
+private fun PersistentLockEngine.switchedFrom(release: RightsRelease): Boolean =
+    now.leaving == Leaving.MODE_CHANGE && settings.mode != null && settings.mode != release.from
+
 private fun PersistentLockEngine.unseenGreeting(): Boolean {
     val session = ready ?: return false
     return session.session != reconciledSession && (session.held.isNotEmpty() || session.alone != null)
@@ -145,7 +148,7 @@ private fun PersistentLockEngine.mayRelease(force: Boolean): Boolean =
     when {
         now.leaving == null || record.future -> false
         force -> now.leaving == Leaving.RESET
-        record.damaged || pending.isNotEmpty() || now.mustReturn -> false
+        now.damaged || pending.isNotEmpty() || now.mustReturn -> false
         else -> true
     }
 

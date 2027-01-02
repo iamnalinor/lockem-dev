@@ -38,6 +38,7 @@ internal suspend fun PersistentLockEngine.accept(findings: DaemonFindings): Lock
             disk.log.write(LogLevel.INFO, LogPart.LOCK, LogEvent.DAEMON_ACTED_ALONE)
             return beginReturn(alone.reason, request, alone = true, source = findings.mode)
         }
+        disk.save(record.remember(request.id), keepOnFailure = true)
         request.answer()
     }
     return when {
@@ -64,8 +65,8 @@ private fun PersistentLockEngine.checkInterruption(): LockReport {
     val missed = now.state == LockState.LOCKED && now.selfHidden && visible == true
     if (!interrupted && !missed) return LockReport.Completed
     val report = now.lastReport as? LockReport.Partial ?: LockReport.Interrupted
-    val next = now.transition(LockState.LOCKED, hidden = visible != true).copy(lastReport = report)
-    disk.save(record.copy(status = next, failure = report), keepOnFailure = true)
+    val next = now.transition(LockState.LOCKED, hidden = visible != true).copy(lastReport = report, unread = report)
+    disk.save(record.copy(status = next), keepOnFailure = true)
     return report
 }
 

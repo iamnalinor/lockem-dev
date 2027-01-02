@@ -53,9 +53,10 @@ private suspend fun PersistentLockEngine.runBatch(
 private fun PersistentLockEngine.lockDenial(reason: LockReason): Refusal? =
     when {
         now.leaving != null -> Refusal.LEAVING
+        now.damaged -> Refusal.DAMAGED
         now.paused && now.trial == null -> Refusal.PAUSED
         pending.isNotEmpty() || !allows(reason) -> Refusal.NOT_NOW
-        disk.unsaved || record.damaged || record.future -> Refusal.NOT_SAVED
+        record.future || (disk.unsaved && !disk.save(record)) -> Refusal.NOT_SAVED
         !hasAccess(settings.mode) || now.heldByMode.keys.any { it != settings.mode } -> Refusal.NO_ACCESS
         else -> null
     }
@@ -126,16 +127,16 @@ private class LockBatch(
 
     suspend fun finish(engine: PersistentLockEngine): LockReport {
         val trial = engine.now.trial
-        val missed = trial != null && trial in failures && hider.presence(trial) == Presence.VISIBLE
+        val missed = trial != null && failures[trial].unchanged() && hider.presence(trial) == Presence.VISIBLE
         val debt = if (missed) emptySet() else targets - gone
         val state = if (trial != null && debt.isEmpty()) LockState.UNLOCKED else LockState.LOCKED
         val outcome = if (failures.isEmpty()) LockReport.Completed else LockReport.Partial(failures)
         val held = engine.now.withHeld(mode, debt)
-        val next = held.transition(state).copy(lastReport = outcome)
-        val notice = outcome as? LockReport.Partial ?: engine.record.failure
-        val end = engine.record.copy(status = next, failure = notice)
-        val incomplete = next.copy(lastReport = LockReport.Interrupted)
-        val interrupted = end.copy(status = incomplete, failure = LockReport.Interrupted)
+        val notice = outcome as? LockReport.Partial ?: held.unread
+        val next = held.transition(state).copy(lastReport = outcome, unread = notice)
+        val end = engine.record.copy(status = next)
+        val incomplete = next.copy(lastReport = LockReport.Interrupted, unread = LockReport.Interrupted)
+        val interrupted = end.copy(status = incomplete)
         val fallback = if (failures.isEmpty()) interrupted else end
         val saved = engine.disk.save(end, keepOnFailure = true, fallback = fallback)
         if (saved && failures.isEmpty()) {
@@ -146,6 +147,9 @@ private class LockBatch(
         return if (saved) outcome else requireNotNull(fallback.status.lastReport)
     }
 }
+
+private fun HideResult?.unchanged(): Boolean =
+    this is HideResult.Failed || this is HideResult.Skipped || this == HideResult.NoAccess
 
 // An optional feature may fail in a vendor API. It must not strand the other apps.
 @Suppress("TooGenericExceptionCaught")

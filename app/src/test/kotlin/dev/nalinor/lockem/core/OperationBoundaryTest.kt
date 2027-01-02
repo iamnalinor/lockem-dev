@@ -98,12 +98,12 @@ class OperationBoundaryTest : LogOwner {
             rig.apps = setOf(A)
             rig.phone.afterMove = { _, _ -> rig.diskWorks = false }
             assertEquals(LockReport.Interrupted, engine.lock(LockReason.BUTTON))
-            assertEquals(LockReport.Interrupted, engine.failure.value)
+            assertEquals(LockReport.Interrupted, engine.status.value.unread)
             rig.diskWorks = true
             rig.phone.afterMove = null
             rig.restart()
             engine.resumeInterrupted()
-            assertEquals(LockReport.Interrupted, engine.failure.value)
+            assertEquals(LockReport.Interrupted, engine.status.value.unread)
             assertEquals(setOf(A), engine.status.value.held)
         }
 
@@ -133,7 +133,7 @@ class OperationBoundaryTest : LogOwner {
             assertTrue(rig.phone.commands.isEmpty())
             engine.resumeInterrupted()
             engine.connected(rig.daemon.connection.value as DaemonConnection.Ready)
-            assertEquals(LockReport.Interrupted, engine.failure.value)
+            assertEquals(LockReport.Interrupted, engine.status.value.unread)
             assertFalse(engine.status.value.mustReturn)
         }
 

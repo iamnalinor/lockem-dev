@@ -67,8 +67,8 @@ internal suspend fun PersistentLockEngine.returnHeld(
         val hider = hiders[mode].takeIf { available }
         returns.show(mode, held, hider, this) { mode == Mode.FULL || ready?.session == session }
     }
-    val remaining = returns.remaining.values.flatten()
-    if (now.trial == null) runExtras { onUnlock(returns.done - remaining.toSet()) }
+    val confirmed = returns.done - returns.remaining.values.flatten().toSet()
+    if (now.trial == null && confirmed.isNotEmpty()) runExtras { onUnlock(confirmed) }
     return finishReturn(returns, launcher, saved, retain)
 }
 

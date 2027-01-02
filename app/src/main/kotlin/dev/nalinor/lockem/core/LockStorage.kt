@@ -17,11 +17,9 @@ internal class LockStorage(
     private val preferences = StateFile(files, "settings")
     private val choices = MutableStateFlow(Settings())
     private val current = MutableStateFlow(LockStatus())
-    private val notice = MutableStateFlow<LockReport?>(null)
     private var previous: LockRecord? = null
     override val settings = choices.asStateFlow()
     val status = current.asStateFlow()
-    val failure = notice.asStateFlow()
     var record = LockRecord()
         private set
     var hasSettings = false
@@ -80,7 +78,7 @@ internal class LockStorage(
                 now.held.isNotEmpty() || now.selfHidden -> LockState.LOCKED
                 else -> LockState.UNLOCKED
             }
-        return old.copy(status = now.transition(state), damaged = true, future = text != null)
+        return old.copy(status = now.transition(state).copy(damaged = true), future = text != null)
     }
 
     private suspend fun strays(): Set<String> {
@@ -111,7 +109,6 @@ internal class LockStorage(
 
     private fun publish(next: LockRecord) {
         record = next
-        notice.value = next.failure
         current.value = next.status
     }
 
@@ -122,8 +119,8 @@ internal class LockStorage(
             val old = choices.value
             val new = change(old)
             val now = current.value
-            val switches = old.mode != null && old.mode != new.mode
-            val frozen = now.mustReturn || now.leaving != null || record.damaged || record.future
+            val switches = old.mode != new.mode && (old.mode != null || now.leaving != null)
+            val frozen = now.mustReturn || now.leaving != null || now.damaged || record.future
             when {
                 switches && !canSwitch(old, now) -> SettingsUpdate.MUST_LEAVE_FIRST
                 frozen && !new.apps.containsAll(old.apps) -> SettingsUpdate.MUST_RETURN_FIRST
@@ -165,12 +162,11 @@ internal fun LockStatus.withHeld(
 private fun LockRecord.durable(): LockRecord =
     copy(status = status.copy(strays = emptySet(), release = status.release?.copy(verified = false)))
 
-private fun LockStorage.canSwitch(
+private fun canSwitch(
     old: Settings,
     now: LockStatus,
 ): Boolean =
     now.leaving == Leaving.MODE_CHANGE &&
         now.release?.verified == true &&
         now.release.from == old.mode &&
-        !now.mustReturn &&
-        !record.damaged
+        !now.mustReturn

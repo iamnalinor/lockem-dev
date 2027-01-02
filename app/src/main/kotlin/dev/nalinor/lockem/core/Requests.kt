@@ -1,9 +1,17 @@
 package dev.nalinor.lockem.core
 
+private const val ANSWER_LIMIT = 16
+
 internal fun LockRecord.answered(id: RequestId): Boolean = id.sequence <= (answered[id.daemon] ?: 0L)
 
-internal fun LockRecord.remember(id: RequestId?): LockRecord =
-    if (id == null || answered(id)) this else copy(answered = answered + (id.daemon to id.sequence))
+internal fun LockRecord.remember(id: RequestId?): LockRecord {
+    if (id == null) return this
+    val recent = answered.toMutableMap()
+    val previous = recent.remove(id.daemon) ?: 0L
+    recent[id.daemon] = maxOf(previous, id.sequence)
+    while (recent.size > ANSWER_LIMIT) recent.remove(recent.keys.first())
+    return copy(answered = recent)
+}
 
 internal fun PersistentLockEngine.staleness(request: Request?): Refusal? =
     when {
@@ -18,7 +26,7 @@ internal suspend fun PersistentLockEngine.refuse(
     request: Request?,
 ): LockReport {
     if (request != null) {
-        if (!record.answered(request.id)) disk.save(record.remember(request.id), keepOnFailure = true)
+        disk.save(record.remember(request.id), keepOnFailure = true)
         request.answer()
     }
     disk.log.write(LogLevel.WARNING, LogPart.LOCK, LogEvent.LOCK_REFUSED)

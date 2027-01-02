@@ -8,10 +8,8 @@ internal data class LockRecord(
     val status: LockStatus = LockStatus(),
     val generation: Long = 0,
     val answered: Map<String, Long> = emptyMap(),
-    val failure: LockReport? = null,
     val reason: String? = null,
     val boot: Long? = null,
-    val damaged: Boolean = false,
     val future: Boolean = false,
 ) {
     override fun toString() = "LockRecord($generation, $status)"
@@ -25,7 +23,7 @@ internal data class LockRecord(
             add("paused ${status.paused}")
             add("self ${status.selfHidden}")
             add("waiting ${status.waitingForAccess}")
-            if (damaged) add("damaged true")
+            if (status.damaged) add("damaged true")
             reason?.let { add("reason $it") }
             boot?.let { add("boot $it") }
             status.trial?.let { add("trial $it") }
@@ -34,7 +32,7 @@ internal data class LockRecord(
             status.heldByMode.forEach { (mode, apps) -> apps.forEach { add("held $mode $it") } }
             answered.forEach { (daemon, number) -> add("answered $daemon $number") }
             addReport("report", status.lastReport)
-            addReport("notice", failure)
+            addReport("unread", status.unread)
         }.joinToString("\n")
 
     companion object {
@@ -53,10 +51,8 @@ internal data class LockRecord(
                 status = fields.status().copy(heldByMode = debts.mapValues { it.value.toSet() }),
                 generation = fields.getValue("generation").single().toLong(),
                 answered = answers,
-                failure = fields.report("notice"),
                 reason = fields["reason"]?.single(),
                 boot = fields["boot"]?.single()?.toLong(),
-                damaged = fields["damaged"] != null,
                 future = lines.first() != "lockem-lock 1",
             )
         }
@@ -76,6 +72,8 @@ private fun Fields.status(): LockStatus =
         leaving = get("leaving")?.single()?.let { Leaving.valueOf(it.uppercase().replace('-', '_')) },
         release = get("release")?.single()?.let { RightsRelease(if (it == "-") null else Mode.valueOf(it)) },
         lastReport = report("report"),
+        unread = report("unread") ?: report("notice"),
+        damaged = get("damaged") != null,
     )
 
 private fun MutableList<String>.addReport(
@@ -95,7 +93,7 @@ private fun MutableList<String>.addReport(
     }
 }
 
-private fun failureKey(key: String) = if (key == "report") "failed" else "notice-failed"
+private fun failureKey(key: String) = if (key == "report") "failed" else "$key-failed"
 
 private fun Fields.report(key: String): LockReport? {
     val value = get(key)?.single() ?: return null

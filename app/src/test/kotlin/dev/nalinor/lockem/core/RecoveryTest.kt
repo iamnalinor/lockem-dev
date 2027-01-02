@@ -42,7 +42,7 @@ class RecoveryTest : LogOwner {
             engine.resumeInterrupted()
             engine.adopt(greeting)
             assertEquals(setOf(A), rig.hidden)
-            assertEquals(result, engine.failure.value)
+            assertEquals(result, engine.status.value.unread)
         }
 
     @Test
@@ -63,14 +63,14 @@ class RecoveryTest : LogOwner {
                 rig.apps = setOf(A, B)
                 dieAfter(stop) { engine.lock(LockReason.BUTTON) }
                 assertEquals(if (stop == A) setOf(A) else setOf(A, B), rig.hidden)
-                assertEquals(LockReport.Interrupted, engine.failure.value)
+                assertEquals(LockReport.Interrupted, engine.status.value.unread)
                 dieAfter(stop) { engine.unlock(UnlockReason.BUTTON) }
                 assertTrue(rig.hidden.isEmpty())
                 assertFalse(status.mustReturn)
-                assertEquals(LockReport.Interrupted, engine.failure.value)
+                assertEquals(LockReport.Interrupted, engine.status.value.unread)
                 assertTrue(engine.dismissReport(LockReport.Interrupted))
                 rig.restart()
-                assertNull(engine.failure.value)
+                assertNull(engine.status.value.unread)
             }
         }
 
@@ -126,7 +126,7 @@ class RecoveryTest : LogOwner {
             assertEquals(1L, status.turn)
             engine.unlock(UnlockReason.BUTTON)
             rig.restart()
-            assertEquals(partial, engine.failure.value)
+            assertEquals(partial, engine.status.value.unread)
         }
 
     @Test
