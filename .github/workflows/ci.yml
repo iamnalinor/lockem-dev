@@ -230,10 +230,7 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-screens-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
           restore-keys: gradle-screens-
-      - name: Tests of navigation and motion numbers
-        run: ./gradlew :app:testGithubDevUnitTest
       - name: Screens, motion and spoken text
-        if: ${{ !cancelled() }}
         run: ./gradlew :app:testGithubDevUnitTest -Plockem.screens=verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()

@@ -68,16 +68,6 @@ android {
         }
     }
 
-    // Unit tests run against the dev build: it has the gallery of components.
-    testBuildType = "dev"
-
-    testOptions {
-        unitTests {
-            isIncludeAndroidResources = true
-            all { configureUnitTest(it) }
-        }
-    }
-
     buildFeatures {
         compose = true
     }
@@ -89,8 +79,9 @@ android {
     }
 
     testOptions {
+        unitTests.isIncludeAndroidResources = true
         unitTests.all { task ->
-            task.useJUnitPlatform()
+            configureUnitTest(task)
             task.inputs
                 .file(rootProject.file("daemon/tests/combo_cases.txt"))
                 .withPropertyName("comboCases")
@@ -207,9 +198,6 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     testRuntimeOnly(libs.junit.vintage.engine)
     robolectricSdk(libs.robolectric.android)
-
-    testImplementation(libs.junit.jupiter)
-    testRuntimeOnly(libs.junit.platform.launcher)
 
     detektPlugins(libs.compose.rules.detekt)
     detektPlugins(project(":lint-rules"))
