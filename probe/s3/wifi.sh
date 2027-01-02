@@ -1,5 +1,12 @@
 install app
 s settings put global verifier_verify_adb_installs 0
+if [[ $image == google_apis && -z $(s getprop ro.adb.secure) ]]; then
+  # This image leaves the property unset, and an unset ro. property can be written once. The host key goes in first.
+  adb root >/dev/null; sleep 2; timeout 60 adb wait-for-device
+  adb push ~/.android/adbkey.pub /data/misc/adb/adb_keys | tail -1
+  s 'chown system:shell /data/misc/adb/adb_keys; chmod 640 /data/misc/adb/adb_keys; restorecon /data/misc/adb/adb_keys; setprop ro.adb.secure 1'
+  adb unroot >/dev/null; sleep 2; timeout 60 adb wait-for-device; s id -u
+fi
 echo "image $image ro.adb.secure=$(s getprop ro.adb.secure)"
 echo "configfs=$(s getprop sys.usb.configfs) controller=$(s getprop sys.usb.controller)"; echo '-- USB gadget HAL'; s service list | grep -i gadget || echo '  no AIDL service'; s lshal 2>/dev/null | grep -i gadget || echo '  no HIDL service'
 s logcat -G 8M; s logcat -c
