@@ -110,12 +110,20 @@ class StartTest(DaemonScenario):
         set_up(self.daemon, LOCK, UNLOCK, [PLAIN])
         self.daemon.trust()
         program = self.daemon.program
-        both = [self.device.background(program, "daemon", "light", self.package, "app") for _ in range(2)]
-        for command in both:
-            self.addCleanup(command.close)
-            self.assertEqual(command.wait_for_exit(), [])
-        self.daemon.pid()
-        self.daemon.wait_until_connected()
+
+        def start_two():
+            both = [self.device.background(program, "daemon", "light", self.package, "app") for _ in range(2)]
+            for command in both:
+                self.addCleanup(command.close)
+                self.assertEqual(command.wait_for_exit(), [])
+            return self.daemon.pid()
+
+        start_two()
+        session = self.daemon.wait_until_connected()
+        # Now the lock file names a dead daemon.
+        self.daemon.kill()
+        start_two()
+        self.daemon.wait_until_connected(after=session)
 
     def test_start_survives_the_end_of_adb(self):
         set_up(self.daemon, LOCK, UNLOCK, [PLAIN])

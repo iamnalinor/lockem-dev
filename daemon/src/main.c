@@ -547,8 +547,9 @@ static int lock_within(int64_t ms) {
     }
 }
 
-/* The lock, or -1 and the daemon that has it, or -1 and no daemon: then something is wrong. The file
-   may still name a dead one: then a command of it still runs, or the next one has not signed yet. */
+/* The lock, or -1 and the daemon that has it, or -1 and no daemon: then something is wrong. The
+   file may still name a dead one: then a command of it still runs, or the next one has not signed
+   yet. */
 static int lock_or_owner(owner_t *owner) {
     for (int64_t end = now_ms() + PM_TIMEOUT_MS;;) {
         int lock = home_lock(&home, owner);
