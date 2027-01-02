@@ -31,7 +31,12 @@ tls(){ local p; p=$(s getprop service.adb.tls.port); [[ -n $p && $p != 0 && $p !
 
 title 'wireless debugging on'
 s svc wifi enable; await 40 connected; s cmd wifi status | grep -oE 'SSID: [^,]*' | head -1
-switches; s settings put global adb_wifi_enabled 1; allow
+# SystemUI closes its question on any Wi-Fi network event, so ask once the network has settled.
+validated(){ s dumpsys connectivity | grep -qE 'WIFI.*VALIDATED'; }
+await 40 validated
+s logcat -b events -c; switches; s settings put global adb_wifi_enabled 1; allow
+echo '-- who opened and closed the question'; s logcat -d -b events | grep -iE 'WifiDebugging' | cut -c1-200 | tail -12
+echo '-- Wi-Fi around it'; s logcat -d -v time | grep -iE 'AdbDebugging|AdbService|CTRL-EVENT|WifiDebugging' | tail -12
 sleep 1; switches
 s getprop | grep -iE 'adb|mdns' || true
 
