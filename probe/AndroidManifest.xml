@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="probe.owner">
+<uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36"/>
+<uses-permission android:name="android.permission.INTERNET"/>
+<queries><package android:name="probe.peer"/><provider android:authorities="probe.owner.identity"/></queries>
+<application android:label="CI probe" android:testOnly="false" android:debuggable="false">
+<activity android:name="lab.A" android:exported="true"/>
+<provider android:name="lab.Identity" android:authorities="probe.owner.identity" android:exported="true"/>
+<receiver android:name="lab.Admin" android:exported="true" android:permission="android.permission.BIND_DEVICE_ADMIN">
+<meta-data android:name="android.app.device_admin" android:resource="@xml/d"/>
+<intent-filter><action android:name="android.app.action.DEVICE_ADMIN_ENABLED"/></intent-filter>
+</receiver>
+</application></manifest>

@@ -5,17 +5,24 @@ on:
 permissions:
   contents: read
 jobs:
-  boot:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        kind: [magisk, arm]
+        api: ['30', '37.0']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - run: |
           sudo chown "$(id -u)" /dev/kvm
-          bash probe/${{ matrix.kind }}.sh
+          bash probe/build.sh
+      - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: default
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none
+          script: bash probe/check.sh
